@@ -1,0 +1,7 @@
+{"from":"client","frame":{"id":2,"method":"thread/start","params":{"model":"gpt-6.2-sol","ephemeral":true}}}
+{"from":"server","frame":{"id":2,"result":{"thread":{"id":"example-thread"},"model":"gpt-6.2-sol"}}}
+{"from":"client","frame":{"id":3,"method":"turn/start","params":{"threadId":"example-thread","input":[{"type":"text","text":"离线失败示例"}]}}}
+{"from":"server","frame":{"id":3,"result":{"turn":{"id":"example-turn","status":"inProgress","items":[]}}}}
+{"from":"server","frame":{"method":"item/completed","params":{"threadId":"example-thread","turnId":"example-turn","completedAtMs":1795737600000,"item":{"type":"agentMessage","id":"example-item","phase":"commentary","text":"开始处理。"}}}}
+{"from":"server","frame":{"method":"error","params":{"threadId":"example-thread","turnId":"example-turn","willRetry":false,"error":{"message":"Synthetic provider failure for offline UI testing."}}}}
+{"from":"server","frame":{"method":"turn/completed","params":{"threadId":"example-thread","turn":{"id":"example-turn","items":[],"status":"failed","error":{"message":"Synthetic provider failure for offline UI testing."}}}}}

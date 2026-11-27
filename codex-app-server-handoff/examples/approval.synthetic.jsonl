@@ -1,0 +1,2 @@
+{"from":"server","frame":{"id":72,"method":"item/commandExecution/requestApproval","params":{"threadId":"example-thread","turnId":"example-turn","itemId":"example-command","command":"git status --short","cwd":"C:/demo/project","startedAtMs":1795737600000,"availableDecisions":["accept","decline"]}}}
+{"from":"client","frame":{"id":72,"result":{"decision":"decline"}}}

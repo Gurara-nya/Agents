@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agy-acp"
+version = "0.1.0"
+description = "Zero-dependency async Python client and documentation package for Google Antigravity CLI (`agy acp`, ACP v1)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["agy_acp*"]

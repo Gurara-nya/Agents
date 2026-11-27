@@ -1,0 +1,8 @@
+{"from":"client","frame":{"id":2,"method":"thread/start","params":{"model":"gpt-6.2-sol","cwd":"<PROJECT_DIR>","ephemeral":true,"sandbox":"read-only","approvalPolicy":"on-request"}}}
+{"from":"server","frame":{"id":2,"result":{"model":"gpt-6.2-sol","thread":{"id":"01000000-0000-4000-8000-000000000003"}}}}
+{"from":"client","frame":{"id":3,"method":"turn/start","params":{"threadId":"01000000-0000-4000-8000-000000000003","input":[{"type":"text","text":"请用三句话描述彩虹。无需调用工具。"}],"effort":"low"}}}
+{"from":"server","frame":{"id":3,"result":{"turn":{"id":"02000000-0000-4000-8000-000000000004","status":"inProgress"}}}}
+{"from":"server","frame":{"method":"turn/started","params":{"threadId":"01000000-0000-4000-8000-000000000003","turn":{"id":"02000000-0000-4000-8000-000000000004","status":"inProgress"}}}}
+{"from":"client","frame":{"id":4,"method":"turn/interrupt","params":{"threadId":"01000000-0000-4000-8000-000000000003","turnId":"02000000-0000-4000-8000-000000000004"}}}
+{"from":"server","frame":{"id":4,"result":{}}}
+{"from":"server","frame":{"method":"turn/completed","params":{"threadId":"01000000-0000-4000-8000-000000000003","turn":{"id":"02000000-0000-4000-8000-000000000004","status":"interrupted"}}}}

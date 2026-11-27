@@ -1,0 +1,21 @@
+{
+  "source": "Projection of the supplied local handoff capture; model selection only",
+  "protocolVersion": 1,
+  "agentInfo": {
+    "name": "Antigravity ACP Server",
+    "version": "1.5.18"
+  },
+  "advertisedSessionMethods": [
+    "resume",
+    "close",
+    "load",
+    "list",
+    "additionalDirectories"
+  ],
+  "modelOptionId": "model",
+  "observedDefaultModel": "gemini-4-neon",
+  "carbonOption": "gemini-4-carbon",
+  "sessionCreated": true,
+  "sessionClosed": true,
+  "chatResultPresent": false
+}

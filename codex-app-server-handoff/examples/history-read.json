@@ -1,0 +1,19 @@
+{
+  "method": "thread/read",
+  "includeTurns": true,
+  "threadAlias": "01000000-0000-4000-8000-000000000001",
+  "selectedResults": [
+    {
+      "status": "completed",
+      "finalAnswer": [
+        "RECORDED"
+      ]
+    },
+    {
+      "status": "completed",
+      "finalAnswer": [
+        "ORBIT-73"
+      ]
+    }
+  ]
+}

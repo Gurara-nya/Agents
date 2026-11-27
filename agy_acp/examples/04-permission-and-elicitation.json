@@ -1,0 +1,97 @@
+{
+  "_comment": "Real server-initiated session/request_permission from agy.exe v1.5.18 (note string id!) plus ACP v1 elicitation/create schema",
+  "permission_request_from_server": {
+    "id": "jetski-acp-front:2",
+    "jsonrpc": "2.0",
+    "method": "session/request_permission",
+    "params": {
+      "sessionId": "e74909e6-6c41-4602-8f65-84645f3247e0",
+      "toolCall": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_6174799787377573960",
+        "name": "run_command",
+        "args": {
+          "CommandLine": "echo ACP_CMD_OK",
+          "WaitMsBeforeAsync": 5000,
+          "toolSummary": "Echo ACP_CMD_OK"
+        },
+        "status": "pending",
+        "kind": "execute",
+        "title": "echo ACP_CMD_OK",
+        "rawInput": {
+          "CommandLine": "echo ACP_CMD_OK",
+          "WaitMsBeforeAsync": 5000,
+          "toolSummary": "Echo ACP_CMD_OK"
+        }
+      },
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "deny",
+          "name": "Deny",
+          "kind": "reject_once"
+        }
+      ]
+    }
+  },
+  "permission_reply_allow": {
+    "jsonrpc": "2.0",
+    "id": "jetski-acp-front:2",
+    "result": {
+      "outcome": {
+        "outcome": "selected",
+        "optionId": "allow"
+      }
+    }
+  },
+  "permission_reply_cancel": {
+    "jsonrpc": "2.0",
+    "id": "jetski-acp-front:2",
+    "result": {
+      "outcome": {
+        "outcome": "cancelled"
+      }
+    }
+  },
+  "elicitation_form_example": {
+    "request_from_server": {
+      "jsonrpc": "2.0",
+      "id": "elic-1",
+      "method": "elicitation/create",
+      "params": {
+        "sessionId": "e74909e6-6c41-4602-8f65-84645f3247e0",
+        "mode": "form",
+        "message": "请选择重试策略",
+        "requestedSchema": {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "type": "string",
+              "enum": [
+                "idempotency-key",
+                "at-least-once"
+              ]
+            }
+          },
+          "required": [
+            "strategy"
+          ]
+        }
+      }
+    },
+    "reply_from_client": {
+      "jsonrpc": "2.0",
+      "id": "elic-1",
+      "result": {
+        "action": "accept",
+        "content": {
+          "strategy": "idempotency-key"
+        }
+      }
+    }
+  }
+}

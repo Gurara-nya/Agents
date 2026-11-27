@@ -1,0 +1,150 @@
+import 'dart:io' show Platform;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+
+import 'core/motion.dart';
+import 'core/theme.dart';
+import 'data/mock_backend.dart';
+import 'data/models.dart';
+import 'state/app_controller.dart';
+import 'state/settings.dart';
+import 'ui/connect/connect_screen.dart';
+import 'ui/shell/workspace_shell.dart';
+import 'ui/widgets/ambient_background.dart';
+
+class AgentsApp extends StatefulWidget {
+  const AgentsApp({super.key, this.demo = false, this.autoplay = false});
+
+  /// 启动后直接进入演示模式。
+  final bool demo;
+
+  /// 演示模式下自动发起一次接力。
+  final bool autoplay;
+
+  @override
+  State<AgentsApp> createState() => _AgentsAppState();
+}
+
+class _AgentsAppState extends State<AgentsApp> {
+  final _settings = AppSettings();
+  late final _app = AppController(_settings);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.demo) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _startDemo());
+    }
+  }
+
+  Future<void> _startDemo() async {
+    await _app.connect(MockBackend());
+    if (!widget.autoplay) return;
+    for (var i = 0; i < 40 && (_app.roomController?.loading ?? true); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+    await _app.roomController?.send(
+      body: '断网恢复后再复核一遍：Carbon 跑一次断网模拟，Sol 补上连续超时的测试。',
+      mode: SendMode.relay,
+      recipients: const ['astra', 'carbon', 'sol'],
+      handoffLimit: 6,
+      doneWhen: 'Sol 提交测试并由我审阅',
+    );
+  }
+
+  @override
+  void dispose() {
+    _app.dispose();
+    _settings.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppScope(
+      controller: _app,
+      child: ListenableBuilder(
+        listenable: _settings,
+        builder: (context, _) => MaterialApp(
+          title: 'Agents',
+          debugShowCheckedModeBanner: false,
+          themeMode: _settings.themeMode,
+          theme: buildTheme(AppColors.light),
+          darkTheme: buildTheme(AppColors.dark),
+          themeAnimationDuration: Motion.slow,
+          builder: (context, child) => VisualPrefs(
+            reduceMotion: _settings.reduceMotion,
+            glass: _settings.glass,
+            child: _WindowChrome(child: child ?? const SizedBox.shrink()),
+          ),
+          home: const _Root(),
+        ),
+      ),
+    );
+  }
+}
+
+/// 根：常驻的环境流场 + 连接页 / 工作区之间的转场。
+class _Root extends StatelessWidget {
+  const _Root();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AmbientBackground(mood: app.mood, intensity: app.connected ? 1.0 : 1.7),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 650),
+          switchInCurve: Motion.emphasizedDecel,
+          switchOutCurve: Curves.easeInCubic,
+          layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
+          transitionBuilder: (child, a) => FadeTransition(
+            opacity: a,
+            child: ScaleTransition(scale: Tween(begin: 1.035, end: 1.0).animate(a), child: child),
+          ),
+          child: app.connected ? const WorkspaceShell(key: ValueKey('workspace')) : const ConnectScreen(key: ValueKey('connect')),
+        ),
+      ],
+    );
+  }
+}
+
+/// 让系统窗口外框与主题一致：Windows 标题栏配色、安卓状态栏 / 导航栏透明。
+class _WindowChrome extends StatefulWidget {
+  const _WindowChrome({required this.child});
+  final Widget child;
+
+  @override
+  State<_WindowChrome> createState() => _WindowChromeState();
+}
+
+class _WindowChromeState extends State<_WindowChrome> {
+  static const _channel = MethodChannel('agents/window');
+  Color? _applied;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final c = context.colors;
+    if ((Platform.isWindows || Platform.isLinux) && _applied != c.bg) {
+      _applied = c.bg;
+      // Windows（windows/runner/flutter_window.cpp）与 Linux（linux/runner/my_application.cc）实现；没有实现时静默忽略。
+      _channel.invokeMethod<void>('setCaption', {'dark': c.isDark, 'color': c.bg.toARGB32()}).catchError((Object _) {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = context.colors.isDark;
+    final overlay = (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarContrastEnforced: false,
+    );
+    return AnnotatedRegion<SystemUiOverlayStyle>(value: overlay, child: widget.child);
+  }
+}

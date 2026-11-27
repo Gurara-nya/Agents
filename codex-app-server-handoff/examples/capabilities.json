@@ -1,0 +1,83 @@
+{
+  "capturedLocalDate": "2026-11-27",
+  "codexCli": "0.171.0-alpha.13.2",
+  "runtime": {
+    "platformFamily": "windows",
+    "platformOs": "windows"
+  },
+  "selection": "Astra and Sol entries from model/list; fields projected",
+  "models": [
+    {
+      "model": "gpt-6.2-sol",
+      "displayName": "GPT-6.2-Sol",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "defaultReasoningEffort": "low",
+      "supportedReasoningEfforts": [
+        {
+          "reasoningEffort": "low",
+          "description": "Fast responses with lighter reasoning"
+        },
+        {
+          "reasoningEffort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
+        },
+        {
+          "reasoningEffort": "high",
+          "description": "Greater reasoning depth for complex problems"
+        },
+        {
+          "reasoningEffort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
+        },
+        {
+          "reasoningEffort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "reasoningEffort": "ultra",
+          "description": "Maximum reasoning with automatic task delegation"
+        }
+      ],
+      "isDefault": true
+    },
+    {
+      "model": "gpt-6.2-astra",
+      "displayName": "GPT-6.2-Astra",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "defaultReasoningEffort": "low",
+      "supportedReasoningEfforts": [
+        {
+          "reasoningEffort": "low",
+          "description": "Fast responses with lighter reasoning"
+        },
+        {
+          "reasoningEffort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
+        },
+        {
+          "reasoningEffort": "high",
+          "description": "Greater reasoning depth for complex problems"
+        },
+        {
+          "reasoningEffort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
+        },
+        {
+          "reasoningEffort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "reasoningEffort": "ultra",
+          "description": "Maximum reasoning with automatic task delegation"
+        }
+      ],
+      "isDefault": false
+    }
+  ]
+}

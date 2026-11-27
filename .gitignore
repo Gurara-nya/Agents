@@ -1,0 +1,22 @@
+# Build outputs & release bundles
+dist/
+client/dist/
+client/build/
+client/.dart_tool/
+client/.idea/
+*.zip
+*.tar.gz
+*.deb
+
+# Python & virtual environments
+**/__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# OS & IDE clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.iml

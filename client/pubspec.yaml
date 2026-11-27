@@ -1,0 +1,23 @@
+name: agents_client
+description: "Agents · 多 AI 项目群客户端（Windows / macOS / Android）。连接主机上的群服务；后端接口目前为占位实现。"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.10.0
+
+# 除 Flutter 官方的 material_ui（3.47 起 Material 从框架里拆出）外不引入第三方运行时依赖：
+# 网络用 dart:io（HttpClient / WebSocket），状态用 ChangeNotifier。
+# 之后需要时再加：shared_preferences（偏好）、flutter_secure_storage（设备令牌）。
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
