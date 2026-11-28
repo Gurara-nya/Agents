@@ -9,9 +9,10 @@ import '../../data/mock_backend.dart';
 import '../../data/remote_backend.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/glass.dart';
 import '../widgets/orbit_logo.dart';
 
-/// 首次启动：填写中转服务器地址与配对码，或直接进入演示模式。
+/// 首次启动：连接本机服务并配对，或直接进入演示模式。
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({super.key});
 
@@ -30,6 +31,19 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !AppScope.read(context).trySavedDeviceAtStartup) return;
+      AppScope.read(context).trySavedDeviceAtStartup=false;
+      try {
+        final saved=await RemoteBackend.hasSavedDevice(_url.text);
+        if (mounted && saved && !_busy) await _connect(demo:false);
+      } on Object { /* The connection form remains available on a new device. */ }
+    });
+  }
+
+  @override
   void dispose() {
     _url.dispose();
     _code.dispose();
@@ -45,7 +59,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
       if (demo) {
         backend = MockBackend();
       } else {
-        if (_url.text.trim().isEmpty) throw const BackendException('请填写中转服务器地址');
+        if (_url.text.trim().isEmpty) throw const BackendException('请填写主机地址');
         backend = RemoteBackend(
           baseUrl: _url.text,
           pairingCode: _code.text.trim(),
@@ -109,7 +123,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
                   Expanded(child: Center(child: _hero(context, big: true))),
                   Padding(
                     padding: const EdgeInsets.only(right: 72),
-                    child: Center(child: SizedBox(width: 420, child: FadeSlideIn(delay: const Duration(milliseconds: 180), child: card))),
+                    child: Center(child: SizedBox(width: 420, child: GlassEntrance(delay: const Duration(milliseconds: 120), child: card))),
                   ),
                 ],
               );
@@ -123,7 +137,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
                     children: [
                       _hero(context, big: false),
                       const SizedBox(height: 28),
-                      FadeSlideIn(delay: const Duration(milliseconds: 160), child: card),
+                      GlassEntrance(delay: const Duration(milliseconds: 120), child: card),
                     ],
                   ),
                 ),
@@ -146,7 +160,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
           SizedBox(height: big ? 28 : 18),
           GradientText(
             'Agents',
-            style: context.textStyles.displaySmall?.copyWith(fontSize: big ? 52 : 40, fontWeight: FontWeight.w800, color: Colors.white),
+            style: context.textStyles.displaySmall?.copyWith(fontSize: big ? 52 : 40, fontWeight: FontWeight.w600, color: Colors.white),
           ),
           const SizedBox(height: 8),
           Text(
@@ -173,14 +187,14 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
           Text('连接到主机', style: context.textStyles.headlineSmall),
           const SizedBox(height: 6),
           Text(
-            '主机运行群服务，经你的中转服务器转发。首次连接输入主机上显示的配对码。',
+            '首次连接请从 Windows 通知区域的 AgentsHost 获取配对码。配对后可以直接连接。',
             style: TextStyle(fontSize: 12.5, height: 1.6, color: c.textSecondary),
           ),
           const SizedBox(height: 20),
           _Field(
             controller: _url,
             label: '服务地址',
-            hint: 'https://relay.example.com/agents',
+            hint: 'http://127.0.0.1:18820/',
             icon: Icons.link_rounded,
             enabled: !_busy,
             mono: true,
@@ -189,7 +203,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
           _Field(
             controller: _code,
             label: '配对码',
-            hint: '6 位，主机首次启动时显示',
+            hint: '首次配对填 6 位码',
             icon: Icons.pin_outlined,
             enabled: !_busy,
             mono: true,
@@ -256,7 +270,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
                   else
                     Icon(Icons.auto_awesome_rounded, size: 17, color: c.accent),
                   const SizedBox(width: 8),
-                  Text('进入演示模式', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.text)),
+                  Text('进入演示模式', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text)),
                   const SizedBox(width: 6),
                   Text('不需要主机', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
                 ],
@@ -295,7 +309,7 @@ class _Field extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.textSecondary)),
+        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.textSecondary)),
         const SizedBox(height: 6),
         TextField(
           controller: controller,
@@ -361,7 +375,7 @@ class _PrimaryButton extends StatelessWidget {
                   : const Icon(Icons.bolt_rounded, key: ValueKey('idle'), size: 18, color: Colors.white),
             ),
             const SizedBox(width: 8),
-            Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
+            Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white)),
           ],
         ),
       ),
@@ -409,7 +423,7 @@ class _Steps extends StatelessWidget {
                     fontFamilyFallback: AppFonts.fallback,
                     fontSize: 12.5,
                     color: done.contains(s) || current == s ? c.text : c.textTertiary,
-                    fontWeight: current == s ? FontWeight.w600 : FontWeight.w400,
+                    fontWeight: current == s ? FontWeight.w500 : FontWeight.w400,
                   ),
                   child: Text(s.label),
                 ),
@@ -421,7 +435,7 @@ class _Steps extends StatelessWidget {
   }
 }
 
-/// 主机 → 中转服务器 → 这台设备，连线上有光点流动。
+/// 主机 → 本地服务 → 这台设备，连线上有光点流动。
 class _ArchitectureStrip extends StatefulWidget {
   const _ArchitectureStrip();
 
@@ -465,7 +479,7 @@ class _ArchitectureStripState extends State<_ArchitectureStrip> with SingleTicke
               child: Icon(icon, size: 20, color: c.text),
             ),
             const SizedBox(height: 6),
-            Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text)),
+            Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text)),
             Text(sub, style: TextStyle(fontSize: 10.5, color: c.textTertiary)),
           ],
         );
@@ -483,7 +497,7 @@ class _ArchitectureStripState extends State<_ArchitectureStrip> with SingleTicke
       children: [
         node(Icons.dns_rounded, '主机', 'codex · agy'),
         link(0),
-        node(Icons.swap_calls_rounded, '中转服务器', 'TLS 转发'),
+        node(Icons.swap_calls_rounded, '本机服务', 'REST · WebSocket'),
         link(1),
         node(Icons.devices_rounded, '这台设备', 'Win · Ubuntu · Mac · 安卓'),
       ],

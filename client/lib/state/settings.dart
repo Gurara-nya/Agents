@@ -1,26 +1,153 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 本机偏好。目前只保存在内存里。
-/// TODO: 普通偏好用 shared_preferences 持久化，设备令牌放进系统安全存储。
+import '../data/autocomplete_models.dart';
+import 'prefs_store.dart';
+
+/// 聊天区域的显示方式：对话时间线 / 流程视图。
+enum ChatLayout { timeline, flow }
+
+/// 本机前端偏好（纯 UI 外观、动效、快捷键与最近主机；后端服务配置由后端托管）。
+/// F4：通过 [PrefsStore] 原子持久化到本机用户目录，重启后自动恢复。
+/// Windows 设备令牌由 RemoteBackend 保存在系统凭据管理器。
 class AppSettings extends ChangeNotifier {
-  AppSettings()
-      : glass = !Platform.isAndroid,
-        deviceName = _defaultDeviceName();
+  AppSettings({PrefsStore? store})
+      : _store = store ?? PrefsStore(),
+        glass = !Platform.isAndroid,
+        deviceName = _defaultDeviceName() {
+    _loadFromStore();
+  }
+
+  final PrefsStore _store;
+  Timer? _saveTimer;
 
   ThemeMode themeMode = ThemeMode.dark;
+  ChatLayout chatLayout = ChatLayout.timeline;
   bool reduceMotion = false;
 
   /// 毛玻璃（背景模糊）。安卓默认关闭以省电。
   bool glass;
-  String serverUrl = '';
+
+  /// F2：多成员同时流式输出（>=2）时自动降低背景模糊半径，保持高帧率。
+  bool adaptiveGlassOnStream = true;
+
+  /// 行内灰字淡入与采纳确认动效（当 reduceMotion=true 时自动降级）。
+  bool autocompleteAnimations = true;
+
+  /// 前端 Tab 输入补全快捷键组合。
+  AutocompleteShortcuts autocompleteShortcuts = const AutocompleteShortcuts();
+
+  String serverUrl = 'http://127.0.0.1:18820/';
+  List<String> recentHosts = const [];
   String deviceName;
+
+  void _loadFromStore() {
+    final data = _store.readSync();
+    if (data.isEmpty) return;
+    final tm = data['themeMode'];
+    if (tm is String) {
+      themeMode = ThemeMode.values.asNameMap()[tm] ?? themeMode;
+    }
+    final cl = data['chatLayout'];
+    if (cl is String) {
+      chatLayout = ChatLayout.values.asNameMap()[cl] ?? chatLayout;
+    }
+    if (data['reduceMotion'] is bool) reduceMotion = data['reduceMotion'] as bool;
+    if (data['glass'] is bool) glass = data['glass'] as bool;
+    if (data['adaptiveGlassOnStream'] is bool) {
+      adaptiveGlassOnStream = data['adaptiveGlassOnStream'] as bool;
+    }
+    if (data['autocompleteAnimations'] is bool) {
+      autocompleteAnimations = data['autocompleteAnimations'] as bool;
+    }
+    if (data['autocompleteShortcuts'] is Map) {
+      final sc = (data['autocompleteShortcuts'] as Map).cast<String, Object?>();
+      autocompleteShortcuts = AutocompleteShortcuts(
+        acceptAll: ShortcutBinding.fromWire(sc['acceptAll'] as String?) ?? autocompleteShortcuts.acceptAll,
+        acceptWord: ShortcutBinding.fromWire(sc['acceptWord'] as String?) ?? autocompleteShortcuts.acceptWord,
+        refreshPredict: ShortcutBinding.fromWire(sc['refreshPredict'] as String?) ?? autocompleteShortcuts.refreshPredict,
+        cycleStyle: ShortcutBinding.fromWire(sc['cycleStyle'] as String?) ?? autocompleteShortcuts.cycleStyle,
+        openSettings: ShortcutBinding.fromWire(sc['openSettings'] as String?) ?? autocompleteShortcuts.openSettings,
+      );
+    }
+    if (data['serverUrl'] is String && (data['serverUrl'] as String).trim().isNotEmpty) {
+      serverUrl = data['serverUrl'] as String;
+    }
+    if (data['recentHosts'] is List) {
+      recentHosts = [
+        for (final h in data['recentHosts'] as List)
+          if (h is String && h.trim().isNotEmpty) h.trim(),
+      ].take(8).toList();
+    }
+    if (data['deviceName'] is String && (data['deviceName'] as String).trim().isNotEmpty) {
+      deviceName = data['deviceName'] as String;
+    }
+  }
+
+  Map<String, Object?> toJson() => {
+        'version': 1,
+        'themeMode': themeMode.name,
+        'chatLayout': chatLayout.name,
+        'reduceMotion': reduceMotion,
+        'glass': glass,
+        'adaptiveGlassOnStream': adaptiveGlassOnStream,
+        'autocompleteAnimations': autocompleteAnimations,
+        'autocompleteShortcuts': {
+          'acceptAll': autocompleteShortcuts.acceptAll.wire,
+          'acceptWord': autocompleteShortcuts.acceptWord.wire,
+          'refreshPredict': autocompleteShortcuts.refreshPredict.wire,
+          'cycleStyle': autocompleteShortcuts.cycleStyle.wire,
+          'openSettings': autocompleteShortcuts.openSettings.wire,
+        },
+        'serverUrl': serverUrl,
+        'recentHosts': recentHosts,
+        'deviceName': deviceName,
+      };
+
+  void _scheduleSave() {
+    if (!_store.enabled) return;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 250), () {
+      unawaited(_store.write(toJson()));
+    });
+  }
+
+  /// 立即落盘（用于测试或退出前）。
+  Future<void> flush() async {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    await _store.write(toJson());
+  }
+
+  void rememberHost(String url) {
+    final norm = url.trim();
+    if (norm.isEmpty) return;
+    final next = [norm, for (final h in recentHosts) if (h != norm) h].take(8).toList();
+    recentHosts = next;
+    serverUrl = norm;
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  void resetAutocompleteShortcuts() {
+    autocompleteShortcuts = const AutocompleteShortcuts();
+    _scheduleSave();
+    notifyListeners();
+  }
 
   void update(void Function(AppSettings s) change) {
     change(this);
+    _scheduleSave();
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _saveTimer?.cancel();
+    super.dispose();
   }
 
   static String _defaultDeviceName() {

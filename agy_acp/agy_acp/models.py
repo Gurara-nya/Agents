@@ -10,6 +10,10 @@ class AcpError(Exception):
     """Base exception for ACP client errors."""
 
 
+class AcpTransportError(AcpError, ConnectionError):
+    """The native connection closed before a response was received."""
+
+
 class AcpRpcError(AcpError):
     """JSON-RPC 2.0 error returned by `Antigravity ACP Server`."""
 
@@ -45,38 +49,41 @@ class ConfigOption:
     id: str
     name: str
     type: str
-    current_value: str | bool
+    current_value: str | bool | None
     category: str | None = None
     description: str | None = None
     options: list[ConfigSelectOption] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
+    def from_list(cls, entries: Any) -> list["ConfigOption"]:
+        if not isinstance(entries, list):
+            return []
+        return [cls.from_dict(o) for o in entries if isinstance(o, dict) and isinstance(o.get("id"), str)]
+
+    @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ConfigOption":
         parsed_opts: list[ConfigSelectOption] = []
-        for item in data.get("options") or []:
-            if isinstance(item, dict) and "options" in item and "group" in item:
-                grp_name = item.get("name") or item.get("group")
-                for sub in item.get("options") or []:
-                    parsed_opts.append(
-                        ConfigSelectOption(
-                            value=str(sub["value"]),
-                            name=str(sub["name"]),
-                            description=sub.get("description"),
-                            group=grp_name,
-                        )
-                    )
-            elif isinstance(item, dict) and "value" in item:
+        for entry in data.get("options") or []:
+            if not isinstance(entry, dict):
+                continue
+            grouped = isinstance(entry.get("options"), list)
+            group = (entry.get("name") or entry.get("group")) if grouped else None
+            items = entry["options"] if grouped else [entry]
+            for item in items:
+                if not isinstance(item, dict) or "value" not in item:
+                    continue
                 parsed_opts.append(
                     ConfigSelectOption(
                         value=str(item["value"]),
-                        name=str(item["name"]),
+                        name=str(item.get("name") or item["value"]),
                         description=item.get("description"),
+                        group=group,
                     )
                 )
         return cls(
             id=str(data["id"]),
-            name=str(data.get("name", data["id"])),
+            name=str(data.get("name") or data["id"]),
             type=str(data.get("type", "select")),
             current_value=data.get("currentValue", ""),
             category=data.get("category"),

@@ -1,0 +1,253 @@
+"""Bounded host-authored context. Store the exact text provided to the adapter, not native private history."""
+
+import json
+from dataclasses import dataclass
+from .ledger import digest
+from .models import utc_now_iso
+from .tool_activity import clean
+
+
+@dataclass
+class Segment:
+    kind: str
+    text: str
+    messageIds: list
+
+    def public(self):
+        return {
+            "kind": self.kind,
+            "text": self.text,
+            "messageIds": self.messageIds,
+            "characters": len(self.text),
+            "chars": len(self.text),
+            "title": self.kind,
+            "preview": self.text[:240],
+            "estimatedTokens": (len(self.text) + 3) // 4,
+        }
+
+
+class PromptBuilder:
+    def prompt(self, row):
+        room, member, key = row["room"], row["member"], row["reply"]
+        src = self.s.message(room, row["source"])
+        profile = self.s.profiles.profile(member)
+        binding = self.s.binding(room, member)
+        native = binding["native"] if binding else None
+        cursor = binding["last_seen"] if binding else 0
+        roster = [(m, self.s.profiles.profile(m)["name"]) for m in self.s.db.get_room(room).member_ids]
+        role = json.dumps(
+            {k: profile[k] for k in ("name", "description", "instructions")}, ensure_ascii=False
+        )
+        signature = digest(json.dumps([native, role, roster], ensure_ascii=False))
+        previous = self.s.obj("contextStamp", room, member, {})
+        budget = self.settings.get()["contextBudgetTokens"] * 4
+        sections = []
+        remaining = budget
+
+        def add(kind, body, ids=(), quota=None):
+            nonlocal remaining
+            text = clean(str(body))[: min(quota or budget, max(0, remaining - len(kind) - 5))]
+            if not text:
+                return
+            section = Segment(kind, text, list(ids))
+            sections.append(section)
+            remaining -= len(text) + len(kind) + 5
+
+        add(
+            "delivery",
+            f"[Agents delivery {row['id']} / {key}]\n按席位职责参与圆桌。公开发言用 send_message；用 get_message 查原话，attachment_preview 查附件，互评用 discussion_signal 提交结论。",
+        )
+        add("request", src["body"], [src["id"]], budget // 3)
+        if previous.get("signature") != signature:
+            add("roleInstructions", role, quota=budget // 8)
+            add("roster", json.dumps(roster, ensure_ascii=False), quota=budget // 16)
+        add("workspace", self.f.workspace(room, member)["configuredCwd"])
+        board = self.board.get_board(room)
+        add(
+            "board",
+            json.dumps({"goal": board.goal, "focusItemId": board.focus_item_id}, ensure_ascii=False),
+            quota=budget // 12,
+        )
+        memory = self.s.obj("memory", room, "current", {}).get("markdown", "")
+        if memory:
+            add("memory", memory, quota=budget // 10)
+        if src.get("attachmentIds"):
+            add(
+                "attachments",
+                json.dumps(
+                    [
+                        {
+                            k: v
+                            for k, v in self.files.attachments.get(room, a).items()
+                            if k in ("id", "name", "mime", "size", "sha256")
+                        }
+                        for a in src["attachmentIds"]
+                    ],
+                    ensure_ascii=False,
+                ),
+                quota=budget // 12,
+            )
+        if src.get("replyToId"):
+            quoted = self.s.message(room, src["replyToId"])
+            add("quote", quoted["body"], [quoted["id"]], budget // 8)
+        task = self.s.task(room, row["task"]) if row["task"] else {}
+        if task:
+            hop = (task.get("chain") or [{}])[-1]
+            signal = hop.get("signal") or {}
+            add(
+                "handoff",
+                json.dumps(
+                    {
+                        "mode": task["mode"],
+                        "goal": task["goal"][:600],
+                        "turn": task["handoffs"] + 1,
+                        "limit": task["handoffLimit"],
+                        "conclusion": signal.get("summary", src.get("excerpt", "")),
+                        "sourceId": src["id"],
+                    },
+                    ensure_ascii=False,
+                ),
+                [src["id"]],
+                budget // 10,
+            )
+        if assignment := self.s.obj("assignment", room, key):
+            add(
+                "workItem",
+                json.dumps(self.work_items.get(room, assignment["itemId"]), ensure_ascii=False),
+                quota=budget // 8,
+            )
+        if plan := self.s.obj("approvedPlan", room, key):
+            add("approvedPlan", json.dumps(plan, ensure_ascii=False), quota=budget // 6)
+        if review := self.s.obj("reviewContext", room, key):
+            add("review", json.dumps(review, ensure_ascii=False), quota=budget // 5)
+        if self.s.obj("planRequest", room, key):
+            add("planGate", "本轮只读。使用 plan_submit 提交 steps、files 和 risks，等待设备审批。")
+        if warm := self.s.obj("forkSummary", room, member):
+            if not previous:
+                add("forkSource", warm.get("text", ""), warm.get("messageIds", []), budget // 8)
+        recent = self.s.sql.execute(
+            """SELECT seq,id,json_extract(payload,'$.authorId') AS author,substr(json_extract(payload,'$.body'),1,1800) AS body
+            FROM host_messages WHERE room=? AND seq>? AND id!=? AND json_extract(payload,'$.state')='done'
+            ORDER BY seq DESC LIMIT 128""",
+            (room, cursor, key),
+        ).fetchall()
+        # Reserve room for an explicit description of any range compacted out of the prompt.
+        available = max(0, remaining - 800)
+        selected = []
+        for m in recent:
+            if m["id"] == src["id"]:
+                continue
+            line = f"{m['author']} [{m['id']}] {m['body']}"
+            if len(line) + 1 > available:
+                break
+            selected.append((m, line))
+            available -= len(line) + 1
+        first = selected[-1][0]["seq"] if selected else (recent[0]["seq"] + 1 if recent else cursor + 1)
+        omitted = self.s.sql.execute(
+            "SELECT min(seq),max(seq) FROM host_messages WHERE room=? AND seq>? AND seq<? AND id NOT IN (?,?)",
+            (room, cursor, first, src["id"], key),
+        ).fetchone()
+        if omitted[0] is not None:
+            notes = self.s.sql.execute(
+                "SELECT title,bullets_json,id FROM minutes_entries WHERE room_id=? AND track='scribe' ORDER BY seq DESC LIMIT 2",
+                (room,),
+            ).fetchall()
+            add(
+                "compressed",
+                f"公开消息序号 {omitted[0]}–{omitted[1]} 已省略，可按 ID 取原文。最近书记员简报："
+                + json.dumps([n[0] + ": " + " ".join(json.loads(n[1])) for n in notes], ensure_ascii=False),
+                quota=700,
+            )
+        if selected:
+            add(
+                "publicMessages",
+                "\n".join(v for _, v in reversed(selected)),
+                [r["id"] for r, _ in reversed(selected)],
+            )
+        text = "\n".join("[" + seg.kind + "] " + seg.text for seg in sections)
+        record = {
+            "roomId": room,
+            "turnKey": key,
+            "memberId": member,
+            "at": utc_now_iso(),
+            "segments": [s.public() for s in sections],
+            "mode": (task or {}).get("mode") or src.get("mode", "direct"),
+            "text": text,
+            "charCount": len(text),
+            "characters": len(text),
+            "estimatedTokens": (len(text) + 3) // 4,
+            "budgetTokens": budget // 4,
+            "replacedRange": list(omitted) if omitted[0] is not None else None,
+            "signature": signature,
+        }
+        for seg in record["segments"]:
+            if seg["kind"] == "attachments":
+                seg["attachmentIds"] = src.get("attachmentIds", [])
+            if seg["kind"] == "board":
+                seg["focusItemId"] = board.focus_item_id
+            if seg["kind"] == "compressed":
+                seg["minuteIds"] = [n[2] for n in notes]
+            seg["title"] = {
+                "roleInstructions": "席位职责",
+                "roster": "成员名单",
+                "request": "本轮指令",
+                "delivery": "圆桌指令",
+                "workspace": "工作目录",
+                "board": "看板焦点",
+                "memory": "圆桌记忆",
+                "publicMessages": "公开消息",
+                "compressed": "前序消息与纪要",
+                "attachments": "附件引用",
+                "quote": "引用原文",
+                "handoff": "交接结论",
+                "workItem": "工作项",
+                "approvedPlan": "已批准计划",
+                "review": "审阅目标",
+                "planGate": "只读计划",
+                "forkSource": "分叉摘要",
+            }.get(seg["kind"], seg["kind"])
+        with self.s.transaction():
+            self.s.save("turnContext", room, key, record)
+        return text, max((m["seq"] for m in recent), default=cursor)
+
+    def commit_context(self, room, member, key):
+        record = self.s.obj("turnContext", room, key)
+        if record:
+            self.s.save("contextStamp", room, member, {"signature": record["signature"]})
+
+    async def inject_idle(self, room):
+        for (rid, mid), (peer, _, _) in list(self.f.peers.items()):
+            if (
+                rid != room
+                or mid == "scribe"
+                or not hasattr(peer, "inject_public")
+                or self.f.locks[rid, mid].locked()
+            ):
+                continue
+            async with self.f.locks[rid, mid]:
+                binding = self.s.binding(rid, mid)
+                if not binding or binding["native"] != peer.sid:
+                    continue
+                rows = self.s.sql.execute(
+                    "SELECT seq,payload FROM host_messages WHERE room=? AND seq>? ORDER BY seq LIMIT 16",
+                    (rid, binding["last_seen"]),
+                ).fetchall()
+                messages = []
+                for r in rows:
+                    m = json.loads(r["payload"])
+                    if m["state"] == "streaming":
+                        break
+                    messages.append(
+                        {"id": m["id"], "authorId": m["authorId"], "excerpt": m.get("excerpt", "")}
+                    )
+                if not messages:
+                    continue
+                try:
+                    await peer.inject_public(messages)
+                except (RuntimeError, OSError, TimeoutError):
+                    continue
+                with self.s.transaction():
+                    self.s.sql.execute(
+                        "UPDATE host_bindings SET last_seen=max(last_seen,?) WHERE room=? AND member=? AND native=?",
+                        (rows[len(messages) - 1]["seq"], rid, mid, peer.sid),
+                    )

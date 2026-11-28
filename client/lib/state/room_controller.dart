@@ -1,29 +1,70 @@
-import 'package:flutter/foundation.dart';
+import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+
+import '../core/diagnostics.dart';
 import '../core/format.dart';
 import '../data/backend.dart';
 import '../data/events.dart';
 import '../data/models.dart';
+import 'turn_process.dart';
 
-/// 一个群的客户端状态：消息时间线、任务、产物、权限请求。
-///
-/// 每条消息各有一个 [ValueNotifier]，流式文字只重建那一条气泡；
-/// 列表本身只在增删消息时通知。
+/// 单个专题圆桌的客户端状态：
+/// * F1：完整 message.updated 补丁合并、revision 单调递增、deliveryRecords 跟踪；
+/// * F2：按帧合并（SchedulerBinding）+ StringBuffer 流式 delta 累加 + offset 去重与缺口重拉；
+/// * F3：历史分页（before / roundId / around）、服务端轮次摘要、rooms/view 偏好同步与窗口上限裁剪；
+/// * F5 / F11：消息附件发送与模型提问卡状态同步。
 class RoomController extends ChangeNotifier {
-  RoomController({required this.roomId, required this.backend});
+  RoomController({
+    required this.roomId,
+    required this.backend,
+    this.onSnapshot,
+    this.capabilities = const HostCapabilities(),
+  });
+
+  static const int maxLoadedMessages = 1000;
 
   final String roomId;
+  final void Function(RoomSnapshot)? onSnapshot;
+  final HostCapabilities capabilities;
+  int _snapshotCursor = 0;
+  int _loadGeneration = 0;
   final RoomBackend backend;
 
   bool loading = true;
+  bool loadingOlder = false;
+  bool hasMoreHistory = false;
+  String? _nextBefore;
   Object? error;
   TaskInfo? task;
+  BoardSnapshot? board;
+  List<MinuteEntry> minutes = const [];
   List<Artifact> artifacts = const [];
   List<ApprovalRequest> approvals = const [];
+  List<QuestionRequest> questions = const [];
+  List<RoundSummary> serverRounds = const [];
+  List<WorkPlan> plans = const [];
+  List<CodeReview> reviews = const [];
+  List<MemoryProposal> memoryProposals = const [];
+
+  String? minutesCursor;
+  int? artifactsNextOffset;
+  String? pendingApprovalsCursor;
+  String? resolvedApprovalsCursor;
+  bool loadingMoreMinutes = false;
+  bool loadingMoreArtifacts = false;
+  bool loadingMoreApprovals = false;
+  final Set<String> _loadingArtifacts = {};
 
   final List<String> _order = [];
   final Map<String, ValueNotifier<Message>> _messages = {};
   final List<BackendEvent> _buffer = [];
+  final Map<String, _PendingDelta> _pendingDeltas = {};
+  final Set<String> _resyncingMessages = {};
+  bool _deltaFrameScheduled = false;
+  Timer? _viewSyncTimer;
+  bool _suppressViewSync = false;
   bool _disposed = false;
 
   /// 打开群之后新到的消息，用于入场动画。
@@ -35,8 +76,192 @@ class RoomController extends ChangeNotifier {
   /// 跳转并高亮的消息 ID。
   final highlight = ValueNotifier<String?>(null);
 
-  /// 右栏“差异”页正在查看的产物。
+  /// 右栏“产物与差异”页正在查看的产物。
   final selectedArtifact = ValueNotifier<String?>(null);
+
+  // ---------------------------------------------------------------------------
+  // 时间线：轮次、筛选与折叠
+  // ---------------------------------------------------------------------------
+
+  List<TimelineRound> _rounds = const [];
+  final Map<String, String> _roundOf = {};
+
+  /// 按轮次组织的时间线（正序）。一轮 = 你的一条发言 + 它引发的全部成员回复与系统事件。
+  List<TimelineRound> get rounds => _rounds;
+  String? roundOf(String messageId) => _roundOf[messageId];
+
+  /// 尚未载入完整消息的更早轮次摘要（来自 `GET rooms/{r}/rounds`）。
+  List<RoundSummary> get unloadedOlderRounds {
+    final loadedIds = {for (final r in _rounds) r.id};
+    return [for (final s in serverRounds) if (!loadedIds.contains(s.id)) s];
+  }
+
+  /// 只看这些作者（空集合表示全部）。
+  final authorFilter = ValueNotifier<Set<String>>(const {});
+
+  /// 是否显示交接、暂停等系统事件。
+  final showEvents = ValueNotifier<bool>(true);
+
+  /// 轮次折叠状态变化时递增。
+  final foldTick = ValueNotifier<int>(0);
+  final Map<String, bool> _roundCollapsed = {};
+
+  bool get filtering => authorFilter.value.isNotEmpty;
+
+  /// 默认只展开最近两轮；进行中的轮次永远展开；用户手动折叠 / 展开后以用户为准。
+  bool isRoundCollapsed(TimelineRound r) {
+    final explicit = _roundCollapsed[r.id];
+    if (explicit != null) return explicit;
+    final i = _rounds.indexOf(r);
+    return r.items.isNotEmpty && i >= 0 && i < _rounds.length - 2 && !r.active;
+  }
+
+  void setRoundCollapsed(String id, bool collapsed) {
+    _roundCollapsed[id] = collapsed;
+    foldTick.value++;
+    _scheduleViewSync();
+  }
+
+  /// 折叠除最新一轮以外的所有轮次。
+  void collapseEarlier() {
+    for (final r in _rounds) {
+      _roundCollapsed[r.id] = r != _rounds.lastOrNull && r.items.isNotEmpty && !r.active;
+    }
+    foldTick.value++;
+    _scheduleViewSync();
+  }
+
+  void expandAll() {
+    for (final r in _rounds) {
+      _roundCollapsed[r.id] = false;
+    }
+    foldTick.value++;
+    _scheduleViewSync();
+  }
+
+  void setShowEvents(bool show) {
+    if (showEvents.value == show) return;
+    showEvents.value = show;
+    _scheduleViewSync();
+  }
+
+  /// 切换“只看某位”；exclusive 为真时只保留这一位。
+  void toggleAuthor(String id, {bool exclusive = false}) {
+    final next = {...authorFilter.value};
+    if (exclusive) {
+      authorFilter.value = next.length == 1 && next.contains(id) ? const {} : {id};
+    } else {
+      if (!next.remove(id)) next.add(id);
+      authorFilter.value = next;
+    }
+    _scheduleViewSync();
+    if (authorFilter.value.isNotEmpty && hasMoreHistory && capabilities.messagesRounds) {
+      unawaited(_fetchFilteredHistory(authorFilter.value.toList()));
+    }
+  }
+
+  void clearFilter() {
+    if (authorFilter.value.isEmpty) return;
+    authorFilter.value = const {};
+    _scheduleViewSync();
+  }
+
+  Future<void> _fetchFilteredHistory(List<String> authors) async {
+    try {
+      final page = await backend.listMessages(
+        roomId,
+        authorIds: authors,
+        includeRoots: true,
+        limit: 120,
+      );
+      if (_disposed || page.items.isEmpty) return;
+      _mergeMessages(page.items, prune: false);
+    } on Object catch (e) {
+      DiagLog.record('room.filterFetch', e);
+    }
+  }
+
+  void _scheduleViewSync() {
+    if (_suppressViewSync || !capabilities.roomsView || _disposed) return;
+    _viewSyncTimer?.cancel();
+    _viewSyncTimer = Timer(const Duration(milliseconds: 450), () {
+      if (_disposed) return;
+      final patch = <String, Object?>{
+        'authorFilter': authorFilter.value.toList(),
+        'showEvents': showEvents.value,
+        'rounds': Map<String, bool>.from(_roundCollapsed),
+      };
+      unawaited(backend.patchRoomView(roomId, patch).then((_) {}, onError: (Object e) {
+        DiagLog.record('room.patchView', e);
+      }));
+    });
+  }
+
+  /// 某条消息在当前筛选下是否可见。
+  bool visible(Message m) {
+    if (m.isEvent) return showEvents.value && !filtering;
+    return !filtering || authorFilter.value.contains(m.authorId);
+  }
+
+  /// 按作者统计已加载的发言条数（用于筛选提示）。
+  int countBy(Set<String> authors) =>
+      _messages.values.where((n) => !n.value.isEvent && authors.contains(n.value.authorId)).length;
+
+  void _rebuildRounds() {
+    final rounds = <TimelineRound>[];
+    final byId = <String, TimelineRound>{};
+    _roundOf.clear();
+    TimelineRound? latest;
+    for (final id in _order) {
+      final n = _messages[id];
+      if (n == null) continue;
+      final m = n.value;
+      TimelineRound? target = m.roundId == null ? null : byId[m.roundId!];
+      if (target == null && m.isUser && !m.isEvent) {
+        final r = TimelineRound(id: m.roundId ?? m.id, root: n, start: m.createdAt);
+        rounds.add(r);
+        byId[r.id] = r;
+        _roundOf[m.id] = r.id;
+        latest = r;
+        continue;
+      }
+      if (target == null && m.replyToId != null) {
+        final rid = _roundOf[m.replyToId!];
+        if (rid != null) target = byId[rid];
+      }
+      target ??= latest;
+      if (target == null) {
+        target = TimelineRound(id: 'round:${m.id}', start: m.createdAt);
+        rounds.add(target);
+        byId[target.id] = target;
+        latest = target;
+      }
+      target.items.add(n);
+      _roundOf[m.id] = target.id;
+    }
+    _rounds = rounds;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 回合过程（按 turnKey 缓存，卡片可见时按需读取）
+  // ---------------------------------------------------------------------------
+
+  final Map<String, TurnProcess> _processes = {};
+
+  TurnProcess process(String turnKey, {ProcessSummary? initialSummary}) {
+    final p = _processes.putIfAbsent(
+      turnKey,
+      () => TurnProcess(
+        backend: backend,
+        roomId: roomId,
+        turnKey: turnKey,
+        initialSummary: initialSummary,
+        capabilities: capabilities,
+      ),
+    );
+    if (initialSummary != null) p.adoptSummary(initialSummary, notify: false);
+    return p;
+  }
 
   int get count => _order.length;
 
@@ -50,14 +275,89 @@ class RoomController extends ChangeNotifier {
 
   Artifact? artifact(String? id) => id == null ? null : artifacts.where((a) => a.id == id).firstOrNull;
   List<ApprovalRequest> get pending => approvals.where((a) => a.isPending).toList();
+  List<QuestionRequest> get pendingQuestions => questions.where((q) => q.isPending).toList();
+  List<WorkPlan> get pendingPlans => plans.where((p) => p.isPending).toList();
+  List<MemoryProposal> get pendingMemoryProposals => memoryProposals.where((p) => p.isPending).toList();
+
+  /// 需要用户注意的失败/待核对/阻塞消息（供注意力收件箱聚合）。
+  List<Message> get attentionMessages => [
+        for (final id in _order.reversed)
+          if (_messages[id]?.value case final m?)
+            if (!m.isEvent &&
+                (m.state == MessageState.failed ||
+                    m.state == MessageState.uncertain ||
+                    m.purpose == 'blocker' ||
+                    m.purpose == 'decision_needed'))
+              m,
+      ];
+
+  /// 将双轨纪要按 milestoneId 与时间锚点（alignedAt）对齐分组，最新节点在最下方（正序时间轴）。
+  List<AlignedMilestone> get alignedMilestones {
+    final sorted = List.of(minutes)
+      ..sort((a, b) {
+        final cmp = a.alignedAt.compareTo(b.alignedAt);
+        return cmp != 0 ? cmp : a.seq.compareTo(b.seq);
+      });
+    final map = <String, _MilestoneAcc>{};
+    for (final e in sorted) {
+      final acc = map.putIfAbsent(e.milestoneId, () => _MilestoneAcc(e.milestoneId, e.alignedAt, e.kind));
+      switch (e.track) {
+        case MinuteTrack.participant:
+          acc.participant.add(e);
+        case MinuteTrack.scribe:
+          acc.scribe.add(e);
+        case MinuteTrack.user:
+          acc.user.add(e);
+      }
+    }
+    return [
+      for (final a in map.values)
+        AlignedMilestone(
+          milestoneId: a.id,
+          alignedAt: a.alignedAt,
+          kind: a.kind,
+          participantEntries: List.unmodifiable(a.participant),
+          scribeEntries: List.unmodifiable(a.scribe),
+          userEntries: List.unmodifiable(a.user),
+        ),
+    ];
+  }
+
+  /// 返回与指定轮次关联的轻量书记员记录（优先按 refMessageIds 关联，其次按时间锚点落在本轮区间内）。
+  List<MinuteEntry> scribeMinutesForRound(TimelineRound round) {
+    final ids = <String>{
+      if (round.root != null) round.root!.value.id,
+      for (final n in round.items) n.value.id,
+    };
+    final idx = _rounds.indexOf(round);
+    final nextStart = (idx >= 0 && idx + 1 < _rounds.length) ? _rounds[idx + 1].start : null;
+    final out = <MinuteEntry>[];
+    for (final e in minutes) {
+      if (e.track != MinuteTrack.scribe) continue;
+      if (e.refMessageIds.isNotEmpty) {
+        if (e.refMessageIds.any(ids.contains)) out.add(e);
+      } else if (!e.alignedAt.isBefore(round.start) && (nextStart == null || e.alignedAt.isBefore(nextStart))) {
+        out.add(e);
+      }
+    }
+    out.sort((a, b) {
+      final cmp = a.alignedAt.compareTo(b.alignedAt);
+      return cmp != 0 ? cmp : a.seq.compareTo(b.seq);
+    });
+    return out;
+  }
 
   Future<void> load() async {
+    final generation = ++_loadGeneration;
     loading = true;
     error = null;
+    _pendingDeltas.clear();
     _notify();
     try {
-      final snap = await backend.loadRoom(roomId);
-      if (_disposed) return;
+      final snap = await backend.loadRoom(roomId, bounded: capabilities.snapshotV2 || capabilities.messagesRounds);
+      if (_disposed || generation != _loadGeneration) return;
+      _snapshotCursor = snap.cursor;
+      onSnapshot?.call(snap);
       for (final n in _messages.values) {
         n.dispose();
       }
@@ -67,19 +367,301 @@ class RoomController extends ChangeNotifier {
         _order.add(m.id);
         _messages[m.id] = ValueNotifier(m);
       }
+      _rebuildRounds();
       task = snap.task;
+      board = snap.board;
+      minutes = snap.minutes;
       artifacts = snap.artifacts;
       approvals = snap.approvals;
+      questions = snap.questions;
+      minutesCursor = snap.minutesCursor;
+      artifactsNextOffset = snap.artifactsNextOffset;
+      pendingApprovalsCursor = snap.pendingApprovalsCursor;
+      resolvedApprovalsCursor = snap.resolvedApprovalsCursor;
       selectedArtifact.value ??= artifacts.isEmpty ? null : artifacts.first.id;
+      _nextBefore = _order.isEmpty ? null : _order.first;
+      hasMoreHistory = capabilities.messagesRounds && snap.messages.length >= 80;
       loading = false;
       final buffered = List.of(_buffer);
       _buffer.clear();
       buffered.forEach(_apply);
+      flushPendingDeltas();
+      if (capabilities.roomsView) unawaited(_loadViewPrefs(generation));
+      if (capabilities.messagesRounds) unawaited(_loadInitialRounds(generation));
+      if (capabilities.plansGate) unawaited(_loadPlans(generation));
+      if (capabilities.reviews) unawaited(_loadReviews(generation));
+      if (capabilities.roomsMemory) unawaited(_loadMemoryProposals(generation));
+      if (selectedArtifact.value != null) unawaited(ensureArtifactDiff(selectedArtifact.value!));
     } on Object catch (e) {
       if (_disposed) return;
+      if (generation != _loadGeneration) return;
+      DiagLog.record('room.load:$roomId', e);
       error = e;
       loading = false;
     }
+    _notify();
+  }
+
+  Future<void> _loadViewPrefs(int generation) async {
+    try {
+      final prefs = await backend.getRoomView(roomId);
+      if (_disposed || generation != _loadGeneration) return;
+      _suppressViewSync = true;
+      try {
+        if (prefs.authorFilter.isNotEmpty) {
+          authorFilter.value = prefs.authorFilter.toSet();
+        }
+        showEvents.value = prefs.showEvents;
+        if (prefs.rounds.isNotEmpty) {
+          _roundCollapsed.addAll(prefs.rounds);
+          foldTick.value++;
+        }
+      } finally {
+        _suppressViewSync = false;
+      }
+    } on Object catch (e) {
+      DiagLog.record('room.getView', e);
+    }
+  }
+
+  Future<void> _loadInitialRounds(int generation) async {
+    try {
+      final page = await backend.listRounds(roomId, limit: 30);
+      if (_disposed || generation != _loadGeneration) return;
+      serverRounds = page.items;
+      final loadedRoundIds = {for (final r in _rounds) r.id};
+      if (page.nextBefore != null || page.items.any((r) => !loadedRoundIds.contains(r.id))) {
+        hasMoreHistory = true;
+      }
+      _notify();
+    } on Object catch (e) {
+      DiagLog.record('room.listRounds', e);
+    }
+  }
+
+  Future<void> _loadPlans(int generation) async {
+    try {
+      final items = await backend.listPlans(roomId);
+      if (_disposed || generation != _loadGeneration) return;
+      plans = items;
+      _notify();
+    } on Object catch (e) {
+      DiagLog.record('room.listPlans', e);
+    }
+  }
+
+  Future<void> _loadReviews(int generation) async {
+    try {
+      final items = await backend.listReviews(roomId);
+      if (_disposed || generation != _loadGeneration) return;
+      reviews = items;
+      _notify();
+    } on Object catch (e) {
+      DiagLog.record('room.listReviews', e);
+    }
+  }
+
+  Future<void> _loadMemoryProposals(int generation) async {
+    try {
+      final items = await backend.listMemoryProposals(roomId);
+      if (_disposed || generation != _loadGeneration) return;
+      memoryProposals = items;
+      _notify();
+    } on Object catch (e) {
+      DiagLog.record('room.listMemoryProposals', e);
+    }
+  }
+
+  Future<void> refreshPlans() => _loadPlans(_loadGeneration);
+  Future<void> refreshReviews() => _loadReviews(_loadGeneration);
+  Future<void> refreshMemoryProposals() => _loadMemoryProposals(_loadGeneration);
+
+  /// 0.8 Snapshot v2：按游标续读更早纪要。
+  Future<void> loadMoreMinutes() async {
+    if (_disposed || loadingMoreMinutes || minutesCursor == null) return;
+    loadingMoreMinutes = true;
+    _notify();
+    try {
+      final page = await backend.listMinutes(roomId, before: minutesCursor, limit: 50);
+      if (_disposed) return;
+      minutesCursor = page.nextBefore;
+      final existing = {for (final e in minutes) e.id};
+      final added = [for (final e in page.entries) if (!existing.contains(e.id)) e];
+      if (added.isNotEmpty) {
+        minutes = [...added, ...minutes];
+      }
+    } on Object catch (e) {
+      DiagLog.record('room.loadMoreMinutes', e);
+    } finally {
+      loadingMoreMinutes = false;
+      _notify();
+    }
+  }
+
+  /// 0.8 Snapshot v2：按偏移量续读更多产物。
+  Future<void> loadMoreArtifacts() async {
+    if (_disposed || loadingMoreArtifacts || artifactsNextOffset == null) return;
+    loadingMoreArtifacts = true;
+    _notify();
+    try {
+      final page = await backend.listArtifacts(roomId, offset: artifactsNextOffset!, limit: 50);
+      if (_disposed) return;
+      artifactsNextOffset = page.nextOffset;
+      final existing = {for (final a in artifacts) a.id};
+      final added = [for (final a in page.items) if (!existing.contains(a.id)) a];
+      if (added.isNotEmpty) {
+        artifacts = [...artifacts, ...added];
+      }
+    } on Object catch (e) {
+      DiagLog.record('room.loadMoreArtifacts', e);
+    } finally {
+      loadingMoreArtifacts = false;
+      _notify();
+    }
+  }
+
+  /// 0.8 Snapshot v2：产物列表省略 diff 正文，选中补丁产物时按需拉取详情。
+  Future<void> ensureArtifactDiff(String artifactId) async {
+    final cur = artifact(artifactId);
+    if (cur == null || cur.diff != null || cur.kind != ArtifactKind.patch) return;
+    if (_disposed || !_loadingArtifacts.add(artifactId)) return;
+    try {
+      final full = await backend.getArtifact(roomId, artifactId);
+      if (_disposed) return;
+      artifacts = [for (final a in artifacts) a.id == artifactId ? full : a];
+      _notify();
+    } on Object catch (e) {
+      DiagLog.record('room.getArtifact:$artifactId', e);
+    } finally {
+      _loadingArtifacts.remove(artifactId);
+    }
+  }
+
+  /// 0.8 Snapshot v2：按游标续读更多已处理审批。
+  Future<void> loadMoreApprovals({bool resolved = true}) async {
+    final cursor = resolved ? resolvedApprovalsCursor : pendingApprovalsCursor;
+    if (_disposed || loadingMoreApprovals || cursor == null) return;
+    loadingMoreApprovals = true;
+    _notify();
+    try {
+      final page = await backend.listApprovals(
+        roomId,
+        state: resolved ? 'resolved' : 'pending',
+        before: cursor,
+        limit: 40,
+      );
+      if (_disposed) return;
+      if (resolved) {
+        resolvedApprovalsCursor = page.nextBefore;
+      } else {
+        pendingApprovalsCursor = page.nextBefore;
+      }
+      final existing = {for (final a in approvals) a.id};
+      final added = [for (final a in page.items) if (!existing.contains(a.id)) a];
+      if (added.isNotEmpty) {
+        approvals = [...added, ...approvals];
+      }
+    } on Object catch (e) {
+      DiagLog.record('room.loadMoreApprovals', e);
+    } finally {
+      loadingMoreApprovals = false;
+      _notify();
+    }
+  }
+
+  /// F3：向上滚动到顶部时分页加载更早消息。
+  Future<bool> loadOlderHistory({int limit = 80}) async {
+    if (_disposed || loading || loadingOlder || !hasMoreHistory) return false;
+    final cursor = _nextBefore ?? (_order.isEmpty ? null : _order.first);
+    if (cursor == null) {
+      hasMoreHistory = false;
+      _notify();
+      return false;
+    }
+    loadingOlder = true;
+    _notify();
+    try {
+      final page = await backend.listMessages(roomId, before: cursor, limit: limit);
+      if (_disposed) return false;
+      _nextBefore = page.nextBefore;
+      hasMoreHistory = page.nextBefore != null && page.items.isNotEmpty;
+      if (page.items.isEmpty) {
+        hasMoreHistory = false;
+        return false;
+      }
+      _mergeMessages(page.items, pruneFromEnd: true);
+      return true;
+    } on Object catch (e) {
+      DiagLog.record('room.loadOlder', e);
+      return false;
+    } finally {
+      loadingOlder = false;
+      _notify();
+    }
+  }
+
+  /// F3：展开更早轮次摘要时按 `roundId` 拉取该轮完整消息。
+  Future<void> loadRoundMessages(String roundId) async {
+    try {
+      final page = await backend.listMessages(roomId, roundId: roundId, limit: 200);
+      if (_disposed || page.items.isEmpty) return;
+      _mergeMessages(page.items, prune: false);
+      setRoundCollapsed(roundId, false);
+    } on Object catch (e) {
+      DiagLog.record('room.loadRound:$roundId', e);
+    }
+  }
+
+  void _mergeMessages(List<Message> incoming, {bool prune = true, bool pruneFromEnd = false}) {
+    var added = false;
+    for (final m in incoming) {
+      final existing = _messages[m.id];
+      if (existing != null) {
+        if (m.revision >= existing.value.revision) {
+          existing.value = m;
+        }
+      } else {
+        _messages[m.id] = ValueNotifier(m);
+        _order.add(m.id);
+        added = true;
+      }
+    }
+    if (added) {
+      _order.sort((a, b) {
+        final ma = _messages[a]?.value;
+        final mb = _messages[b]?.value;
+        if (ma == null || mb == null) return 0;
+        final cmp = ma.createdAt.compareTo(mb.createdAt);
+        return cmp != 0 ? cmp : a.compareTo(b);
+      });
+      if (prune && _order.length > maxLoadedMessages) {
+        final excess = _order.length - maxLoadedMessages;
+        if (pruneFromEnd) {
+          // 加载更早历史时仅超过上限才裁剪最末尾非流式消息
+          for (var i = 0; i < excess && _order.isNotEmpty; i++) {
+            final lastId = _order.last;
+            if (_messages[lastId]?.value.isStreaming == true) break;
+            _order.removeLast();
+            _messages.remove(lastId)?.dispose();
+          }
+        } else {
+          for (var i = 0; i < excess && _order.isNotEmpty; i++) {
+            final firstId = _order.removeAt(0);
+            _messages.remove(firstId)?.dispose();
+            hasMoreHistory = true;
+          }
+          _nextBefore = _order.isEmpty ? null : _order.first;
+        }
+      }
+      _rebuildRounds();
+      _notify();
+    }
+  }
+
+  void updateSharedGit(GitState git) {
+    final b = board;
+    if (b == null) return;
+    board = b.copyWith(git: git);
     _notify();
   }
 
@@ -91,43 +673,198 @@ class RoomController extends ChangeNotifier {
     _apply(e);
   }
 
+  /// F2：将当前帧积攒的流式 delta 一次性提交到各自的 ValueNotifier，每帧最多触发一次重建。
+  void flushPendingDeltas() {
+    _deltaFrameScheduled = false;
+    if (_disposed || _pendingDeltas.isEmpty) return;
+    final batch = Map<String, _PendingDelta>.from(_pendingDeltas);
+    _pendingDeltas.clear();
+    for (final entry in batch.entries) {
+      final n = _messages[entry.key];
+      if (n == null) continue;
+      final m = n.value;
+      final d = entry.value;
+      final nextText = d.text.toString();
+      final nextThought = d.thought.toString();
+      if (nextText.isEmpty && nextThought.isEmpty && d.revision == null) continue;
+      n.value = m.copyWith(
+        body: nextText.isEmpty ? m.body : m.body + nextText,
+        thoughts: nextThought.isEmpty ? m.thoughts : m.thoughts + nextThought,
+        revision: (d.revision != null && d.revision! > m.revision) ? d.revision : m.revision,
+        updatedAt: d.updatedAt ?? m.updatedAt,
+      );
+    }
+  }
+
+  void _scheduleDeltaFlush() {
+    if (_deltaFrameScheduled || _disposed) return;
+    _deltaFrameScheduled = true;
+    try {
+      SchedulerBinding.instance.scheduleFrameCallback((_) => flushPendingDeltas());
+      SchedulerBinding.instance.ensureVisualUpdate();
+    } on Object {
+      scheduleMicrotask(flushPendingDeltas);
+    }
+  }
+
+  Future<void> _resyncMessage(String messageId) async {
+    if (_disposed || !_resyncingMessages.add(messageId)) return;
+    try {
+      final freshMsg = await backend.getMessage(roomId, messageId);
+      if (_disposed) return;
+      _pendingDeltas.remove(messageId);
+      final n = _messages[messageId];
+      if (n != null && freshMsg.revision >= n.value.revision) {
+        n.value = freshMsg;
+      }
+    } on Object catch (e) {
+      DiagLog.record('room.resyncMessage:$messageId', e);
+    } finally {
+      _resyncingMessages.remove(messageId);
+    }
+  }
+
   void _apply(BackendEvent e) {
+    final seq = BackendEvent.sequences[e];
+    if (seq != null && seq <= _snapshotCursor) return;
+
+    // F2：流式 delta 先进入按帧合批缓冲 + offset Unicode 码点幂等/缺口检测（COLLABORATION.md）。
+    if (e is MessageDelta) {
+      final n = _messages[e.messageId];
+      if (n == null) return;
+      final pending = _pendingDeltas[e.messageId];
+      final currentBodyRunes = n.value.body.runes.length + (pending?.text.toString().runes.length ?? 0);
+      var textToAppend = e.text;
+      if (e.offset != null && textToAppend.isNotEmpty) {
+        final off = e.offset!;
+        if (off > currentBodyRunes) {
+          // 检测到中间缺口：触发单条消息重拉兜底。
+          unawaited(_resyncMessage(e.messageId));
+          return;
+        }
+        if (off < currentBodyRunes) {
+          final overlap = currentBodyRunes - off;
+          final runes = textToAppend.runes;
+          if (overlap >= runes.length) {
+            textToAppend = '';
+          } else {
+            textToAppend = String.fromCharCodes(runes.skip(overlap));
+          }
+        }
+      }
+      if (textToAppend.isEmpty && e.thought.isEmpty && e.revision == null) return;
+      final acc = _pendingDeltas.putIfAbsent(e.messageId, _PendingDelta.new);
+      if (textToAppend.isNotEmpty) acc.text.write(textToAppend);
+      if (e.thought.isNotEmpty) acc.thought.write(e.thought);
+      if (e.revision != null && (acc.revision == null || e.revision! > acc.revision!)) {
+        acc.revision = e.revision;
+      }
+      if (e.updatedAt != null) acc.updatedAt = e.updatedAt;
+      _scheduleDeltaFlush();
+      return;
+    }
+
+    // 非 delta 事件到来前先刷新所有待合批 delta，保证顺序绝对一致。
+    if (_pendingDeltas.isNotEmpty) flushPendingDeltas();
+
     switch (e) {
       case MessageCreated(:final message):
+        if (message.processRef?.summary case final s?) {
+          _processes[message.processRef!.turnKey]?.adoptSummary(s);
+        }
         final existing = _messages[message.id];
         if (existing != null) {
-          existing.value = message;
+          if (message.revision >= existing.value.revision) {
+            existing.value = message;
+          }
           return;
         }
         _order.add(message.id);
         _messages[message.id] = ValueNotifier(message);
         fresh.add(message.id);
         if (message.artifactIds.isNotEmpty) selectedArtifact.value = message.artifactIds.first;
+        // 仅在超过上限且非初始加载时裁剪最老消息，保持有界内存。
+        if (_order.length > maxLoadedMessages) {
+          final oldestId = _order.removeAt(0);
+          _messages.remove(oldestId)?.dispose();
+          hasMoreHistory = true;
+          _nextBefore = _order.isEmpty ? null : _order.first;
+        }
+        _rebuildRounds();
         _notify();
-      case MessageDelta(:final messageId, :final text, :final thought):
-        final n = _messages[messageId];
-        if (n == null) return;
-        n.value = n.value.copyWith(body: n.value.body + text, thoughts: n.value.thoughts + thought);
       case final MessagePatched p:
         final n = _messages[p.messageId];
         if (n == null) return;
         final m = n.value;
+        // F1：按 revision 单调递增丢弃过期补丁。
+        if (p.revision != null && m.revision > 0 && p.revision! < m.revision) return;
         var tools = m.toolCalls;
-        final tc = p.toolCall;
-        if (tc != null) {
+        if (p.toolCalls != null) {
+          tools = p.toolCalls!;
+        } else if (p.toolCall != null) {
+          final tc = p.toolCall!;
           final i = tools.indexWhere((x) => x.id == tc.id);
           tools = i < 0 ? [...tools, tc] : [for (final x in tools) x.id == tc.id ? tc : x];
         }
+        final nextRef = p.processRef ?? m.processRef;
+        if (p.processRef?.summary case final s?) {
+          _processes[p.processRef!.turnKey]?.adoptSummary(s);
+        }
+        // F1：合并 deliveryRecords，并同步更新简化版 deliveries 映射。
+        Map<String, DeliveryRecord>? nextDeliveryRecords;
+        Map<String, DeliveryState>? nextDeliveries;
+        if (p.deliveryRecords != null) {
+          nextDeliveryRecords = {...m.deliveryRecords, ...p.deliveryRecords!};
+          nextDeliveries = {
+            ...m.deliveries,
+            for (final e in p.deliveryRecords!.entries)
+              e.key: DeliveryState.values.asNameMap()[e.value.state] ?? DeliveryState.queued,
+          };
+        }
+        if (p.deliveries != null) {
+          nextDeliveries = {...(nextDeliveries ?? m.deliveries), ...p.deliveries!};
+        }
+        final nextArtifactIds = p.artifactIds ?? m.artifactIds;
+        if (p.artifactIds != null && p.artifactIds!.isNotEmpty) {
+          selectedArtifact.value = p.artifactIds!.first;
+        }
         n.value = m.copyWith(
+          body: p.body,
+          to: p.to,
           state: p.state,
           thinkingSeconds: p.thinkingSeconds ?? m.thinkingSeconds,
           toolCalls: tools,
-          deliveries: p.deliveries == null ? null : {...m.deliveries, ...p.deliveries!},
-          artifactIds: p.artifactIds,
+          deliveries: nextDeliveries,
+          deliveryRecords: nextDeliveryRecords,
+          artifactIds: nextArtifactIds,
+          attachmentIds: p.attachmentIds,
+          processRef: nextRef,
+          excerpt: p.excerpt,
+          revision: p.revision != null && p.revision! > m.revision ? p.revision : m.revision,
+          updatedAt: p.updatedAt ?? m.updatedAt,
+          purpose: p.purpose,
+          systemPurpose: p.systemPurpose,
         );
+        if (p.state == MessageState.failed || p.state == MessageState.uncertain) {
+          _notify();
+        }
+      case RoundUpdated(:final round):
+        final idx = serverRounds.indexWhere((r) => r.id == round.id);
+        serverRounds = idx < 0
+            ? [...serverRounds, round]
+            : [for (var i = 0; i < serverRounds.length; i++) i == idx ? round : serverRounds[i]];
+        _notify();
       case TaskChanged(task: final t):
         task = t;
         _notify();
+      case BoardChanged(board: final b):
+        board = b;
+        _notify();
+      case MinuteAppended(:final entry):
+        if (!minutes.any((m) => m.id == entry.id)) {
+          minutes = [...minutes, entry];
+          _notify();
+        }
       case ArtifactAdded(:final artifact):
         artifacts = [...artifacts.where((a) => a.id != artifact.id), artifact];
         _notify();
@@ -137,19 +874,206 @@ class RoomController extends ChangeNotifier {
       case ApprovalResolved(:final approvalId, :final optionId):
         approvals = [for (final a in approvals) a.id == approvalId ? a.resolve(optionId) : a];
         _notify();
+      case QuestionRequested(:final question):
+        questions = [...questions.where((q) => q.id != question.id), question];
+        _notify();
+      case QuestionAnswered(:final question):
+        questions = [
+          for (final q in questions) q.id == question.id ? question : q,
+          if (!questions.any((q) => q.id == question.id)) question,
+        ];
+        _notify();
+      case ProcessUpdated(:final turnKey):
+        _processes[turnKey]?.onUpdated(e);
+      case PlanUpdated(:final plan):
+        plans = [
+          for (final x in plans) x.id == plan.id ? plan : x,
+          if (!plans.any((x) => x.id == plan.id)) plan,
+        ];
+        _notify();
+      case ReviewUpdated(:final review):
+        if (review != null) {
+          reviews = [
+            for (final x in reviews) x.id == review.id ? review : x,
+            if (!reviews.any((x) => x.id == review.id)) review,
+          ];
+          _notify();
+        } else if (capabilities.reviews) {
+          unawaited(refreshReviews());
+        }
+      case MemoryProposalUpdated(:final proposal):
+        if (proposal != null) {
+          memoryProposals = [
+            for (final x in memoryProposals) x.id == proposal.id ? proposal : x,
+            if (!memoryProposals.any((x) => x.id == proposal.id)) proposal,
+          ];
+          _notify();
+        } else if (capabilities.roomsMemory) {
+          unawaited(refreshMemoryProposals());
+        }
+      case MemoryUpdated():
+      case BoardActivityEvent():
+      case AttentionChanged():
+      case HostHealthUpdated():
+      case HostSettingsUpdated():
+      case AcpProfileUpdated():
+      case AutomationUpdated():
+      case ProactiveUpdated():
+      case UsageUpdated():
+      case ApprovalRulesUpdated():
+      case MessageDelta():
       case MemberChanged():
+      case HostReset():
+      case ProjectChanged():
       case RoomChanged():
+      case ProjectGitChanged():
+      case ScribeStatusChanged():
+      case MemberProfileChanged():
+      case RosterChanged():
+      case WorkspaceChanged():
+      case AgentSettingsChanged():
+      case AutocompleteSettingsChanged():
         break;
     }
   }
 
-  /// 发言。先在本地插入一条，服务端以 clientMessageId 作为消息 ID 回显后原地替换。
+  Future<WorkPlan> resolvePlan(String planId, {required String decision, Object? comments, int? expectedVersion}) async {
+    final updated = await backend.resolvePlan(
+      planId,
+      decision: decision,
+      comments: comments,
+      expectedVersion: expectedVersion,
+    );
+    if (_disposed) return updated;
+    plans = [
+      for (final x in plans) x.id == updated.id ? updated : x,
+      if (!plans.any((x) => x.id == updated.id)) updated,
+    ];
+    _notify();
+    return updated;
+  }
+
+  Future<void> resolveMemoryProposal(String proposalId, {required String decision}) async {
+    await backend.resolveMemoryProposal(roomId, proposalId, decision: decision);
+    if (_disposed) return;
+    await refreshMemoryProposals();
+  }
+
+  Future<void> answerQuestion(QuestionRequest q, {Json? answers, bool cancel = false}) async {
+    final updated = await backend.answerQuestion(q.id, answers: answers, cancel: cancel);
+    if (_disposed) return;
+    questions = [
+      for (final x in questions) x.id == updated.id ? updated : x,
+      if (!questions.any((x) => x.id == updated.id)) updated,
+    ];
+    _notify();
+  }
+
+  Future<void> upsertBoardItem({
+    String? id,
+    required String title,
+    required BoardItemStatus status,
+    String? ownerId,
+    String summary = '',
+    int? expectedVersion,
+    List<String>? dependsOn,
+    List<String>? paths,
+    AcceptanceSpec? acceptance,
+  }) async {
+    final next = await backend.upsertBoardItem(
+      roomId,
+      id: id,
+      title: title,
+      status: status,
+      ownerId: ownerId,
+      summary: summary,
+      expectedVersion: capabilities.boardExpectedVersion ? expectedVersion : null,
+      dependsOn: dependsOn,
+      paths: paths,
+      acceptance: acceptance,
+    );
+    board = next;
+    _notify();
+  }
+
+  Future<void> setBoardFocus({String? goal, String? focusItemId}) async {
+    final next = await backend.setBoardFocus(
+      roomId,
+      goal: goal,
+      focusItemId: focusItemId,
+      expectedVersion: capabilities.boardExpectedVersion ? board?.version : null,
+    );
+    board = next;
+    _notify();
+  }
+
+  Future<void> appendUserMinute({
+    required String title,
+    required List<String> bullets,
+    MinuteKind kind = MinuteKind.decision,
+    bool triggerScribe = true,
+  }) async {
+    final entry = await backend.appendUserMinute(
+      roomId,
+      title: title,
+      bullets: bullets,
+      kind: kind,
+      triggerScribe: triggerScribe,
+    );
+    if (!minutes.any((m) => m.id == entry.id)) {
+      minutes = [...minutes, entry];
+      _notify();
+    }
+  }
+
+  String exportMinutesMarkdown(String roomName, String Function(String id) nameOf) {
+    final b = board;
+    final buf = StringBuffer()
+      ..writeln('# 会议纪要 · $roomName')
+      ..writeln()
+      ..writeln('- 目标：${b?.goal.isNotEmpty == true ? b!.goal : roomName}')
+      ..writeln('- 共享 Git：`${b?.git.branch ?? 'main'}`（改动 ${b?.git.dirtyCount ?? 0}）')
+      ..writeln()
+      ..writeln('---')
+      ..writeln();
+    final list = alignedMilestones;
+    for (var i = 0; i < list.length; i++) {
+      final ms = list[i];
+      buf.writeln('## #${i + 1} · ${clockLabel(ms.alignedAt)} · ${ms.kind.label} (`${ms.milestoneId}`)');
+      buf.writeln();
+      for (final e in ms.userEntries) {
+        buf.writeln('### [用户拍板] ${e.title}');
+        for (final line in e.bullets) {
+          buf.writeln('- $line');
+        }
+        buf.writeln();
+      }
+      for (final e in ms.participantEntries) {
+        buf.writeln('### [参会交接 · ${nameOf(e.authorId)}] ${e.title}');
+        for (final line in e.bullets) {
+          buf.writeln('- $line');
+        }
+        buf.writeln();
+      }
+      for (final e in ms.scribeEntries) {
+        buf.writeln('### [轻量书记员 · 时间对齐] ${e.title}');
+        for (final line in e.bullets) {
+          buf.writeln('- $line');
+        }
+        buf.writeln();
+      }
+    }
+    return buf.toString();
+  }
+
   Future<void> send({
     required String body,
     required SendMode mode,
     required List<String> recipients,
     int? handoffLimit,
     String? doneWhen,
+    List<String> attachmentIds = const [],
+    Json? board,
   }) async {
     final req = SendMessageRequest(
       clientMessageId: newId('msg'),
@@ -160,9 +1084,11 @@ class RoomController extends ChangeNotifier {
       replyToId: replyTo.value?.id,
       handoffLimit: handoffLimit,
       doneWhen: doneWhen,
+      attachmentIds: attachmentIds,
+      board: board,
     );
     final wakes = mode != SendMode.group;
-    final firstHop = mode == SendMode.relay ? recipients.take(1).toList() : recipients;
+    final firstHop = mode.usesBudget ? recipients.take(1).toList() : recipients;
     _apply(MessageCreated(Message(
       id: req.clientMessageId,
       roomId: roomId,
@@ -172,15 +1098,56 @@ class RoomController extends ChangeNotifier {
       createdAt: DateTime.now(),
       body: body,
       deliveries: {if (wakes) for (final m in firstHop) m: DeliveryState.queued},
+      deliveryRecords: {if (wakes) for (final m in firstHop) m: const DeliveryRecord(state: 'queued')},
+      attachmentIds: attachmentIds,
       meta: {'mode': mode.name},
     )));
     replyTo.value = null;
-    await backend.sendMessage(req);
+    try {
+      await backend.sendMessage(req);
+    } on BackendException catch (e) {
+      final record = _messages[req.clientMessageId];
+      if (record != null) {
+        record.value = record.value.copyWith(state: e.status == null ? MessageState.uncertain : MessageState.failed);
+        _notify();
+      }
+      rethrow;
+    }
   }
 
   Future<void> relay(RelayCommand command) => backend.relayControl(roomId, command);
 
-  void jumpTo(String messageId) {
+  /// F3：支持跳转到尚未加载的历史消息（优先 `messages?around=<id>&limit=41`，回退单条查询）。
+  Future<void> jumpTo(String messageId) async {
+    if (!_messages.containsKey(messageId)) {
+      try {
+        if (capabilities.messagesRounds) {
+          final page = await backend.listMessages(roomId, around: messageId, limit: 41);
+          if (_disposed) return;
+          if (page.items.isNotEmpty) {
+            _mergeMessages(page.items, prune: false);
+          }
+        }
+        if (!_messages.containsKey(messageId)) {
+          final msg = await backend.getMessage(roomId, messageId);
+          if (_disposed) return;
+          _mergeMessages([msg], prune: false);
+        }
+      } on Object catch (e) {
+        DiagLog.record('room.jumpTo:$messageId', e);
+        return;
+      }
+    }
+    final target = _messages[messageId]?.value;
+    if (target != null && !visible(target)) {
+      if (target.isEvent) showEvents.value = true;
+      clearFilter();
+    }
+    final rid = _roundOf[messageId];
+    final round = rid == null ? null : _rounds.where((r) => r.id == rid).firstOrNull;
+    if (round != null && isRoundCollapsed(round) && round.root?.value.id != messageId) {
+      setRoundCollapsed(round.id, false);
+    }
     highlight.value = null;
     highlight.value = messageId;
   }
@@ -192,12 +1159,58 @@ class RoomController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _viewSyncTimer?.cancel();
+    _pendingDeltas.clear();
     for (final n in _messages.values) {
       n.dispose();
+    }
+    for (final p in _processes.values) {
+      p.dispose();
     }
     replyTo.dispose();
     highlight.dispose();
     selectedArtifact.dispose();
+    authorFilter.dispose();
+    showEvents.dispose();
+    foldTick.dispose();
     super.dispose();
   }
+}
+
+class _PendingDelta {
+  final StringBuffer text = StringBuffer();
+  final StringBuffer thought = StringBuffer();
+  int? revision;
+  DateTime? updatedAt;
+}
+
+class _MilestoneAcc {
+  _MilestoneAcc(this.id, this.alignedAt, this.kind);
+  final String id;
+  final DateTime alignedAt;
+  final MinuteKind kind;
+  final List<MinuteEntry> participant = [];
+  final List<MinuteEntry> scribe = [];
+  final List<MinuteEntry> user = [];
+}
+
+/// 一轮讨论：根（你的发言）+ 它引发的成员回复、成员间交接与系统事件（按时间排列）。
+class TimelineRound {
+  TimelineRound({required this.id, this.root, required this.start});
+
+  final String id;
+  final ValueNotifier<Message>? root;
+  final DateTime start;
+  final List<ValueNotifier<Message>> items = [];
+
+  SendMode? get mode => root == null ? null : SendMode.values.asNameMap()[root!.value.meta['mode']];
+
+  Iterable<Message> get replies => items.map((n) => n.value).where((m) => !m.isEvent);
+
+  /// 按首次出现顺序排列的回复者。
+  List<String> get authors => [...{for (final m in replies) m.authorId}];
+
+  bool get active => items.any((n) => n.value.isStreaming);
+
+  DateTime get last => items.isEmpty ? start : items.last.value.createdAt;
 }

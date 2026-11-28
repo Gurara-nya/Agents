@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/motion.dart';
@@ -6,6 +9,8 @@ import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../chat/chat_view.dart';
 import '../context/context_panel.dart';
+import '../sheets/attention_sheet.dart';
+import '../sheets/search_sheet.dart';
 import '../sidebar/sidebar.dart';
 import '../widgets/common.dart';
 import 'approval_toast.dart';
@@ -65,52 +70,84 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     });
   }
 
+  void _selectRoomIndex(AppController app, int index) {
+    final project = app.project;
+    if (project == null) return;
+    final rooms = app.roomsOf(project);
+    if (index < 0 || index >= rooms.length) return;
+    app.selectRoom(rooms[index].id);
+  }
+
+  void _cycleAuthorFilter(AppController app, RoomController? room, int delta) {
+    if (room == null) return;
+    final ids = app.roomById(room.roomId)?.memberIds ?? const <String>[];
+    if (ids.isEmpty) return;
+    final cur = room.authorFilter.value;
+    if (cur.isEmpty) {
+      room.toggleAuthor(delta > 0 ? ids.first : ids.last, exclusive: true);
+      return;
+    }
+    final i = ids.indexOf(cur.first);
+    final next = i < 0 ? 0 : (i + delta + ids.length) % ids.length;
+    room.toggleAuthor(ids[next], exclusive: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final room = app.roomController;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: ApprovalToastHost(
-        child: LayoutBuilder(
-          builder: (context, cons) {
-            _width = cons.maxWidth;
-            if (_width >= Breakpoints.expanded) return _expanded(app, room);
-            if (_width >= Breakpoints.medium) return _medium(app, room);
-            return _compact(app, room);
-          },
+    final bindings = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
+        if (room != null && (app.capabilities.roomsSearch || app.isDemo)) {
+          unawaited(showRoomSearchSheet(context, room));
+        }
+      },
+      const SingleActivator(LogicalKeyboardKey.keyA, control: true, shift: true): () {
+        unawaited(showAttentionSheet(context));
+      },
+      const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () => _cycleAuthorFilter(app, room, 1),
+      const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => _cycleAuthorFilter(app, room, -1),
+      for (var i = 0; i < 9; i++)
+        SingleActivator(
+          LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
+          control: true,
+        ): () => _selectRoomIndex(app, i),
+    };
+    return CallbackShortcuts(
+      bindings: bindings,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: ApprovalToastHost(
+          child: LayoutBuilder(
+            builder: (context, cons) {
+              _width = cons.maxWidth;
+              if (_width >= Breakpoints.expanded) return _expanded(app, room);
+              if (_width >= Breakpoints.medium) return _medium(app, room);
+              return _compact(app, room);
+            },
+          ),
         ),
       ),
     );
   }
 
-  /// 群切换时中栏做一次淡入 + 轻微缩放。
+  /// 中栏按圆桌重建；转场由 ChatView 内部的消息列表完成（玻璃输入框不参与淡入淡出，避免模糊层闪烁）。
   Widget _chatSwitcher(RoomController? room, {required bool compact, VoidCallback? onBack, VoidCallback? onToggleContext}) {
-    return AnimatedSwitcher(
-      duration: Motion.page,
-      switchInCurve: Motion.emphasizedDecel,
-      switchOutCurve: Curves.easeInCubic,
-      layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
-      transitionBuilder: (child, a) => FadeTransition(
-        opacity: a,
-        child: ScaleTransition(scale: Tween(begin: 0.985, end: 1.0).animate(a), child: child),
-      ),
-      child: room == null
-          ? const SizedBox.shrink(key: ValueKey('none'))
-          : KeyedSubtree(
-              key: ValueKey(room.roomId),
-              child: ChatView(room: room, compact: compact, onBack: onBack, onToggleContext: onToggleContext),
-            ),
+    if (room == null) return const SizedBox.shrink();
+    return KeyedSubtree(
+      key: ValueKey(room.roomId),
+      child: ChatView(room: room, compact: compact, onBack: onBack, onToggleContext: onToggleContext),
     );
   }
 
   Widget _expanded(AppController app, RoomController? room) {
     return Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(width: 300, child: Sidebar()),
+          const SizedBox(width: 264, child: Sidebar()),
+          const SizedBox(width: 4),
           Expanded(
             child: _chatSwitcher(room, compact: false, onToggleContext: () => app.contextOpen.value = !app.contextOpen.value),
           ),
@@ -118,9 +155,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             valueListenable: app.contextOpen,
             builder: (context, open, _) => _SlideReveal(
               open: open && room != null,
-              width: 396,
+              width: 394,
               child: Padding(
-                padding: const EdgeInsets.only(left: 12),
+                padding: const EdgeInsets.only(left: 10),
                 child: room == null
                     ? const SizedBox.shrink()
                     : ContextPanel(room: room, onClose: () => app.contextOpen.value = false),
@@ -137,11 +174,12 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     return Stack(
       children: [
         Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(width: 280, child: Sidebar()),
+              const SizedBox(width: 248, child: Sidebar()),
+              const SizedBox(width: 4),
               Expanded(child: _chatSwitcher(room, compact: false, onToggleContext: () => setState(() => _drawer = !_drawer))),
             ],
           ),
@@ -218,11 +256,14 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           switchOutCurve: Curves.easeInCubic,
           layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
           transitionBuilder: (child, a) {
+            // 整页推入推出（macOS 风格），不淡入淡出：页面里的玻璃层在半透明图层中会失去模糊。
             final incoming = child.key == ValueKey(page);
-            final dx = _forward ? 0.22 : -0.22;
-            return SlideTransition(
-              position: Tween(begin: Offset(incoming ? dx : -dx, 0), end: Offset.zero).animate(a),
-              child: FadeTransition(opacity: a, child: child),
+            final dx = _forward ? 1.0 : -1.0;
+            return ClipRect(
+              child: SlideTransition(
+                position: Tween(begin: Offset(incoming ? dx : -dx * 0.3, 0), end: Offset.zero).animate(a),
+                child: child,
+              ),
             );
           },
           child: KeyedSubtree(key: ValueKey(page), child: child),
@@ -232,7 +273,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   }
 }
 
-/// 右栏展开 / 收起：内容保持原宽度，外框从右侧滑出，不挤压重排。
+/// 右栏展开 / 收起：外框随弹簧从右侧滑入，内容保持原宽度不重排。
+/// 不用透明度过渡：玻璃（背景模糊）放在半透明图层里会暂时失去模糊。
 class _SlideReveal extends StatelessWidget {
   const _SlideReveal({required this.open, required this.width, required this.child});
   final bool open;
@@ -241,15 +283,14 @@ class _SlideReveal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(end: open ? 1 : 0),
-      duration: Motion.slow,
-      curve: Motion.emphasized,
+    return SpringBuilder(
+      value: open ? 1 : 0,
+      spring: AppSprings.smooth,
       builder: (context, t, child) => ClipRect(
         child: Align(
           alignment: Alignment.centerLeft,
-          widthFactor: t,
-          child: Opacity(opacity: t.clamp(0.0, 1.0), child: child),
+          widthFactor: t.clamp(0.0, 1.0),
+          child: child,
         ),
       ),
       child: SizedBox(width: width, child: child),

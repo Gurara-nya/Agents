@@ -1,0 +1,149 @@
+from __future__ import annotations
+from .work_state import transition, Delivery
+
+import asyncio
+import logging
+from .fleet import Conflict
+from .process_trace import clean
+from .models import utc_now_iso
+
+
+class DeliveryQueue:
+    def kick(self):
+        if self.stopping or self.recovering:
+            return
+        for row in self.s.sql.execute("SELECT DISTINCT room,member FROM host_work WHERE state='queued'"):
+            key = tuple(row)
+            if len(self.running) >= self.settings.get()["maxParallel"]:
+                break
+            if key not in self.running:
+                task = self.s.obj("task", key[0], "current", {})
+                pending = self._next(key, task)
+                if pending:
+                    self.running[key] = asyncio.create_task(self._worker(key))
+
+    def _next(self, key, task):
+        rows = self.s.sql.execute(
+            "SELECT * FROM host_work WHERE room=? AND member=? AND state='queued' ORDER BY id", key
+        )
+        for row in rows:
+            if row["task"] is None or self.s.task(key[0], row["task"]).get("status") == "running":
+                return Delivery(**dict(row))
+        return None
+
+    async def _worker(self, key):
+        try:
+            while not self.stopping:
+                async with self.f.locks[key]:
+                    row = self._next(key, self.s.obj("task", key[0], "current", {}))
+                    if not row:
+                        break
+                    self.active[key] = row
+                    try:
+                        await self._turn(row)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        recorded = self.s.sql.execute(
+                            "SELECT state FROM host_work WHERE id=?", (row["id"],)
+                        ).fetchone()
+                        if recorded and recorded["state"] == "done":
+                            logging.exception(
+                                "Native reply committed; post-processing needs reconciliation for work %s",
+                                row["id"],
+                            )
+                            continue
+                        state = (
+                            "cancelled"
+                            if isinstance(exc, InterruptedError)
+                            or self.s.obj("cancel", row["room"], str(row["id"]), False)
+                            else "uncertain"
+                            if isinstance(exc, (TimeoutError, ConnectionError, BrokenPipeError))
+                            else "failed"
+                        )
+                        self.expire(key)
+                        msg = str(exc) or type(exc).__name__
+                        peer = self.f.peers.get(key)
+                        if peer and getattr(peer[0], "proc", None) and peer[0].proc.returncode is not None:
+                            tail = getattr(getattr(peer[0], "client", None), "stderr_lines", []) or getattr(
+                                peer[0], "stderr_lines", []
+                            )
+                            msg = clean(
+                                msg
+                                + " · exit="
+                                + str(peer[0].proc.returncode)
+                                + " "
+                                + (" / ".join(list(tail)[-4:]))[-1500:]
+                            )
+                            if peer[2]:
+                                msg = msg.replace(peer[2], "[redacted]")
+                            with self.s.transaction():
+                                self.s.save(
+                                    "runtimeFailure",
+                                    row["room"],
+                                    row["member"],
+                                    {"reason": msg, "at": utc_now_iso(), "memberId": row["member"]},
+                                )
+                        self._failed(row, state, msg)
+                        await self.f.retire(*key)
+                    finally:
+                        self.expire(key)
+                        self.active.pop(key, None)
+                        self.f.turn_policy.pop(key, None)
+                        if self.f.settings.view(*key)["requested"]["planGate"] != "off":
+                            await self.f.retire(*key)
+                        if not self.stopping:
+                            with self.s.transaction():
+                                self.work_items.resume_room(key[0])
+        finally:
+            self.running.pop(key, None)
+            self.kick()
+
+    def _cancel_queued(self, row):
+        room, member, turn = row["room"], row["member"], row["reply"]
+        changed = transition(self.s, row["id"], "cancelled", expected="queued")
+        if not changed.rowcount:
+            raise Conflict("目标回合已切换状态")
+        if self.s.sql.execute("SELECT 1 FROM host_messages WHERE room=? AND id=?", (room, turn)).fetchone():
+            self.s.change(room, turn, state="cancelled")
+        self.s.delivery(room, row["source"], member, "cancelled")
+        self.trace.cancel_queued(room, turn)
+        task = self.s.task(room, row["task"])
+        if row["task"] and task.get("id") == row["task"] and task.get("status") in ("running", "paused"):
+            remaining = self.s.sql.execute(
+                "SELECT 1 FROM host_work WHERE room=? AND task=? AND state IN ('queued','preparing','working') LIMIT 1",
+                (room, row["task"]),
+            ).fetchone()
+            if remaining is None:
+                task.update(status="awaitingUser", holderId="user")
+                self.s.save_task(room, task)
+        self.s.event("member.updated", room, self.member(room, member))
+        self.s.event("room.updated", room, self.s.room(room))
+
+    async def cancel(self, room, member, expected=None):
+        key = (room, member)
+        active = self.active.get(key)
+        turn = expected if expected is not None else (active["reply"] if active is not None else None)
+        if not turn:
+            raise Conflict("目标回合已结束或不存在")
+        with self.s.transaction():
+            row = self.s.sql.execute(
+                "SELECT * FROM host_work WHERE room=? AND member=? AND reply=?", (room, member, turn)
+            ).fetchone()
+            if row is None:
+                raise Conflict("目标回合已结束或不存在")
+            queued = row["state"] == "queued"
+            if queued:
+                self._cancel_queued(row)
+            else:
+                if row["state"] not in ("preparing", "working") or active is None or active["reply"] != turn:
+                    raise Conflict("目标回合已结束或已切换")
+                already = self.s.obj("cancel", room, str(row["id"]), False)
+                self.s.save("cancel", room, str(row["id"]), True)
+        if queued:
+            self.kick()
+            return {"cancelled": True, "turnKey": turn, "scope": "queued"}
+        self.expire(key)
+        if not already and row["state"] == "working" and key in self.f.peers:
+            await self.f.peers[key][0].cancel()
+        return {"cancelled": True, "turnKey": turn, "scope": "active"}

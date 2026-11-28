@@ -2,131 +2,105 @@ import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
+import '../sheets/attention_sheet.dart';
+import '../sheets/host_management.dart';
+import '../sheets/member_admin.dart';
 import '../sheets/member_sheet.dart';
+import '../sheets/project_sheet.dart';
 import '../sheets/settings_sheet.dart';
+import '../sheets/sheet.dart';
 import '../widgets/common.dart';
-import '../widgets/connection_pill.dart';
 import '../widgets/member_avatar.dart';
-import '../widgets/orbit_logo.dart';
 
-/// 左栏：品牌与连接状态、项目切换、群列表、群成员。
+/// 左栏（macOS 源列表风格）：项目切换 · 圆桌 · 成员 · 底部状态条。
+///
+/// 只保留导航与状态：每行一个信息点，预览、模型名等细节放到聊天头部和成员详情。
 class Sidebar extends StatelessWidget {
   const Sidebar({super.key, this.onRoomOpened, this.framed = true});
 
-  /// 窄屏下点群后跳到聊天页。
+  /// 窄屏下点圆桌后跳到聊天页。
   final VoidCallback? onRoomOpened;
 
-  /// 宽屏是浮动面板；窄屏铺满整页，不要外框。
+  /// 宽屏是浮动玻璃面板；窄屏铺满整页。
   final bool framed;
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final c = context.colors;
-    final topInset = framed && Platform.isMacOS ? 22.0 : 0.0;
+    final rowHeight = framed ? 32.0 : 44.0;
+    final topInset = framed && Platform.isMacOS ? 26.0 : 0.0;
 
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(height: topInset),
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 14, 12, 10),
-          child: Row(
-            children: [
-              const OrbitLogo(size: 30),
-              const SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Agents', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: -0.2, color: c.text)),
-                  Text('多 AI 项目群', style: TextStyle(fontSize: 10.5, color: c.textTertiary, height: 1.2)),
-                ],
-              ),
-              const Spacer(),
-              ConnectionPill(onTap: () => showSettingsSheet(context)),
-            ],
-          ),
-        ),
-        const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: _ProjectSwitcher()),
-        const SizedBox(height: 14),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: SectionLabel(
-            '群聊',
-            trailing: IconAction(
-              icon: Icons.add_rounded,
-              size: 24,
-              iconSize: 16,
-              tooltip: '新建群（接口占位）',
-              onTap: () => ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                const SnackBar(content: Text('新建群：POST /api/v1/projects/{id}/rooms，尚未接入')),
-              ),
-            ),
-          ),
+          padding: EdgeInsets.fromLTRB(8, framed ? 8 : 4, 8, 6),
+          child: const _ProjectButton(),
         ),
         Expanded(
-          flex: 5,
-          child: ValueListenableBuilder<int>(
-            valueListenable: app.roomsTick,
-            builder: (context, _, _) {
-              final project = app.project;
-              if (project == null) return const SizedBox.shrink();
-              final rooms = app.roomsOf(project);
-              return ListView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                itemCount: rooms.length,
-                itemBuilder: (context, i) => FadeSlideIn(
-                  key: ValueKey('${project.id}/${rooms[i].id}'),
-                  delay: Duration(milliseconds: 50 * i),
-                  offset: const Offset(-12, 0),
-                  child: _RoomTile(
-                    room: rooms[i],
-                    selected: rooms[i].id == app.roomId,
-                    onTap: () {
-                      app.selectRoom(rooms[i].id);
-                      onRoomOpened?.call();
-                    },
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: SectionLabel('成员 · ${app.members.length}'),
-        ),
-        Flexible(
-          flex: 4,
           child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
             children: [
-              for (final n in app.members)
-                ValueListenableBuilder<Member>(
-                  valueListenable: n,
-                  builder: (context, m, _) => _MemberTile(member: m),
+              _Header(
+                '圆桌',
+                trailing: _HeaderAction(
+                  icon: Icons.add_rounded,
+                  tooltip: '新建专题圆桌（共用当前项目的 Git）',
+                  onTap: () => _showCreateRoomDialog(context, app, onRoomOpened),
                 ),
+              ),
+              _RoomList(rowHeight: rowHeight, onRoomOpened: onRoomOpened),
+              const SizedBox(height: 18),
+              _Header(
+                '成员',
+                trailing: app.room == null
+                    ? null
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _HeaderAction(
+                            icon: Icons.folder_copy_outlined,
+                            tooltip: '成员与工作目录',
+                            onTap: () => showWorkspacesOverview(context),
+                          ),
+                          const SizedBox(width: 2),
+                          _HeaderAction(
+                            icon: Icons.person_add_alt_rounded,
+                            tooltip: '邀请成员到本桌',
+                            onTap: () => showInviteSheet(context),
+                          ),
+                        ],
+                      ),
+              ),
+              // 只列本桌名单；没有选中圆桌时列出主机上的全部角色（F14：活跃成员优先展示进度，超 3 名空闲成员自动折叠）。
+              _MemberSectionList(
+                memberIds: app.room?.memberIds ?? [for (final n in app.members) n.value.id],
+                rowHeight: rowHeight + 2,
+              ),
+              _ScribeRow(height: rowHeight + 2),
             ],
           ),
         ),
-        Divider(height: 1, indent: 14, endIndent: 14, color: c.divider),
-        _DeviceRow(onSettings: () => showSettingsSheet(context)),
+        const _Footer(),
       ],
     );
 
     if (!framed) return content;
-    return GlassPanel(radius: 22, child: content);
+    return GlassPanel(radius: Radii.panel, child: content);
   }
 }
 
-class _ProjectSwitcher extends StatelessWidget {
-  const _ProjectSwitcher();
+// ---------------------------------------------------------------------------
+// 项目切换
+// ---------------------------------------------------------------------------
+
+class _ProjectButton extends StatelessWidget {
+  const _ProjectButton();
 
   @override
   Widget build(BuildContext context) {
@@ -139,40 +113,47 @@ class _ProjectSwitcher extends StatelessWidget {
         for (final p in app.projects)
           MenuItemButton(
             onPressed: () => app.selectProject(p.id),
-            leadingIcon: Icon(
-              p.id == app.projectId ? Icons.check_circle_rounded : Icons.folder_outlined,
-              size: 18,
-              color: p.id == app.projectId ? c.accent : c.textSecondary,
-            ),
+            leadingIcon: Icon(p.id == app.projectId ? Icons.check_rounded : Icons.folder_outlined, size: 16),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.symmetric(vertical: 5),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(p.name, style: TextStyle(fontWeight: FontWeight.w600, color: c.text)),
-                  Text(p.path, style: monoStyle(context, size: 11, color: c.textTertiary)),
+                  Text(p.name, style: const TextStyle(fontWeight: FontWeight.w500)),
+                  Text(p.path, style: monoStyle(context, size: 10.5, color: c.textTertiary)),
                 ],
               ),
             ),
           ),
-        const Divider(),
+        if (app.projects.isNotEmpty) const Divider(height: 9),
         MenuItemButton(
-          leadingIcon: Icon(Icons.create_new_folder_outlined, size: 18, color: c.textSecondary),
-          onPressed: () => ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            const SnackBar(content: Text('打开主机上的项目目录：接口占位')),
-          ),
-          child: const Text('打开主机上的项目…'),
+          leadingIcon: const Icon(Icons.folder_open_rounded, size: 16),
+          onPressed: () => showProjectSheet(context, initialTab: ProjectSheetTab.open),
+          child: const Text('打开项目…'),
         ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.create_new_folder_outlined, size: 16),
+          onPressed: () => showProjectSheet(context, initialTab: ProjectSheetTab.create),
+          child: const Text('新建项目…'),
+        ),
+        if (app.remote != null) ...[
+          const Divider(height: 9),
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.dns_outlined, size: 16),
+            onPressed: () => showHostManagement(context, app),
+            child: const Text('主机管理…'),
+          ),
+        ],
       ],
       builder: (context, controller, _) => Pressable(
         onTap: () => controller.isOpen ? controller.close() : controller.open(),
+        pressScale: 0.98,
         builder: (context, hi, _) => AnimatedContainer(
           duration: Motion.fast,
-          padding: const EdgeInsets.fromLTRB(10, 9, 8, 9),
+          padding: const EdgeInsets.fromLTRB(6, 6, 8, 6),
           decoration: BoxDecoration(
-            color: hi ? c.hover : (c.isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.03)),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: c.paneBorder),
+            color: hi ? c.hover : Colors.transparent,
+            borderRadius: BorderRadius.circular(Radii.row + 2),
           ),
           child: Row(
             children: [
@@ -180,32 +161,45 @@ class _ProjectSwitcher extends StatelessWidget {
                 width: 30,
                 height: 30,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(9),
-                  gradient: LinearGradient(colors: [c.accent.withValues(alpha: 0.35), c.accent.withValues(alpha: 0.12)]),
+                  borderRadius: BorderRadius.circular(8),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [c.accent.withValues(alpha: 0.95), Color.lerp(c.accent, const Color(0xFF5E5CE6), 0.6)!],
+                  ),
+                  boxShadow: [BoxShadow(color: c.accent.withValues(alpha: 0.35), blurRadius: 8, offset: const Offset(0, 2))],
                 ),
-                child: Icon(Icons.folder_rounded, size: 16, color: c.accent),
+                child: const Icon(Icons.folder_rounded, size: 16, color: Colors.white),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(project?.name ?? '选择项目', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text)),
                     Text(
-                      project?.path ?? '',
+                      project?.name ?? '选择项目',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: monoStyle(context, size: 10.5, color: c.textTertiary),
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text, height: 1.25),
                     ),
+                    if (project != null)
+                      Text(
+                        project.git.dirtyCount > 0
+                            ? '${project.git.branch} · ${project.git.dirtyCount} 处改动'
+                            : project.git.branch,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: c.textTertiary, height: 1.3),
+                      ),
                   ],
                 ),
               ),
               ValueListenableBuilder<int>(
                 valueListenable: app.roomsTick,
-                builder: (context, _, _) => CountBadge(app.unreadElsewhere(), small: true),
+                builder: (context, _, _) => CountBadge(app.unreadElsewhere(), small: true, color: c.accent),
               ),
               const SizedBox(width: 4),
-              Icon(Icons.unfold_more_rounded, size: 18, color: c.textTertiary),
+              Icon(Icons.unfold_more_rounded, size: 16, color: c.textTertiary),
             ],
           ),
         ),
@@ -214,202 +208,212 @@ class _ProjectSwitcher extends StatelessWidget {
   }
 }
 
-class _RoomTile extends StatelessWidget {
-  const _RoomTile({required this.room, required this.selected, required this.onTap});
+// ---------------------------------------------------------------------------
+// 分组标题
+// ---------------------------------------------------------------------------
+
+class _Header extends StatelessWidget {
+  const _Header(this.text, {this.trailing});
+  final String text;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return SizedBox(
+      height: 28,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 8, right: 2),
+        child: Row(
+          children: [
+            Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: c.textTertiary)),
+            const Spacer(),
+            ?trailing,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderAction extends StatelessWidget {
+  const _HeaderAction({required this.icon, required this.onTap, this.tooltip});
+  final IconData icon;
+  final VoidCallback onTap;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Pressable(
+      onTap: onTap,
+      tooltip: tooltip,
+      pressScale: 0.88,
+      builder: (context, hi, _) => AnimatedContainer(
+        duration: Motion.fast,
+        width: 22,
+        height: 22,
+        decoration: BoxDecoration(color: hi ? c.hover : Colors.transparent, borderRadius: BorderRadius.circular(6)),
+        child: Icon(icon, size: 16, color: hi ? c.text : c.textTertiary),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 圆桌列表：一个选中胶囊在行间弹性滑动
+// ---------------------------------------------------------------------------
+
+class _RoomList extends StatelessWidget {
+  const _RoomList({required this.rowHeight, this.onRoomOpened});
+  final double rowHeight;
+  final VoidCallback? onRoomOpened;
+
+  static const _gap = 2.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.roomsTick, app.presenceTick]),
+      builder: (context, _) {
+        final project = app.project;
+        if (project == null) return const SizedBox.shrink();
+        final rooms = app.roomsOf(project);
+        if (rooms.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+            child: Text('还没有圆桌，点 + 新建。', style: TextStyle(fontSize: 12, color: c.textTertiary)),
+          );
+        }
+        final selected = rooms.indexWhere((r) => r.id == app.roomId);
+        final pitch = rowHeight + _gap;
+        return SizedBox(
+          height: rooms.length * pitch,
+          child: Stack(
+            children: [
+              SpringBuilder(
+                value: (selected < 0 ? 0 : selected) * pitch,
+                spring: AppSprings.snappy,
+                builder: (context, top, _) => Positioned(
+                  top: top,
+                  left: 0,
+                  right: 0,
+                  height: rowHeight,
+                  child: AnimatedOpacity(
+                    duration: Motion.fast,
+                    opacity: selected < 0 ? 0 : 1,
+                    child: const _SelectionCapsule(),
+                  ),
+                ),
+              ),
+              Column(
+                children: [
+                  for (var i = 0; i < rooms.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: _gap),
+                      child: _RoomRow(
+                        room: rooms[i],
+                        height: rowHeight,
+                        selected: i == selected,
+                        active: app.roomActive(rooms[i].id),
+                        onTap: () {
+                          app.selectRoom(rooms[i].id);
+                          onRoomOpened?.call();
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SelectionCapsule extends StatelessWidget {
+  const _SelectionCapsule();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.selection,
+        borderRadius: BorderRadius.circular(Radii.row),
+        border: Border.all(color: c.accent.withValues(alpha: c.isDark ? 0.35 : 0.18), width: 0.8),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.white.withValues(alpha: c.isDark ? 0.07 : 0.4), Colors.white.withValues(alpha: 0)],
+        ),
+      ),
+    );
+  }
+}
+
+class _RoomRow extends StatelessWidget {
+  const _RoomRow({
+    required this.room,
+    required this.height,
+    required this.selected,
+    required this.active,
+    required this.onTap,
+  });
+
   final Room room;
+  final double height;
   final bool selected;
+  final bool active;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: Pressable(
-        onTap: onTap,
-        pressScale: 0.98,
-        builder: (context, hi, _) => AnimatedContainer(
-          duration: Motion.medium,
-          curve: Motion.emphasized,
-          padding: const EdgeInsets.fromLTRB(8, 9, 10, 9),
-          decoration: BoxDecoration(
-            color: selected ? c.accentSoft : (hi ? c.hover : Colors.transparent),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: selected ? c.accent.withValues(alpha: 0.35) : Colors.transparent),
-          ),
-          child: Row(
-            children: [
-              AnimatedContainer(
-                duration: Motion.medium,
-                curve: Motion.spring,
-                width: 3,
-                height: selected ? 26 : 0,
-                margin: const EdgeInsets.only(right: 8),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(2),
-                  gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: brandGradient),
-                ),
-              ),
-              _AvatarStack(ids: room.memberIds),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            room.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: room.unread > 0 || selected ? FontWeight.w700 : FontWeight.w500,
-                              color: c.text,
-                            ),
-                          ),
-                        ),
-                        if (room.lastAt != null)
-                          Text(relativeLabel(room.lastAt!), style: TextStyle(fontSize: 10.5, color: c.textTertiary)),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: AnimatedSwitcher(
-                            duration: Motion.medium,
-                            transitionBuilder: (child, a) => FadeTransition(opacity: a, child: child),
-                            child: Text(
-                              room.lastPreview ?? '',
-                              key: ValueKey(room.lastPreview),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12, color: room.unread > 0 ? c.textSecondary : c.textTertiary),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        CountBadge(room.unread, small: true, color: c.accent),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AvatarStack extends StatelessWidget {
-  const _AvatarStack({required this.ids});
-  final List<String> ids;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final shown = ids.take(3).toList();
-    const size = 20.0;
-    const step = 11.0;
-    return SizedBox(
-      width: size + step * (shown.length - 1).clamp(0, 2) + 2,
-      height: 30,
-      child: Stack(
-        children: [
-          for (var i = 0; i < shown.length; i++)
-            Positioned(
-              left: i * step,
-              top: shown.length == 1 ? 5 : (i.isEven ? 2 : 9),
-              child: Container(
-                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: c.paneSolid, width: 1.5)),
-                child: MemberAvatar(memberId: shown[i], size: size, ring: false),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MemberTile extends StatelessWidget {
-  const _MemberTile({required this.member});
-  final Member member;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final m = member;
-    final style = memberStyle(m.id);
-    final statusColor = switch (m.status) {
-      MemberStatus.awaitingApproval => c.warning,
-      MemberStatus.error || MemberStatus.offline => c.danger,
-      MemberStatus.idle => c.textTertiary,
-      _ => style.solid,
-    };
     return Pressable(
-      onTap: () => showMemberSheet(context, m.id),
+      onTap: onTap,
       pressScale: 0.98,
+      tooltip: room.lastPreview,
       builder: (context, hi, _) => AnimatedContainer(
         duration: Motion.fast,
-        margin: const EdgeInsets.only(bottom: 2),
-        padding: const EdgeInsets.fromLTRB(8, 7, 10, 7),
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
-          color: hi ? c.hover : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
+          color: hi && !selected ? c.hover : Colors.transparent,
+          borderRadius: BorderRadius.circular(Radii.row),
         ),
         child: Row(
           children: [
-            MemberAvatar(memberId: m.id, size: 34, status: m.status, queued: m.queued, dimmed: m.status == MemberStatus.offline),
-            const SizedBox(width: 10),
+            Icon(
+              Icons.tag_rounded,
+              size: 16,
+              color: selected ? c.accent : c.textTertiary,
+            ),
+            const SizedBox(width: 8),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(m.name, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.text)),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          m.model,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: monoStyle(context, size: 10.5, color: c.textTertiary),
-                        ),
-                      ),
-                      if (m.modelVerified) ...[
-                        const SizedBox(width: 4),
-                        Tooltip(
-                          message: '已完成一轮完整作答，模型绑定已验证',
-                          child: Icon(Icons.verified_rounded, size: 13, color: c.success),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 1),
-                  AnimatedSwitcher(
-                    duration: Motion.medium,
-                    transitionBuilder: (child, a) => FadeTransition(
-                      opacity: a,
-                      child: SlideTransition(
-                        position: Tween(begin: const Offset(0, 0.5), end: Offset.zero).animate(a),
-                        child: child,
-                      ),
-                    ),
-                    child: Text(
-                      m.unavailableReason ?? m.activity ?? '${m.status.label} · ${m.vendor.label} ${m.vendor.runtime}',
-                      key: ValueKey('${m.status}${m.activity}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: statusColor),
-                    ),
-                  ),
-                ],
+              child: Text(
+                room.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.2,
+                  fontWeight: selected || room.unread > 0 ? FontWeight.w500 : FontWeight.w500,
+                  color: selected || room.unread > 0 ? c.text : c.textSecondary,
+                ),
               ),
+            ),
+            AnimatedSwitcher(
+              duration: Motion.medium,
+              transitionBuilder: (child, a) => ScaleTransition(scale: a, child: FadeTransition(opacity: a, child: child)),
+              child: active
+                  ? _ActivityDots(key: const ValueKey('active'), color: c.accent)
+                  : room.unread > 0
+                      ? _UnreadPill(key: ValueKey('u${room.unread}'), count: room.unread)
+                      : const SizedBox(key: ValueKey('none')),
             ),
           ],
         ),
@@ -418,39 +422,583 @@ class _MemberTile extends StatelessWidget {
   }
 }
 
-class _DeviceRow extends StatelessWidget {
-  const _DeviceRow({required this.onSettings});
-  final VoidCallback onSettings;
+class _UnreadPill extends StatelessWidget {
+  const _UnreadPill({super.key, required this.count});
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 20),
+      height: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(9)),
+      child: Text(
+        count > 99 ? '99+' : '$count',
+        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white, height: 1.1),
+      ),
+    );
+  }
+}
+
+/// 三个依次亮起的小点：这张圆桌里有成员正在工作。
+class _ActivityDots extends StatefulWidget {
+  const _ActivityDots({super.key, required this.color});
+  final Color color;
+
+  @override
+  State<_ActivityDots> createState() => _ActivityDotsState();
+}
+
+class _ActivityDotsState extends State<_ActivityDots> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (VisualPrefs.reduced(context)) {
+      _c.value = 0.5;
+    } else if (!_c.isAnimating) {
+      _c.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '有成员正在工作',
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++)
+              Container(
+                width: 4.5,
+                height: 4.5,
+                margin: const EdgeInsets.symmetric(horizontal: 1.3),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: widget.color.withValues(
+                    alpha: 0.3 + 0.7 * (0.5 + 0.5 * _wave(_c.value - i * 0.18)),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static double _wave(double t) {
+    final x = t - t.floorToDouble();
+    return x < 0.5 ? (x * 4 - 1).clamp(-1.0, 1.0) : (3 - x * 4).clamp(-1.0, 1.0);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 成员（F14：活跃成员置顶展示实时活动，超过 3 位空闲成员自动折叠）
+// ---------------------------------------------------------------------------
+
+class _MemberSectionList extends StatefulWidget {
+  const _MemberSectionList({required this.memberIds, required this.rowHeight});
+  final List<String> memberIds;
+  final double rowHeight;
+
+  @override
+  State<_MemberSectionList> createState() => _MemberSectionListState();
+}
+
+class _MemberSectionListState extends State<_MemberSectionList> {
+  bool _showAllIdle = false;
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final c = context.colors;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 8, 8, 10),
-      child: Row(
-        children: [
-          Icon(
-            Platform.isAndroid
-                ? Icons.smartphone_rounded
-                : Platform.isWindows
-                    ? Icons.laptop_windows_rounded
-                    : Icons.computer_rounded,
-            size: 16,
-            color: c.textTertiary,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              app.settings.deviceName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: c.textSecondary),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        app.presenceTick,
+        for (final id in widget.memberIds) ?app.member(id),
+      ]),
+      builder: (context, _) {
+        final active = <Member>[];
+        final idle = <Member>[];
+        for (final id in widget.memberIds) {
+          final m = app.member(id)?.value;
+          if (m == null) continue;
+          if (m.status.isActive || m.status == MemberStatus.error) {
+            active.add(m);
+          } else {
+            idle.add(m);
+          }
+        }
+        final collapseIdle = !_showAllIdle && idle.length > 3;
+        final shownIdle = collapseIdle ? idle.take(3).toList() : idle;
+        final hiddenCount = idle.length - shownIdle.length;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final m in active) _MemberRow(key: ValueKey('member:${m.id}'), member: m, height: widget.rowHeight),
+            for (final m in shownIdle) _MemberRow(key: ValueKey('member:${m.id}'), member: m, height: widget.rowHeight),
+            if (hiddenCount > 0 || (_showAllIdle && idle.length > 3))
+              Pressable(
+                onTap: () => setState(() => _showAllIdle = !_showAllIdle),
+                pressScale: 0.98,
+                builder: (context, hi, _) => Container(
+                  height: 28,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  decoration: BoxDecoration(
+                    color: hi ? c.hover : Colors.transparent,
+                    borderRadius: BorderRadius.circular(Radii.row),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _showAllIdle ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                        size: 16,
+                        color: c.textTertiary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _showAllIdle ? '收起空闲成员' : '其余 $hiddenCount 位空闲成员',
+                        style: TextStyle(fontSize: 12, color: c.textTertiary),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MemberRow extends StatelessWidget {
+  const _MemberRow({super.key, required this.member, required this.height});
+  final Member member;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final m = member;
+    final style = memberStyle(m.id);
+    final (Color dot, String? label) = switch (m.status) {
+      MemberStatus.awaitingApproval => (c.warning, '待审批'),
+      MemberStatus.error => (c.danger, '异常'),
+      MemberStatus.offline => (c.textTertiary, '离线'),
+      MemberStatus.queued => (style.ink(c.isDark), '排队 ${m.queued}'),
+      MemberStatus.thinking || MemberStatus.streaming || MemberStatus.tool => (style.ink(c.isDark), m.status.label),
+      MemberStatus.idle => (c.success, null),
+    };
+    final hasActivityLine = m.status.isActive && m.activity != null && m.activity!.trim().isNotEmpty;
+    return Pressable(
+      onTap: () => showMemberSheet(context, m.id),
+      pressScale: 0.98,
+      tooltip: '${m.name} · ${m.model}${m.activity == null ? '' : '\n${m.activity}'}',
+      builder: (context, hi, _) => AnimatedContainer(
+        duration: Motion.fast,
+        constraints: BoxConstraints(minHeight: hasActivityLine ? height + 10 : height),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        decoration: BoxDecoration(
+          color: hi ? c.hover : Colors.transparent,
+          borderRadius: BorderRadius.circular(Radii.row),
+        ),
+        child: Row(
+          children: [
+            MemberAvatar(
+              memberId: m.id,
+              size: 24,
+              status: m.status,
+              queued: m.queued,
+              ring: m.status.isActive,
+              dimmed: m.status == MemberStatus.offline,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    m.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text, height: 1.2),
+                  ),
+                  if (hasActivityLine)
+                    Text(
+                      m.activity!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10.5, color: dot, height: 1.3),
+                    ),
+                ],
+              ),
+            ),
+            AnimatedSwitcher(
+              duration: Motion.medium,
+              transitionBuilder: (child, a) => FadeTransition(opacity: a, child: child),
+              child: label == null
+                  ? const SizedBox.shrink(key: ValueKey('idle'))
+                  : Text(
+                      label,
+                      key: ValueKey(label),
+                      style: TextStyle(fontSize: 11.5, color: dot, fontWeight: FontWeight.w500),
+                    ),
+            ),
+            const SizedBox(width: 7),
+            _StatusDot(color: dot, pulse: m.status.isBusy || m.status == MemberStatus.awaitingApproval),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ScribeRow extends StatelessWidget {
+  const _ScribeRow({required this.height});
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    return ValueListenableBuilder<ScribeInfo>(
+      valueListenable: app.scribe,
+      builder: (context, s, _) {
+        final busy = s.status == ScribeStatus.summarizing;
+        final failed = s.error != null;
+        final tint = memberStyle(scribeId).ink(c.isDark);
+        final label = failed ? '纪要失败' : (busy ? '整理纪要…' : (s.pending > 0 ? '待整理 ${s.pending}' : null));
+        return Pressable(
+          onTap: () => app.showContext(ContextTab.minutes),
+          tooltip: '${s.name} · ${s.model}\n点击查看双轨纪要',
+          pressScale: 0.98,
+          builder: (context, hi, _) => AnimatedContainer(
+            duration: Motion.fast,
+            height: height,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: hi ? c.hover : Colors.transparent,
+              borderRadius: BorderRadius.circular(Radii.row),
+            ),
+            child: Row(
+              children: [
+                MemberAvatar(memberId: scribeId, size: 24, ring: busy, status: busy ? MemberStatus.thinking : null),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    '书记员',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text, height: 1.2),
+                  ),
+                ),
+                if (label != null)
+                  Text(label, style: TextStyle(fontSize: 11.5, color: failed ? c.danger : tint, fontWeight: FontWeight.w500)),
+                const SizedBox(width: 7),
+                _StatusDot(color: failed ? c.danger : (busy ? tint : c.success), pulse: busy),
+              ],
             ),
           ),
-          IconAction(icon: Icons.tune_rounded, tooltip: '设置', onTap: onSettings),
+        );
+      },
+    );
+  }
+}
+
+class _StatusDot extends StatelessWidget {
+  const _StatusDot({required this.color, this.pulse = false});
+  final Color color;
+  final bool pulse;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 12,
+      height: 12,
+      child: Center(child: PulseDot(color: color, size: 6, animate: pulse)),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 底部状态条：连接 · 主机管理 · 设置
+// ---------------------------------------------------------------------------
+
+class _Footer extends StatelessWidget {
+  const _Footer();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+      decoration: BoxDecoration(border: Border(top: BorderSide(color: c.divider))),
+      child: Row(
+        children: [
+          Expanded(
+            child: Pressable(
+              onTap: () => showSettingsSheet(context),
+              tooltip: app.isDemo ? '演示模式：数据来自本地模拟' : '已连接 ${app.host?.name ?? '主机'}',
+              child: ValueListenableBuilder<int?>(
+                valueListenable: app.latency,
+                builder: (context, ms, _) => Row(
+                  children: [
+                    PulseDot(color: ms == null ? c.warning : c.success, size: 6, animate: ms == null),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        app.isDemo ? '演示模式' : (app.host?.name ?? '主机'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: c.textSecondary, fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(ms == null ? '重连中' : '$ms ms', style: monoStyle(context, size: 10.5, color: c.textTertiary)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          ListenableBuilder(
+            listenable: Listenable.merge([app.pendingApprovals, app.pendingQuestions]),
+            builder: (context, _) {
+              final count = app.attentionCount;
+              return IconAction(
+                icon: count > 0 ? Icons.notifications_active_outlined : Icons.notifications_none_rounded,
+                size: 26,
+                iconSize: 16,
+                color: count > 0 ? c.warning : null,
+                badge: count,
+                tooltip: '注意力收件箱（Ctrl+Shift+A）',
+                onTap: () => showAttentionSheet(context),
+              );
+            },
+          ),
+          const SizedBox(width: 2),
+          if (app.remote != null)
+            _HeaderAction(icon: Icons.dns_outlined, tooltip: '主机管理', onTap: () => showHostManagement(context, app)),
+          const SizedBox(width: 2),
+          _HeaderAction(icon: Icons.settings_outlined, tooltip: '设置', onTap: () => showSettingsSheet(context)),
         ],
       ),
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// 新建圆桌
+// ---------------------------------------------------------------------------
+
+Future<void> _showCreateRoomDialog(BuildContext context, AppController app, VoidCallback? onRoomOpened) async {
+  final project = app.project;
+  if (project == null) return;
+  final nameCtrl = TextEditingController();
+  final goalCtrl = TextEditingController();
+  final allMembers = [for (final n in app.members) n.value.id];
+  final selected = Set<String>.from(allMembers);
+  var creating = false;
+  String? error;
+
+  await showAdaptiveSheet<void>(
+    context,
+    maxWidth: 480,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final c = ctx.colors;
+        Future<void> submit() async {
+          final name = nameCtrl.text.trim();
+          if (name.isEmpty) {
+            setState(() => error = '请填写专题圆桌名称');
+            return;
+          }
+          setState(() {
+            creating = true;
+            error = null;
+          });
+          try {
+            await app.createRoom(name: name, memberIds: selected.toList(), goal: goalCtrl.text.trim());
+            if (!ctx.mounted) return;
+            Navigator.pop(ctx);
+            onRoomOpened?.call();
+          } on Object catch (e) {
+            if (ctx.mounted) {
+              setState(() {
+                creating = false;
+                error = '$e';
+              });
+            }
+          }
+        }
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 14, 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: c.accent.withValues(alpha: c.isDark ? 0.18 : 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.forum_outlined, size: 17, color: c.accent),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('新建专题圆桌', style: ctx.textStyles.titleMedium),
+                        Text(
+                          '${project.name} · 共用分支 ${project.git.branch}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: c.textTertiary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconAction(icon: Icons.close_rounded, tooltip: '关闭', onTap: () => Navigator.pop(ctx)),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: c.divider),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(error!, style: TextStyle(fontSize: 12, color: c.danger)),
+                      ),
+                    TextField(
+                      controller: nameCtrl,
+                      autofocus: true,
+                      onChanged: (_) => setState(() => error = null),
+                      onSubmitted: (_) => submit(),
+                      style: TextStyle(fontSize: 13.5, color: c.text),
+                      decoration: InputDecoration(
+                        labelText: '专题圆桌名称',
+                        hintText: '例如：性能优化圆桌 / 接口联调',
+                        filled: true,
+                        fillColor: c.isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.03),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: goalCtrl,
+                      style: TextStyle(fontSize: 13, color: c.text),
+                      decoration: InputDecoration(
+                        labelText: '会议桌初始目标（可选）',
+                        filled: true,
+                        fillColor: c.isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.03),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text('参会角色（各自绑定独立会话 ID）', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
+                      children: [
+                        for (final id in allMembers)
+                          Pressable(
+                            onTap: () => setState(() {
+                              if (selected.contains(id)) {
+                                if (selected.length > 1) selected.remove(id);
+                              } else {
+                                selected.add(id);
+                              }
+                            }),
+                            pressScale: 0.96,
+                            builder: (context, hi, _) {
+                              final on = selected.contains(id);
+                              final ink = memberStyle(id, name: app.nameOf(id)).ink(c.isDark);
+                              return AnimatedContainer(
+                                duration: Motion.fast,
+                                padding: const EdgeInsets.fromLTRB(5, 4, 10, 4),
+                                decoration: BoxDecoration(
+                                  color: on ? ink.withValues(alpha: c.isDark ? 0.2 : 0.12) : (hi ? c.hover : c.card),
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(color: on ? ink.withValues(alpha: 0.55) : c.paneBorder),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    MemberAvatar(memberId: id, name: app.nameOf(id), size: 20, ring: false),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      app.nameOf(id),
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                                        color: on ? c.text : c.textSecondary,
+                                      ),
+                                    ),
+                                    if (on) ...[
+                                      const SizedBox(width: 4),
+                                      Icon(Icons.check_rounded, size: 13, color: ink),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Divider(height: 1, color: c.divider),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(onPressed: creating ? null : () => Navigator.pop(ctx), child: const Text('取消')),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: creating ? null : submit,
+                    child: creating
+                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8))
+                        : const Text('创建圆桌'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  nameCtrl.dispose();
+  goalCtrl.dispose();
 }

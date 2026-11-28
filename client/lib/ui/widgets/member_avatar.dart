@@ -101,7 +101,7 @@ class _MemberAvatarState extends State<MemberAvatar> with SingleTickerProviderSt
         style: TextStyle(
           color: isUser ? const Color(0xFF1B2030) : Colors.white,
           fontSize: inner * (isUser ? 0.42 : 0.46),
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
           height: 1,
           shadows: isUser ? null : [Shadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 4)],
         ),

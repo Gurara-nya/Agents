@@ -14,13 +14,27 @@ import 'ui/shell/workspace_shell.dart';
 import 'ui/widgets/ambient_background.dart';
 
 class AgentsApp extends StatefulWidget {
-  const AgentsApp({super.key, this.demo = false, this.autoplay = false});
+  const AgentsApp({
+    super.key,
+    this.demo = false,
+    this.autoplay = false,
+    this.host,
+    this.themeMode = ThemeMode.dark,
+    this.layout = ChatLayout.timeline,
+  });
 
   /// 启动后直接进入演示模式。
   final bool demo;
+  final String? host;
+
+  /// 启动时的外观。
+  final ThemeMode themeMode;
 
   /// 演示模式下自动发起一次接力。
   final bool autoplay;
+
+  /// 启动时的聊天显示方式。
+  final ChatLayout layout;
 
   @override
   State<AgentsApp> createState() => _AgentsAppState();
@@ -33,6 +47,9 @@ class _AgentsAppState extends State<AgentsApp> {
   @override
   void initState() {
     super.initState();
+    if (widget.host!=null) _settings.serverUrl=widget.host!;
+    _settings.themeMode = widget.themeMode;
+    _settings.chatLayout = widget.layout;
     if (widget.demo) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _startDemo());
     }
@@ -74,10 +91,14 @@ class _AgentsAppState extends State<AgentsApp> {
           theme: buildTheme(AppColors.light),
           darkTheme: buildTheme(AppColors.dark),
           themeAnimationDuration: Motion.slow,
-          builder: (context, child) => VisualPrefs(
-            reduceMotion: _settings.reduceMotion,
-            glass: _settings.glass,
-            child: _WindowChrome(child: child ?? const SizedBox.shrink()),
+          builder: (context, child) => ValueListenableBuilder<int>(
+            valueListenable: _app.activeStreamingCount,
+            builder: (context, streamingCount, _) => VisualPrefs(
+              reduceMotion: _settings.reduceMotion,
+              glass: _settings.glass,
+              blurScale: (_settings.adaptiveGlassOnStream && streamingCount >= 2) ? 0.45 : 1.0,
+              child: _WindowChrome(child: child ?? const SizedBox.shrink()),
+            ),
           ),
           home: const _Root(),
         ),

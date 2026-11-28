@@ -1,64 +1,198 @@
-import 'dart:io' show Platform;
+import 'dart:async';
+import 'dart:io' show File, Platform;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/file_links.dart';
+import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
+import '../../data/autocomplete_models.dart';
 import '../../data/models.dart';
+import '../../data/remote_backend.dart';
 import '../../state/app_controller.dart';
+import '../../state/autocomplete_controller.dart';
 import '../../state/room_controller.dart';
+import '../sheets/file_preview_sheet.dart';
+import '../sheets/settings_sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
+import 'ghost_text_controller.dart';
 
 final _mentionPattern = RegExp(r'@([\w一-龥]*)$');
 
 /// 输入区：选择发言方式（全群 / 点名 / 各自作答 / 接力）、收件人、引用、@ 提及与接力参数。
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.room, required this.compact});
+  const Composer({super.key, required this.room, required this.compact, this.header});
   final RoomController room;
   final bool compact;
+
+  /// 嵌在输入区顶部的状态行（接力进度）。
+  final Widget? header;
 
   @override
   State<Composer> createState() => _ComposerState();
 }
 
-class _ComposerState extends State<Composer> {
-  final _text = TextEditingController();
+class _ComposerState extends State<Composer> with TickerProviderStateMixin {
+  final _text = GhostTextEditingController();
   final _focus = FocusNode();
   final _doneWhen = TextEditingController();
+  late final AnimationController _ghostFade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  late final AnimationController _acceptFlash = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 360),
+  );
+  int _flashStart = 0;
+  int _flashEnd = 0;
+  String _lastRenderedGhost = '';
+  AppController? _app;
+
   SendMode _mode = SendMode.direct;
   final List<String> _to = [];
   int _limit = 8;
   String? _mention;
   bool _sending = false;
+  bool _suppressDraftTrigger = false;
+  final List<_DraftAttachment> _attachments = [];
+  final List<_DraftBoardItem> _boardItems = [
+    _DraftBoardItem(id: 'item-1', title: TextEditingController(), paths: TextEditingController(), acceptance: TextEditingController()),
+  ];
+
+  static const int _maxAttachments = 16;
+  static const int _maxAttachmentBytes = 25 * 1024 * 1024;
 
   bool get _mobile => Platform.isAndroid || Platform.isIOS;
+  bool get _uploadingAttachments => _attachments.any((a) => a.uploading);
+  List<String> get _readyAttachmentIds => [
+        for (final a in _attachments)
+          if (a.attachmentId != null) a.attachmentId!,
+      ];
 
   @override
   void initState() {
     super.initState();
     _text.addListener(_onText);
     widget.room.replyTo.addListener(_onReply);
+    _ghostFade.addListener(_paintGhostOverlay);
+    _acceptFlash.addListener(_paintAcceptFlash);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final app = AppScope.read(context);
+    if (!identical(app, _app)) {
+      _app?.autocomplete.removeListener(_onAutocompleteChanged);
+      _app = app;
+      app.autocomplete.addListener(_onAutocompleteChanged);
+    }
     if (_to.isEmpty) {
       final members = _members;
       if (members.isNotEmpty) _to.add(members.first);
     }
+    _paintGhostOverlay();
   }
 
   @override
   void dispose() {
+    _app?.autocomplete.removeListener(_onAutocompleteChanged);
+    _app?.autocomplete.clearSuggestion();
     widget.room.replyTo.removeListener(_onReply);
+    _ghostFade.dispose();
+    _acceptFlash.dispose();
     _text.dispose();
     _doneWhen.dispose();
+    for (final bi in _boardItems) {
+      bi.dispose();
+    }
     _focus.dispose();
     super.dispose();
+  }
+
+  bool get _animateAutocomplete {
+    final app = _app;
+    if (app == null) return false;
+    return app.settings.autocompleteAnimations && !app.settings.reduceMotion;
+  }
+
+  void _onAutocompleteChanged() {
+    if (!mounted) return;
+    final nextGhost = _app?.autocomplete.suggestion ?? '';
+    if (nextGhost != _lastRenderedGhost) {
+      _lastRenderedGhost = nextGhost;
+      if (nextGhost.isEmpty) {
+        _ghostFade.value = 0;
+        _text.clearGhost();
+      } else if (_animateAutocomplete) {
+        _ghostFade.forward(from: 0);
+      } else {
+        _ghostFade.value = 1;
+        _paintGhostOverlay();
+      }
+    }
+  }
+
+  void _paintGhostOverlay() {
+    if (!mounted) return;
+    final c = context.colors;
+    final ghost = _app?.autocomplete.suggestion ?? '';
+    if (ghost.isEmpty) {
+      _text.clearGhost();
+      return;
+    }
+    final opacity = Curves.easeOutCubic.transform(_ghostFade.value);
+    _text.setGhost(
+      text: ghost,
+      opacity: opacity,
+      color: c.textTertiary.withValues(alpha: c.isDark ? 0.72 : 0.65),
+    );
+  }
+
+  void _paintAcceptFlash() {
+    if (!mounted) return;
+    final c = context.colors;
+    final strength = 1.0 - Curves.easeOutCubic.transform(_acceptFlash.value);
+    _text.setAcceptFlash(
+      start: _flashStart,
+      end: _flashEnd,
+      strength: strength,
+      color: c.accent.withValues(alpha: c.isDark ? 0.28 : 0.18),
+    );
+  }
+
+  void _triggerAcceptFlash(int start, int end) {
+    if (!_animateAutocomplete || end <= start) return;
+    _flashStart = start;
+    _flashEnd = end;
+    _acceptFlash.forward(from: 0);
+  }
+
+  void _schedulePredict({bool force = false}) {
+    final app = _app;
+    if (app == null) return;
+    final value = _text.value;
+    final sel = value.selection;
+    final cursor = sel.baseOffset < 0 ? value.text.length : sel.baseOffset.clamp(0, value.text.length);
+    final caretAtEnd = !sel.isValid || (sel.isCollapsed && cursor == value.text.length);
+    final composing = value.isComposingRangeValid && !value.composing.isCollapsed;
+    app.autocomplete.onDraftChanged(
+      roomId: widget.room.roomId,
+      prefix: value.text.substring(0, cursor),
+      suffix: value.text.substring(cursor),
+      mode: _mode,
+      recipients: _mode == SendMode.group ? const [] : List.of(_to),
+      replyToId: widget.room.replyTo.value?.id,
+      composing: composing,
+      caretAtEnd: caretAtEnd,
+      mentionOpen: _suggestions().isNotEmpty,
+      force: force,
+    );
   }
 
   List<String> get _members => AppScope.read(context).roomById(widget.room.roomId)?.memberIds ?? const [];
@@ -85,7 +219,52 @@ class _ComposerState extends State<Composer> {
     final cursor = value.selection.baseOffset < 0 ? value.text.length : value.selection.baseOffset;
     final before = value.text.substring(0, cursor.clamp(0, value.text.length));
     final q = _mentionPattern.firstMatch(before)?.group(1);
-    setState(() => _mention = q);
+    if (q != _mention) {
+      setState(() => _mention = q);
+    }
+    if (!_suppressDraftTrigger) {
+      _schedulePredict();
+    }
+  }
+
+  void _acceptGhostAll() {
+    final ac = _app?.autocomplete;
+    if (ac == null || !ac.hasSuggestion) return;
+    final insertion = ac.acceptAll(widget.room.roomId);
+    if (insertion.isEmpty) return;
+    final start = _text.text.length;
+    final nextText = _text.text + insertion;
+    _suppressDraftTrigger = true;
+    _text.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextText.length),
+    );
+    _suppressDraftTrigger = false;
+    _triggerAcceptFlash(start, nextText.length);
+    if (ac.settings.autoTriggerAfterAccept) {
+      _schedulePredict();
+    }
+    _focus.requestFocus();
+  }
+
+  void _acceptGhostWord() {
+    final ac = _app?.autocomplete;
+    if (ac == null || !ac.hasSuggestion) return;
+    final start = _text.text.length;
+    final chunk = ac.acceptWord(widget.room.roomId, _text.text);
+    if (chunk.isEmpty) return;
+    final nextText = _text.text + chunk;
+    _suppressDraftTrigger = true;
+    _text.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextText.length),
+    );
+    _suppressDraftTrigger = false;
+    _triggerAcceptFlash(start, nextText.length);
+    if (!ac.hasSuggestion && ac.settings.autoTriggerAfterAccept) {
+      _schedulePredict();
+    }
+    _focus.requestFocus();
   }
 
   List<String> _suggestions() {
@@ -122,7 +301,7 @@ class _ComposerState extends State<Composer> {
               _to.add(id);
             }
           }
-        case SendMode.fanout || SendMode.relay:
+        case SendMode.fanout || SendMode.discuss || SendMode.relay || SendMode.board:
           if (!_to.contains(id)) _to.add(id);
       }
     });
@@ -138,7 +317,7 @@ class _ComposerState extends State<Composer> {
           _to
             ..clear()
             ..add(id);
-        case SendMode.fanout || SendMode.relay:
+        case SendMode.fanout || SendMode.discuss || SendMode.relay || SendMode.board:
           if (_to.contains(id)) {
             if (_to.length > 1) _to.remove(id);
           } else {
@@ -151,10 +330,11 @@ class _ComposerState extends State<Composer> {
   void _setMode(SendMode m) {
     setState(() {
       _mode = m;
+      if (m == SendMode.discuss && _limit > 6) _limit = 4;
       final members = _members;
       if (m == SendMode.direct && _to.length > 1) _to.removeRange(1, _to.length);
       if (m != SendMode.group && _to.isEmpty && members.isNotEmpty) _to.add(members.first);
-      if ((m == SendMode.fanout || m == SendMode.relay) && _to.length < 2) {
+      if ((m == SendMode.fanout || m == SendMode.discuss || m == SendMode.relay || m == SendMode.board) && _to.length < 2) {
         for (final id in members) {
           if (!_to.contains(id)) _to.add(id);
         }
@@ -162,25 +342,216 @@ class _ComposerState extends State<Composer> {
     });
   }
 
-  bool get _canSend => _text.text.trim().isNotEmpty && !_sending && (_mode == SendMode.group || _to.isNotEmpty);
+  bool get _canSend =>
+      (_text.text.trim().isNotEmpty || _readyAttachmentIds.isNotEmpty) &&
+      !_sending &&
+      !_uploadingAttachments &&
+      (_mode == SendMode.group || _to.isNotEmpty);
+
+  Future<void> _pickFiles() async {
+    final app = _app;
+    if (app == null) return;
+    if (!app.capabilities.messagesAttachments && !app.isDemo) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('当前主机未启用附件上传能力（messages.attachments）')),
+      );
+      return;
+    }
+    if (_attachments.length >= _maxAttachments) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('单条消息最多附加 16 个文件')),
+      );
+      return;
+    }
+    List<String> paths = const [];
+    if (Platform.isWindows) {
+      try {
+        final raw = await RemoteBackend.platform.invokeMethod<List<Object?>>('pickFiles');
+        if (raw == null || raw.isEmpty) return;
+        paths = [for (final p in raw) if (p is String && p.isNotEmpty) p];
+      } on MissingPluginException {
+        if (!mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('当前运行环境无原生文件选择器')),
+        );
+        return;
+      } on Object catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('打开文件选择器失败：$e')));
+        return;
+      }
+    } else {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('请使用 Windows 客户端选择本地文件，或通过剪贴板粘贴截图')),
+      );
+      return;
+    }
+    for (final p in paths) {
+      if (_attachments.length >= _maxAttachments) break;
+      final f = File(p);
+      if (!f.existsSync()) continue;
+      final size = await f.length();
+      final name = p.split(RegExp(r'[\\/]')).last;
+      if (size > _maxAttachmentBytes) {
+        if (mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(content: Text('$name 超过 25 MB 上限，已跳过')),
+          );
+        }
+        continue;
+      }
+      final bytes = await f.readAsBytes();
+      await _uploadBytes(name, bytes);
+    }
+  }
+
+  Future<void> _pasteClipboardImage() async {
+    final app = _app;
+    if (app == null) return;
+    if (!app.capabilities.messagesAttachments && !app.isDemo) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('当前主机未启用附件上传能力（messages.attachments）')),
+      );
+      return;
+    }
+    if (_attachments.length >= _maxAttachments) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('单条消息最多附加 16 个文件')));
+      return;
+    }
+    try {
+      final bytes = await RemoteBackend.platform.invokeMethod<Uint8List>('readClipboardImage');
+      if (bytes == null || bytes.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            const SnackBar(content: Text('剪贴板里当前没有图片')),
+          );
+        }
+        return;
+      }
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      await _uploadBytes('clipboard-$ts.bmp', bytes);
+    } on MissingPluginException {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('当前运行环境不支持剪贴板图片读取')),
+        );
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('读取剪贴板图片失败：$e')));
+      }
+    }
+  }
+
+  Future<void> _uploadBytes(String filename, Uint8List bytes) async {
+    final localId = newId('draft');
+    setState(() {
+      _attachments.add(_DraftAttachment(localId: localId, name: filename, size: bytes.length, uploading: true));
+    });
+    try {
+      final meta = await widget.room.backend.uploadAttachment(widget.room.roomId, filename, bytes);
+      if (!mounted) return;
+      setState(() {
+        final i = _attachments.indexWhere((a) => a.localId == localId);
+        if (i >= 0) {
+          _attachments[i] = _DraftAttachment(
+            localId: localId,
+            name: meta.name,
+            size: meta.size > 0 ? meta.size : bytes.length,
+            uploading: false,
+            attachmentId: meta.id,
+          );
+        }
+      });
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        final i = _attachments.indexWhere((a) => a.localId == localId);
+        if (i >= 0) {
+          _attachments[i] = _DraftAttachment(
+            localId: localId,
+            name: filename,
+            size: bytes.length,
+            uploading: false,
+            error: '$e',
+          );
+        }
+      });
+    }
+  }
+
+  void _removeAttachment(_DraftAttachment a) {
+    setState(() => _attachments.removeWhere((x) => x.localId == a.localId));
+    if (a.attachmentId != null) {
+      unawaited(widget.room.backend.deleteAttachment(widget.room.roomId, a.attachmentId!).catchError((Object _) {}));
+    }
+  }
 
   Future<void> _send() async {
     if (!_canSend) return;
     final body = _text.text.trim();
-    setState(() => _sending = true);
+    final attachmentIds = _readyAttachmentIds;
+    final backupAttachments = List<_DraftAttachment>.of(_attachments);
+    _app?.autocomplete.reportMessageSent(widget.room.roomId);
+    setState(() {
+      _sending = true;
+      _attachments.clear();
+    });
+    _suppressDraftTrigger = true;
     _text.clear();
+    _suppressDraftTrigger = false;
+    Json? boardPayload;
+    if (_mode == SendMode.board) {
+      final items = <Json>[];
+      for (var i = 0; i < _boardItems.length; i++) {
+        final b = _boardItems[i];
+        final title = b.title.text.trim();
+        if (title.isEmpty) continue;
+        final paths = b.paths.text.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+        final accRaw = b.acceptance.text.trim();
+        final accParts = accRaw.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
+        items.add({
+          'id': b.id,
+          'title': title,
+          if (paths.isNotEmpty) 'paths': paths,
+          if (i > 0 && b.dependsOnPrev && items.isNotEmpty) 'dependsOn': [items.last['id']],
+          if (accParts.length >= 2)
+            'acceptance': {'argv': accParts}
+          else if (accRaw.isNotEmpty)
+            'acceptance': accRaw,
+        });
+      }
+      if (items.isEmpty && body.isNotEmpty) {
+        items.add({'id': 'item-1', 'title': body.length > 60 ? body.substring(0, 60) : body});
+      }
+      boardPayload = {'budget': _limit, 'items': items};
+    }
     try {
       await widget.room.send(
         body: body,
         mode: _mode,
         recipients: _mode == SendMode.group ? const [] : List.of(_to),
-        handoffLimit: _mode == SendMode.relay ? _limit : null,
-        doneWhen: _mode == SendMode.relay ? _doneWhen.text : null,
+        handoffLimit: _mode.usesBudget ? _limit : null,
+        doneWhen: _mode.usesBudget ? _doneWhen.text : null,
+        attachmentIds: attachmentIds,
+        board: boardPayload,
       );
-      if (_mode == SendMode.relay) _doneWhen.clear();
+      if (_mode.usesBudget) _doneWhen.clear();
+      if (_mode == SendMode.board) {
+        for (final bi in _boardItems) {
+          bi.title.clear();
+          bi.paths.clear();
+          bi.acceptance.clear();
+        }
+      }
     } on Object catch (e) {
       _text.text = body;
       if (mounted) {
+        setState(() {
+          _attachments
+            ..clear()
+            ..addAll(backupAttachments);
+        });
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('发送失败：$e')));
       }
     } finally {
@@ -204,6 +575,52 @@ class _ComposerState extends State<Composer> {
         return KeyEventResult.handled;
       }
     }
+
+    final app = _app;
+    if (app != null) {
+      final sc = app.settings.autocompleteShortcuts;
+      final ac = app.autocomplete;
+      final composing = _text.value.isComposingRangeValid && !_text.value.composing.isCollapsed;
+
+      if (sc.openSettings.matches(e)) {
+        unawaited(showSettingsSheet(context, initialTab: SettingsTab.autocomplete));
+        return KeyEventResult.handled;
+      }
+      if (!composing && ac.enabled) {
+        if (ac.hasSuggestion && sc.acceptAll.matches(e)) {
+          _acceptGhostAll();
+          return KeyEventResult.handled;
+        }
+        if (ac.hasSuggestion && sc.acceptWord.matches(e)) {
+          _acceptGhostWord();
+          return KeyEventResult.handled;
+        }
+        if (ac.hasSuggestion && key == LogicalKeyboardKey.escape) {
+          ac.dismiss(roomId: widget.room.roomId);
+          return KeyEventResult.handled;
+        }
+        if (sc.refreshPredict.matches(e)) {
+          _schedulePredict(force: true);
+          return KeyEventResult.handled;
+        }
+        if (sc.cycleStyle.matches(e)) {
+          unawaited(ac.cycleStyle().then((next) {
+            if (mounted && _text.text.trim().length >= ac.settings.minChars) {
+              _schedulePredict(force: true);
+            }
+          }));
+          return KeyEventResult.handled;
+        }
+      }
+    }
+
+    if (key == LogicalKeyboardKey.keyV &&
+        HardwareKeyboard.instance.isControlPressed &&
+        HardwareKeyboard.instance.isShiftPressed &&
+        Platform.isWindows) {
+      unawaited(_pasteClipboardImage());
+      return KeyEventResult.handled;
+    }
     if (enter && !_mobile && !HardwareKeyboard.instance.isShiftPressed) {
       if (_text.value.composing.isValid) return KeyEventResult.ignored;
       _send();
@@ -219,18 +636,24 @@ class _ComposerState extends State<Composer> {
   String _modeHint(AppController app) {
     final names = [for (final id in _to) app.nameOf(id)];
     return switch (_mode) {
-      SendMode.group => '发到群里，不唤醒任何成员',
-      SendMode.direct => names.isEmpty ? '选择一位成员' : '只唤醒 ${names.first}，其他成员不会收到这一轮',
-      SendMode.fanout => '${names.join('、')} 各自作答，互不接力',
+      SendMode.group => '公开发言到圆桌时间线，不唤醒任何成员',
+      SendMode.direct => names.isEmpty ? '选择一位成员' : '只唤醒 ${names.first}（圆桌全体可见，其他成员旁听）',
+      SendMode.fanout => '${names.join('、')} 各自独立作答，互不触发',
+      SendMode.discuss => names.length < 2
+          ? '圆桌互评至少选择两位成员'
+          : '${names.join('、')} 公开互相交流意见，最多 $_limit 轮，交接自动写入双轨纪要',
       SendMode.relay => names.length < 2
           ? '接力至少需要两位成员'
           : '从 ${names.first} 开始，依次交给 ${names.skip(1).join(' → ')}，最多交接 $_limit 次',
+      SendMode.board => names.isEmpty
+          ? '看板协作请选择至少一位参与成员'
+          : '下发看板协作任务（预算 $_limit），${names.join('、')} 按依赖自动认领并过验收门禁',
     };
   }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-        builder: (context, cons) => _build(context, widget.compact || cons.maxWidth < 620),
+        builder: (context, cons) => _build(context, widget.compact || cons.maxWidth < 740),
       );
 
   Widget _build(BuildContext context, bool compact) {
@@ -238,21 +661,27 @@ class _ComposerState extends State<Composer> {
     final c = context.colors;
     final members = _members;
     final suggestions = _suggestions();
+    final availableModes = [
+      SendMode.group,
+      SendMode.direct,
+      SendMode.fanout,
+      SendMode.discuss,
+      SendMode.relay,
+      if (app.capabilities.boardCollaboration || app.isDemo) SendMode.board,
+    ];
+    if (!availableModes.contains(_mode)) _mode = SendMode.direct;
 
     final modePill = SegmentedPill<SendMode>(
-      values: SendMode.values,
+      values: availableModes,
       selected: _mode,
-      label: (m) => m.label,
-      icon: compact
-          ? null
-          : (m) => switch (m) {
-                SendMode.group => Icons.forum_outlined,
-                SendMode.direct => Icons.alternate_email_rounded,
-                SendMode.fanout => Icons.call_split_rounded,
-                SendMode.relay => Icons.route_rounded,
-              },
+      label: (m) => switch (m) {
+        SendMode.fanout => compact ? '各自' : '各自作答',
+        SendMode.discuss => '互评',
+        SendMode.board => '看板',
+        _ => m.label,
+      },
       onChanged: _setMode,
-      height: 32,
+      height: 30,
     );
 
     final chips = AnimatedOpacity(
@@ -276,22 +705,24 @@ class _ComposerState extends State<Composer> {
       ),
     );
 
+    final hint = _mobile ? _modeHint(app) : '${_modeHint(app)}  ·  Enter 发送';
     return GlassPanel(
-      radius: 20,
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+      radius: Radii.panel,
+      padding: const EdgeInsets.all(8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          ?widget.header,
           if (compact) ...[
             modePill,
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             chips,
           ] else
             Row(
               children: [
-                SizedBox(width: 380, child: modePill),
-                const SizedBox(width: 12),
+                SizedBox(width: availableModes.length > 5 ? 430 : 380, child: modePill),
+                const SizedBox(width: 10),
                 Expanded(child: Align(alignment: Alignment.centerRight, child: chips)),
               ],
             ),
@@ -320,80 +751,249 @@ class _ComposerState extends State<Composer> {
                     child: _MentionBar(ids: suggestions, onPick: _pickMention),
                   ),
           ),
-          Focus(
-            onKeyEvent: _onKey,
-            child: TextField(
-              controller: _text,
-              focusNode: _focus,
-              minLines: 1,
-              maxLines: 7,
-              keyboardType: TextInputType.multiline,
-              textInputAction: TextInputAction.newline,
-              style: TextStyle(fontSize: 14.5, height: 1.5, color: c.text),
-              cursorColor: c.accent,
-              decoration: InputDecoration(
-                isDense: true,
-                border: InputBorder.none,
-                hintText: _mobile ? '输入消息，@ 提及成员' : '输入消息，@ 提及成员 · Enter 发送，Shift+Enter 换行',
-                hintStyle: TextStyle(color: c.textTertiary, fontSize: 14),
-                contentPadding: const EdgeInsets.fromLTRB(6, 12, 6, 8),
-              ),
+          AnimatedSize(
+            duration: Motion.medium,
+            curve: Motion.emphasized,
+            alignment: Alignment.topCenter,
+            child: _attachments.isEmpty
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: 7),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final a in _attachments)
+                          _DraftAttachmentChip(
+                            attachment: a,
+                            onPreview: a.attachmentId == null
+                                ? null
+                                : () => showFilePreviewSheet(
+                                      context,
+                                      PreviewTarget.attachment(
+                                        roomId: widget.room.roomId,
+                                        attachmentId: a.attachmentId!,
+                                        title: a.name,
+                                      ),
+                                    ),
+                            onRemove: () => _removeAttachment(a),
+                          ),
+                      ],
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 7),
+          // 输入井：凹进玻璃里的输入框，发送按钮贴在右下角。
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 3, 5, 5),
+            decoration: BoxDecoration(
+              color: c.isDark ? Colors.black.withValues(alpha: 0.24) : Colors.white.withValues(alpha: 0.75),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: c.isDark ? Colors.white.withValues(alpha: 0.06) : Colors.black.withValues(alpha: 0.06)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Focus(
+                    onKeyEvent: _onKey,
+                    child: TextField(
+                      controller: _text,
+                      focusNode: _focus,
+                      minLines: 1,
+                      maxLines: 7,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
+                      style: TextStyle(fontSize: 14, height: 1.5, color: c.text),
+                      cursorColor: c.accent,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        hintText: hint,
+                        hintMaxLines: 1,
+                        hintStyle: TextStyle(color: c.textTertiary, fontSize: 13.5, overflow: TextOverflow.ellipsis),
+                        contentPadding: const EdgeInsets.fromLTRB(0, 9, 0, 6),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                ListenableBuilder(
+                  listenable: app.autocomplete,
+                  builder: (context, _) => _AutocompleteTriggerButton(
+                    ac: app.autocomplete,
+                    onTap: () => showSettingsSheet(context, initialTab: SettingsTab.autocomplete),
+                  ),
+                ),
+                if (app.capabilities.messagesAttachments || app.isDemo) ...[
+                  const SizedBox(width: 2),
+                  IconAction(
+                    icon: Icons.attach_file_rounded,
+                    size: 32,
+                    iconSize: 18,
+                    tooltip: '附加文件（支持多选，最多 16 个）',
+                    badge: _attachments.length,
+                    onTap: _pickFiles,
+                  ),
+                  if (Platform.isWindows)
+                    IconAction(
+                      icon: Icons.add_photo_alternate_outlined,
+                      size: 30,
+                      iconSize: 17,
+                      tooltip: '粘贴剪贴板截图（Ctrl+Shift+V）',
+                      onTap: _pasteClipboardImage,
+                    ),
+                ],
+                const SizedBox(width: 2),
+                _SendButton(
+                  enabled: _canSend && !(_mode.usesBudget && _to.length < 2),
+                  sending: _sending,
+                  mode: _mode,
+                  compact: compact,
+                  onTap: _send,
+                ),
+              ],
+            ),
+          ),
+          ListenableBuilder(
+            listenable: Listenable.merge([app.autocomplete, app.settings]),
+            builder: (context, _) => _AutocompleteMicroBar(
+              ac: app.autocomplete,
+              shortcuts: app.settings.autocompleteShortcuts,
+              compact: widget.compact,
+              onAcceptAll: _acceptGhostAll,
+              onAcceptWord: _acceptGhostWord,
+              onDismiss: () => app.autocomplete.dismiss(roomId: widget.room.roomId),
+              onCycleStyle: () {
+                unawaited(app.autocomplete.cycleStyle().then((_) {
+                  if (mounted && _text.text.trim().length >= app.autocomplete.settings.minChars) {
+                    _schedulePredict(force: true);
+                  }
+                }));
+              },
+              onOpenSettings: () => showSettingsSheet(context, initialTab: SettingsTab.autocomplete),
             ),
           ),
           AnimatedSize(
             duration: Motion.medium,
             curve: Motion.emphasized,
             alignment: Alignment.topCenter,
-            child: _mode != SendMode.relay
-                ? const SizedBox(width: double.infinity)
-                : _RelayOptions(
-                    limit: _limit,
-                    onLimit: (v) => setState(() => _limit = v),
-                    doneWhen: _doneWhen,
-                    compact: compact,
-                  ),
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              IconAction(
-                icon: Icons.attach_file_rounded,
-                tooltip: '附加文件（接口占位）',
-                onTap: () => ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                  const SnackBar(content: Text('附件接口尚未接入：将通过 POST /api/v1/rooms/{id}/attachments 上传')),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: Motion.medium,
-                  transitionBuilder: (child, a) => FadeTransition(
-                    opacity: a,
-                    child: SlideTransition(
-                      position: Tween(begin: const Offset(0, 0.4), end: Offset.zero).animate(a),
-                      child: child,
+            child: _mode.usesBudget
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: _RelayOptions(
+                      limit: _limit,
+                      discuss: _mode == SendMode.discuss,
+                      onLimit: (v) => setState(() => _limit = v),
+                      doneWhen: _doneWhen,
+                      compact: compact,
                     ),
-                  ),
-                  child: Text(
-                    _modeHint(app),
-                    key: ValueKey('${_mode.name}${_to.join()}$_limit'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              _SendButton(
-                enabled: _canSend && !(_mode == SendMode.relay && _to.length < 2),
-                sending: _sending,
-                relay: _mode == SendMode.relay,
-                compact: compact,
-                onTap: _send,
-              ),
-            ],
+                  )
+                : _mode.isBoard
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: _BoardMissionOptions(
+                          limit: _limit,
+                          items: _boardItems,
+                          onLimit: (v) => setState(() => _limit = v),
+                          onAddItem: () => setState(() {
+                            _boardItems.add(_DraftBoardItem(
+                              id: 'item-${_boardItems.length + 1}',
+                              title: TextEditingController(),
+                              paths: TextEditingController(),
+                              acceptance: TextEditingController(),
+                              dependsOnPrev: true,
+                            ));
+                          }),
+                          onRemoveItem: (idx) => setState(() {
+                            if (_boardItems.length > 1) _boardItems.removeAt(idx).dispose();
+                          }),
+                          onToggleDep: (idx) => setState(() => _boardItems[idx].dependsOnPrev = !_boardItems[idx].dependsOnPrev),
+                        ),
+                      )
+                    : const SizedBox(width: double.infinity),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DraftAttachment {
+  const _DraftAttachment({
+    required this.localId,
+    required this.name,
+    required this.size,
+    required this.uploading,
+    this.attachmentId,
+    this.error,
+  });
+
+  final String localId;
+  final String name;
+  final int size;
+  final bool uploading;
+  final String? attachmentId;
+  final String? error;
+}
+
+class _DraftAttachmentChip extends StatelessWidget {
+  const _DraftAttachmentChip({required this.attachment, this.onPreview, required this.onRemove});
+  final _DraftAttachment attachment;
+  final VoidCallback? onPreview;
+  final VoidCallback onRemove;
+
+  static String _fmtBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final visual = fileVisualOf(attachment.name);
+    final tint = attachment.error != null ? c.danger : visual.color(c.isDark);
+    return Pressable(
+      onTap: onPreview,
+      tooltip: attachment.error ?? '${attachment.name}（${_fmtBytes(attachment.size)}）',
+      pressScale: 0.97,
+      builder: (context, hi, _) => Container(
+        constraints: const BoxConstraints(maxWidth: 230),
+        padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
+        decoration: BoxDecoration(
+          color: tint.withValues(alpha: hi ? 0.18 : 0.11),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: tint.withValues(alpha: 0.32)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (attachment.uploading)
+              SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.7, color: tint))
+            else
+              Icon(attachment.error != null ? Icons.error_outline_rounded : visual.icon, size: 14, color: tint),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                attachment.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text),
+              ),
+            ),
+            const SizedBox(width: 5),
+            Text(_fmtBytes(attachment.size), style: monoStyle(context, size: 10, color: c.textTertiary)),
+            const SizedBox(width: 2),
+            IconAction(
+              icon: Icons.close_rounded,
+              size: 20,
+              iconSize: 13,
+              tooltip: '移除附件',
+              onTap: onRemove,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -411,18 +1011,19 @@ class _RecipientChip extends StatelessWidget {
     final app = AppScope.of(context);
     final c = context.colors;
     final style = memberStyle(memberId);
+    final ink = style.ink(c.isDark);
     return Pressable(
       onTap: onTap,
       pressScale: 0.93,
       builder: (context, hi, _) => AnimatedContainer(
         duration: Motion.medium,
         curve: Motion.emphasized,
-        padding: const EdgeInsets.fromLTRB(4, 4, 10, 4),
+        height: 30,
+        padding: const EdgeInsets.fromLTRB(4, 0, 10, 0),
         decoration: BoxDecoration(
-          color: selected ? style.solid.withValues(alpha: 0.16) : (hi ? c.hover : Colors.transparent),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: selected ? style.solid.withValues(alpha: 0.7) : c.paneBorder),
-          boxShadow: selected ? [BoxShadow(color: style.solid.withValues(alpha: 0.2), blurRadius: 10)] : null,
+          color: selected ? ink.withValues(alpha: c.isDark ? 0.2 : 0.12) : (hi ? c.hover : Colors.transparent),
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: selected ? ink.withValues(alpha: 0.45) : Colors.transparent),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -436,7 +1037,7 @@ class _RecipientChip extends StatelessWidget {
               app.nameOf(memberId),
               style: TextStyle(
                 fontSize: 12.5,
-                fontWeight: FontWeight.w600,
+                fontWeight: selected ? FontWeight.w500 : FontWeight.w500,
                 color: selected ? c.text : c.textSecondary,
               ),
             ),
@@ -450,10 +1051,10 @@ class _RecipientChip extends StatelessWidget {
                       width: 16,
                       height: 16,
                       alignment: Alignment.center,
-                      decoration: BoxDecoration(color: style.solid, shape: BoxShape.circle),
+                      decoration: BoxDecoration(color: ink, shape: BoxShape.circle),
                       child: Text(
                         '$order',
-                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Colors.white, height: 1),
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Colors.white, height: 1),
                       ),
                     ),
             ),
@@ -485,7 +1086,7 @@ class _ReplyBar extends StatelessWidget {
         children: [
           Icon(Icons.reply_rounded, size: 15, color: style.solid),
           const SizedBox(width: 6),
-          Text('回复 ${app.nameOf(message.authorId)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: style.solid)),
+          Text('回复 ${app.nameOf(message.authorId)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: style.solid)),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -533,7 +1134,7 @@ class _MentionBar extends StatelessWidget {
                   children: [
                     MemberAvatar(memberId: ids[i], size: 20, ring: false),
                     const SizedBox(width: 6),
-                    Text('@${app.nameOf(ids[i])}', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text)),
+                    Text('@${app.nameOf(ids[i])}', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text)),
                     if (i == 0) ...[
                       const SizedBox(width: 6),
                       Text('Tab', style: monoStyle(context, size: 10, color: c.textTertiary)),
@@ -551,8 +1152,15 @@ class _MentionBar extends StatelessWidget {
 }
 
 class _RelayOptions extends StatelessWidget {
-  const _RelayOptions({required this.limit, required this.onLimit, required this.doneWhen, required this.compact});
+  const _RelayOptions({
+    required this.limit,
+    required this.discuss,
+    required this.onLimit,
+    required this.doneWhen,
+    required this.compact,
+  });
   final int limit;
+  final bool discuss;
   final ValueChanged<int> onLimit;
   final TextEditingController doneWhen;
   final bool compact;
@@ -563,14 +1171,14 @@ class _RelayOptions extends StatelessWidget {
     final stepper = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.swap_horiz_rounded, size: 16, color: c.textTertiary),
+        Icon(discuss ? Icons.groups_2_outlined : Icons.swap_horiz_rounded, size: 16, color: c.textTertiary),
         const SizedBox(width: 6),
-        Text('交接上限', style: TextStyle(fontSize: 12, color: c.textSecondary)),
+        Text(discuss ? '讨论轮数' : '交接上限', style: TextStyle(fontSize: 12, color: c.textSecondary)),
         const SizedBox(width: 6),
-        IconAction(icon: Icons.remove_rounded, size: 24, iconSize: 14, onTap: limit > 1 ? () => onLimit(limit - 1) : null),
+        IconAction(icon: Icons.remove_rounded, size: 24, iconSize: 14, onTap: limit > 2 ? () => onLimit(limit - 1) : null),
         SizedBox(
           width: 26,
-          child: Center(child: AnimatedNumber(limit, style: monoStyle(context, size: 13, weight: FontWeight.w700))),
+          child: Center(child: AnimatedNumber(limit, style: monoStyle(context, size: 13, weight: FontWeight.w600))),
         ),
         IconAction(icon: Icons.add_rounded, size: 24, iconSize: 14, onTap: limit < 30 ? () => onLimit(limit + 1) : null),
       ],
@@ -594,7 +1202,7 @@ class _RelayOptions extends StatelessWidget {
               decoration: InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
-                hintText: '完成条件，例如：Sol 提交测试并由我审阅',
+                hintText: discuss ? '收敛目标，例如：形成一致方案并写入双轨纪要' : '完成条件，例如：Sol 提交测试并由我审阅',
                 hintStyle: TextStyle(fontSize: 12.5, color: c.textTertiary),
               ),
             ),
@@ -611,89 +1219,441 @@ class _RelayOptions extends StatelessWidget {
   }
 }
 
+class _DraftBoardItem {
+  _DraftBoardItem({
+    required this.id,
+    required this.title,
+    required this.paths,
+    required this.acceptance,
+    this.dependsOnPrev = false,
+  });
+
+  final String id;
+  final TextEditingController title;
+  final TextEditingController paths;
+  final TextEditingController acceptance;
+  bool dependsOnPrev;
+
+  void dispose() {
+    title.dispose();
+    paths.dispose();
+    acceptance.dispose();
+  }
+}
+
+class _BoardMissionOptions extends StatelessWidget {
+  const _BoardMissionOptions({
+    required this.limit,
+    required this.items,
+    required this.onLimit,
+    required this.onAddItem,
+    required this.onRemoveItem,
+    required this.onToggleDep,
+  });
+
+  final int limit;
+  final List<_DraftBoardItem> items;
+  final ValueChanged<int> onLimit;
+  final VoidCallback onAddItem;
+  final ValueChanged<int> onRemoveItem;
+  final ValueChanged<int> onToggleDep;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: c.isDark ? Colors.white.withValues(alpha: 0.035) : Colors.black.withValues(alpha: 0.03),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.paneBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.view_kanban_outlined, size: 15, color: c.accent),
+              const SizedBox(width: 6),
+              Text('看板协作工作项（${items.length}）', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text)),
+              const SizedBox(width: 12),
+              Text('预算', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+              IconAction(icon: Icons.remove_rounded, size: 22, iconSize: 13, onTap: limit > 2 ? () => onLimit(limit - 1) : null),
+              Text('$limit', style: monoStyle(context, size: 12, weight: FontWeight.w600)),
+              IconAction(icon: Icons.add_rounded, size: 22, iconSize: 13, onTap: limit < 30 ? () => onLimit(limit + 1) : null),
+              const Spacer(),
+              TextButton.icon(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: items.length < 8 ? onAddItem : null,
+                icon: const Icon(Icons.add_rounded, size: 15),
+                label: const Text('新增子项', style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (var i = 0; i < items.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Tag('#${i + 1}', mono: true, color: c.accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      controller: items[i].title,
+                      style: TextStyle(fontSize: 12, color: c.text),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '工作项标题（如：修复解析）',
+                        hintStyle: TextStyle(fontSize: 11.5, color: c.textTertiary),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: items[i].paths,
+                      style: monoStyle(context, size: 11, color: c.text),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '文件（逗号分隔）',
+                        hintStyle: TextStyle(fontSize: 11, color: c.textTertiary),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: items[i].acceptance,
+                      style: monoStyle(context, size: 11, color: c.text),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '验收命令（如 pytest -q）',
+                        hintStyle: TextStyle(fontSize: 11, color: c.textTertiary),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ),
+                  if (i > 0) ...[
+                    const SizedBox(width: 4),
+                    Tooltip(
+                      message: items[i].dependsOnPrev ? '已设置依赖上一项（点击取消）' : '点击设为依赖上一项',
+                      child: IconAction(
+                        icon: items[i].dependsOnPrev ? Icons.link_rounded : Icons.link_off_rounded,
+                        size: 24,
+                        iconSize: 15,
+                        color: items[i].dependsOnPrev ? c.warning : c.textTertiary,
+                        onTap: () => onToggleDep(i),
+                      ),
+                    ),
+                  ],
+                  if (items.length > 1)
+                    IconAction(
+                      icon: Icons.close_rounded,
+                      size: 22,
+                      iconSize: 14,
+                      tooltip: '移除工作项',
+                      onTap: () => onRemoveItem(i),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SendButton extends StatelessWidget {
   const _SendButton({
     required this.enabled,
     required this.sending,
-    required this.relay,
+    required this.mode,
     required this.compact,
     required this.onTap,
   });
 
   final bool enabled;
   final bool sending;
-  final bool relay;
+  final SendMode mode;
   final bool compact;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final isRelay = mode == SendMode.relay;
+    final isDiscuss = mode == SendMode.discuss;
+    final isBoard = mode == SendMode.board;
+    final label = isBoard ? '下发看板' : (isRelay ? '开始接力' : (isDiscuss ? '发起互评' : '发送'));
+    final icon = isBoard
+        ? Icons.view_kanban_rounded
+        : (isRelay ? Icons.route_rounded : (isDiscuss ? Icons.groups_2_rounded : Icons.arrow_upward_rounded));
     return Pressable(
       onTap: enabled ? onTap : null,
-      pressScale: 0.9,
-      tooltip: relay ? '开始接力' : '发送',
+      pressScale: 0.86,
+      tooltip: label,
       builder: (context, hi, pressed) => AnimatedContainer(
         duration: Motion.medium,
         curve: Motion.emphasized,
-        height: 36,
-        padding: EdgeInsets.symmetric(horizontal: compact ? 11 : 14),
+        width: 32,
+        height: 32,
         decoration: BoxDecoration(
+          shape: BoxShape.circle,
           gradient: enabled
               ? LinearGradient(
-                  colors: relay
-                      ? const [Color(0xFF3BE6C4), Color(0xFF2D9CFF)]
-                      : const [Color(0xFF8D93FF), Color(0xFF6366F1)],
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color.lerp(c.accent, Colors.white, hi ? 0.22 : 0.12)!, c.accent],
                 )
               : null,
-          color: enabled ? null : (c.isDark ? Colors.white.withValues(alpha: 0.06) : Colors.black.withValues(alpha: 0.06)),
-          borderRadius: BorderRadius.circular(12),
+          color: enabled ? null : (c.isDark ? Colors.white.withValues(alpha: 0.1) : Colors.black.withValues(alpha: 0.08)),
           boxShadow: enabled
-              ? [
-                  BoxShadow(
-                    color: (relay ? const Color(0xFF2D9CFF) : const Color(0xFF6366F1)).withValues(alpha: hi ? 0.55 : 0.35),
-                    blurRadius: hi ? 18 : 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
+              ? [BoxShadow(color: c.accent.withValues(alpha: hi ? 0.55 : 0.35), blurRadius: hi ? 14 : 8, offset: const Offset(0, 2))]
               : null,
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+        child: AnimatedSwitcher(
+          duration: Motion.medium,
+          transitionBuilder: (child, a) => RotationTransition(
+            turns: Tween(begin: -0.2, end: 0.0).animate(a),
+            child: ScaleTransition(scale: a, child: child),
+          ),
+          child: sending
+              ? const Padding(
+                  key: ValueKey('sending'),
+                  padding: EdgeInsets.all(8),
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : Icon(icon, key: ValueKey(mode), size: 18, color: enabled ? Colors.white : c.textTertiary),
+        ),
+      ),
+    );
+  }
+}
+
+class _AutocompleteTriggerButton extends StatelessWidget {
+  const _AutocompleteTriggerButton({required this.ac, required this.onTap});
+  final AutocompleteController ac;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final active = ac.enabled;
+    final busy = ac.predicting;
+    final dotColor = !ac.supported
+        ? c.textTertiary
+        : (!active ? c.textTertiary : (busy ? c.warning : (ac.hasSuggestion ? c.accent : c.success)));
+    final tooltip = !ac.supported
+        ? 'Tab 补全（当前后端不支持）'
+        : (active
+            ? 'Tab 补全设置 · ${ac.activeStyle.label} · ${ac.activeModel}（Ctrl+,）'
+            : 'Tab 补全已关闭（点击前往设置开启）');
+
+    return Pressable(
+      onTap: onTap,
+      tooltip: tooltip,
+      pressScale: 0.9,
+      builder: (context, hi, _) => AnimatedContainer(
+        duration: Motion.fast,
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          color: ac.hasSuggestion ? c.accentSoft : (hi ? c.hover : Colors.transparent),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Stack(
+          alignment: Alignment.center,
           children: [
-            AnimatedSwitcher(
-              duration: Motion.medium,
-              transitionBuilder: (child, a) => RotationTransition(
-                turns: Tween(begin: -0.25, end: 0.0).animate(a),
-                child: ScaleTransition(scale: a, child: child),
-              ),
-              child: sending
-                  ? const SizedBox(
-                      key: ValueKey('sending'),
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : Icon(
-                      relay ? Icons.route_rounded : Icons.arrow_upward_rounded,
-                      key: ValueKey(relay),
-                      size: 18,
-                      color: enabled ? Colors.white : c.textTertiary,
-                    ),
+            Icon(
+              Icons.auto_awesome_rounded,
+              size: 17,
+              color: active ? (ac.hasSuggestion ? c.accent : c.textSecondary) : c.textTertiary,
             ),
-            if (!compact) ...[
-              const SizedBox(width: 6),
-              Text(
-                relay ? '开始接力' : '发送',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: enabled ? Colors.white : c.textTertiary,
-                ),
+            Positioned(
+              right: 5,
+              top: 5,
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
               ),
-            ],
+            ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AutocompleteMicroBar extends StatelessWidget {
+  const _AutocompleteMicroBar({
+    required this.ac,
+    required this.shortcuts,
+    required this.compact,
+    required this.onAcceptAll,
+    required this.onAcceptWord,
+    required this.onDismiss,
+    required this.onCycleStyle,
+    required this.onOpenSettings,
+  });
+
+  final AutocompleteController ac;
+  final AutocompleteShortcuts shortcuts;
+  final bool compact;
+  final VoidCallback onAcceptAll;
+  final VoidCallback onAcceptWord;
+  final VoidCallback onDismiss;
+  final VoidCallback onCycleStyle;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final show = ac.predicting || ac.hasSuggestion || ac.lastError.isNotEmpty;
+    final res = ac.current;
+
+    return AnimatedSize(
+      duration: Motion.fast,
+      curve: Motion.emphasized,
+      alignment: Alignment.topCenter,
+      child: !show
+          ? const SizedBox(width: double.infinity)
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+              child: AnimatedSwitcher(
+                duration: Motion.fast,
+                child: ac.lastError.isNotEmpty
+                    ? Row(
+                        key: const ValueKey('err'),
+                        children: [
+                          Icon(Icons.error_outline_rounded, size: 13, color: c.danger),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              '补全失败：${ac.lastError}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, color: c.danger),
+                            ),
+                          ),
+                          Pressable(
+                            onTap: onOpenSettings,
+                            builder: (context, hi, _) => Text(
+                              '检查设置',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: hi ? c.text : c.accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : ac.hasSuggestion && res != null
+                        ? Row(
+                            key: ValueKey('ghost-${res.completion.length}-${res.style.wire}'),
+                            children: [
+                              _KbdAction(
+                                kbd: shortcuts.acceptAll.display,
+                                label: '采纳',
+                                primary: true,
+                                onTap: onAcceptAll,
+                              ),
+                              if (!compact) ...[
+                                const SizedBox(width: 8),
+                                _KbdAction(
+                                  kbd: shortcuts.acceptWord.display,
+                                  label: '逐词',
+                                  onTap: onAcceptWord,
+                                ),
+                              ],
+                              const SizedBox(width: 8),
+                              Pressable(
+                                onTap: onCycleStyle,
+                                tooltip: '点击切换补全风格（${shortcuts.cycleStyle.display}）',
+                                builder: (context, hi, _) => Tag(
+                                  ac.activeStyle.label,
+                                  color: hi ? c.text : c.accent,
+                                  filled: true,
+                                ),
+                              ),
+                              const Spacer(),
+                              if (!compact)
+                                Text(
+                                  '${res.isFallback ? '本地兜底' : res.model}${res.latencyMs > 0 ? ' · ${res.latencyMs}ms' : ''}${res.fromCache ? ' · 缓存' : ''}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: monoStyle(context, size: 10.5, color: c.textTertiary),
+                                ),
+                              const SizedBox(width: 4),
+                              IconAction(
+                                icon: Icons.close_rounded,
+                                size: 20,
+                                iconSize: 13,
+                                tooltip: '忽略建议（Esc）',
+                                onTap: onDismiss,
+                              ),
+                            ],
+                          )
+                        : Row(
+                            key: const ValueKey('loading'),
+                            children: [
+                              PulseDot(color: c.accent, size: 6),
+                              const SizedBox(width: 2),
+                              Text(
+                                '结合圆桌上下文预测后续输入…',
+                                style: TextStyle(fontSize: 11, color: c.textTertiary),
+                              ),
+                              const Spacer(),
+                              Text(ac.activeStyle.label, style: TextStyle(fontSize: 10.5, color: c.textTertiary)),
+                            ],
+                          ),
+              ),
+            ),
+    );
+  }
+}
+
+class _KbdAction extends StatelessWidget {
+  const _KbdAction({required this.kbd, required this.label, required this.onTap, this.primary = false});
+  final String kbd;
+  final String label;
+  final VoidCallback onTap;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Pressable(
+      onTap: onTap,
+      pressScale: 0.94,
+      builder: (context, hi, _) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+            decoration: BoxDecoration(
+              color: primary ? c.accentSoft : (hi ? c.hover : c.cardHigh),
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(color: primary ? c.accent.withValues(alpha: 0.45) : c.paneBorder),
+            ),
+            child: Text(
+              kbd,
+              style: monoStyle(context, size: 10, weight: FontWeight.w600, color: primary ? c.accent : c.textSecondary),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(label, style: TextStyle(fontSize: 11, color: primary ? c.text : c.textSecondary)),
+        ],
       ),
     );
   }

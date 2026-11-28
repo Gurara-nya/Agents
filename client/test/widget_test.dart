@@ -29,8 +29,8 @@ void main() {
       expect(find.text('重试机制设计'), findsWidgets);
 
       // 种子数据里 Sol 有一条待批准的命令，提醒会从顶部滑入。
-      expect(find.text('稍后处理'), findsOneWidget);
-      await tester.tap(find.text('稍后处理'));
+      expect(find.byTooltip('稍后处理'), findsOneWidget);
+      await tester.tap(find.byTooltip('稍后处理'));
       await pumpFor(tester, const Duration(milliseconds: 600));
 
       if (size.width < 720) {
@@ -40,6 +40,30 @@ void main() {
       // 最新的交接事件在可视区内；最早的那条在列表上方，只检查已构建。
       expect(find.textContaining('把结果交回给你'), findsWidgets);
       expect(find.textContaining('先拟重试方案', skipOffstage: false), findsWidgets);
+
+      // 验证「圆桌互评」模式切换与无溢出。
+      if (find.text('互评').evaluate().isNotEmpty) {
+        await tester.tap(find.text('互评').first);
+        await pumpFor(tester, const Duration(milliseconds: 350));
+      } else if (find.text('圆桌互评').evaluate().isNotEmpty) {
+        await tester.tap(find.text('圆桌互评').first);
+        await pumpFor(tester, const Duration(milliseconds: 350));
+      }
+
+      // 桌面端直接检验「会议桌」：跟踪面板（含共享 Git）与双轨时间对齐纪要。
+      if (size.width >= 1180) {
+        expect(find.text('会议桌'), findsOneWidget);
+        expect(find.text('会议桌总览'), findsOneWidget);
+        expect(find.textContaining('共享 Git'), findsWidgets);
+
+        await tester.tap(find.text('纪要').first);
+        await pumpFor(tester, const Duration(milliseconds: 500));
+        expect(find.text('双轨对齐'), findsWidgets);
+        expect(find.text('轻量书记员'), findsWidgets);
+
+        await tester.tap(find.text('产物').first);
+        await pumpFor(tester, const Duration(milliseconds: 400));
+      }
 
       final app = AppScope.read(tester.element(find.byType(WorkspaceShell)));
       await app.disconnect();

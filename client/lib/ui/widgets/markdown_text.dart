@@ -1,10 +1,18 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:io' show Platform, Process;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/file_links.dart';
+import '../../core/motion.dart';
 import '../../core/theme.dart';
+import '../../state/app_controller.dart';
+import '../sheets/file_preview_sheet.dart';
 import 'common.dart';
 
-/// 轻量 Markdown：段落、标题、列表、勾选项、引用、行内代码、加粗和带高亮的代码块。
+/// 轻量 Markdown：段落、标题、列表、勾选项、引用、行内代码、加粗、文件/网页链接胶囊和带高亮的代码块。
 /// 流式输出时传入 [caretColor]，在文字末尾显示闪烁光标。
 class MarkdownText extends StatelessWidget {
   const MarkdownText(this.source, {super.key, this.caretColor, this.color, this.fontSize = 14});
@@ -60,7 +68,7 @@ class MarkdownText extends StatelessWidget {
         return Text.rich(TextSpan(children: withCaret(_inline(context, text, base))), style: base);
       case _Heading(:final level, :final text):
         final size = switch (level) { 1 => base.fontSize! + 5, 2 => base.fontSize! + 3, _ => base.fontSize! + 1 };
-        final style = base.copyWith(fontSize: size, fontWeight: FontWeight.w700, height: 1.4);
+        final style = base.copyWith(fontSize: size, fontWeight: FontWeight.w600, height: 1.4);
         return Text.rich(TextSpan(children: withCaret(_inline(context, text, style))), style: style);
       case _Quote(:final text):
         return Container(
@@ -85,7 +93,7 @@ class MarkdownText extends StatelessWidget {
         } else {
           lead = Text(
             marker,
-            style: base.copyWith(color: c.textTertiary, fontWeight: FontWeight.w600),
+            style: base.copyWith(color: c.textTertiary, fontWeight: FontWeight.w500),
           );
         }
         return Padding(
@@ -111,7 +119,11 @@ class MarkdownText extends StatelessWidget {
   List<InlineSpan> _inline(BuildContext context, String text, TextStyle base) {
     final c = context.colors;
     final spans = <InlineSpan>[];
-    final re = RegExp(r'(`[^`\n]+`)|(\*\*[^*\n]+\*\*)');
+    // 支持：行内代码、加粗、Markdown 链接 [label](<path with spaces>) 或 [label](url/path)、
+    // 以及 Codex / 运行时文件引用指令 :codex-file-citation{path="..." purpose="output"}。
+    final re = RegExp(
+      r'(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[([^\]\n]+)\]\((?:<([^>\n]+)>|([^\s)\n]+(?:\([^\s)\n]*\)[^\s)\n]*)*))\))|(:[\w-]*file-citation\{([^}\n]+)\})',
+    );
     var last = 0;
     for (final m in re.allMatches(text)) {
       if (m.start > last) spans.add(TextSpan(text: text.substring(last, m.start)));
@@ -122,13 +134,310 @@ class MarkdownText extends StatelessWidget {
           style: monoStyle(context, size: base.fontSize! - 1.5, color: c.isDark ? const Color(0xFFE6C9FF) : const Color(0xFF6D28D9))
               .copyWith(backgroundColor: c.isDark ? const Color(0x22B09BFF) : const Color(0x146D28D9), height: base.height),
         ));
-      } else {
-        spans.add(TextSpan(text: s.substring(2, s.length - 2), style: const TextStyle(fontWeight: FontWeight.w700)));
+      } else if (m.group(2) != null) {
+        spans.add(TextSpan(text: s.substring(2, s.length - 2), style: const TextStyle(fontWeight: FontWeight.w600)));
+      } else if (m.group(3) != null) {
+        final label = m.group(4)!.trim();
+        final dest = (m.group(5) ?? m.group(6) ?? '').trim();
+        if (isFileLinkDestination(dest)) {
+          spans.add(WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+              child: MarkdownFileChip(label: label, destination: dest),
+            ),
+          ));
+        } else if (isWebUrlDestination(dest)) {
+          spans.add(WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+              child: _WebLinkChip(label: label, url: cleanRawFileDestination(dest)),
+            ),
+          ));
+        } else {
+          spans.add(TextSpan(
+            text: label,
+            style: TextStyle(color: c.accent, decoration: TextDecoration.underline),
+          ));
+        }
+      } else if (m.group(7) != null) {
+        final attrs = _parseFileCitationAttrs(m.group(8) ?? '');
+        final path = attrs['path'] ?? attrs['file'] ?? attrs['href'] ?? '';
+        if (path.isNotEmpty) {
+          final label = attrs['label'] ?? attrs['title'] ?? '';
+          final purpose = attrs['purpose'];
+          final line = attrs['line'] ?? attrs['lines'];
+          spans.add(WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+              child: MarkdownFileChip(label: label, destination: path, purpose: purpose, lineHint: line),
+            ),
+          ));
+        } else {
+          spans.add(TextSpan(text: s));
+        }
       }
       last = m.end;
     }
     if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
     return spans;
+  }
+}
+
+Map<String, String> _parseFileCitationAttrs(String raw) {
+  final out = <String, String>{};
+  final re = RegExp(r'''([A-Za-z_][\w-]*)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s}]+))''');
+  for (final m in re.allMatches(raw)) {
+    final key = m.group(1)!.toLowerCase();
+    final value = (m.group(2) ?? m.group(3) ?? m.group(4) ?? '').trim();
+    if (value.isNotEmpty) out[key] = value;
+  }
+  return out;
+}
+
+String? _purposeLabel(String? purpose) {
+  if (purpose == null || purpose.trim().isEmpty) return null;
+  return switch (purpose.trim().toLowerCase()) {
+    'output' => '产出',
+    'artifact' => '产物',
+    'source' => '源码',
+    'input' || 'reference' || 'ref' => '参考',
+    _ => purpose.trim(),
+  };
+}
+
+/// Markdown 中的交互式文件胶囊：带文件类别图标与扩展名徽章，左键预览、右键菜单（预览/下载/打开所在位置/复制路径）。
+class MarkdownFileChip extends StatefulWidget {
+  const MarkdownFileChip({
+    super.key,
+    required this.label,
+    required this.destination,
+    this.purpose,
+    this.lineHint,
+  });
+  final String label;
+  final String destination;
+  final String? purpose;
+  final String? lineHint;
+
+  @override
+  State<MarkdownFileChip> createState() => _MarkdownFileChipState();
+}
+
+class _MarkdownFileChipState extends State<MarkdownFileChip> {
+  bool _hover = false;
+
+  ResolvedFileRef _resolve(BuildContext context) {
+    final app = context.dependOnInheritedWidgetOfExactType<AppScope>()?.notifier;
+    if (app == null) {
+      final cleaned = cleanRawFileDestination(widget.destination);
+      final name = cleaned.split(RegExp(r'[\\/]')).where((e) => e.isNotEmpty).lastOrNull ?? cleaned;
+      return ResolvedFileRef(
+        rawPath: cleaned,
+        fileName: name,
+        label: widget.label.isEmpty ? name : widget.label,
+        localAbsolutePath: isAbsoluteFilePath(cleaned) ? cleaned : null,
+      );
+    }
+    return resolveFileRef(app, rawPath: widget.destination, label: widget.label, room: app.roomController);
+  }
+
+  void _openPreview(BuildContext context) {
+    final app = context.dependOnInheritedWidgetOfExactType<AppScope>()?.notifier;
+    final ref = _resolve(context);
+    if (app == null) return;
+    final target = PreviewTarget.fromResolved(ref);
+    if (target != null) {
+      unawaited(showFilePreviewSheet(context, target));
+    } else {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('无法解析文件预览路径：${ref.rawPath}')),
+      );
+    }
+  }
+
+  void _openMenu(BuildContext context, TapDownDetails details) {
+    final app = context.dependOnInheritedWidgetOfExactType<AppScope>()?.notifier;
+    if (app == null) return;
+    final ref = _resolve(context);
+    unawaited(showFileContextMenu(context, details.globalPosition, ref: ref));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final cleaned = cleanRawFileDestination(widget.destination);
+    final visual = fileVisualOf(cleaned.isNotEmpty ? cleaned : widget.label);
+    final tint = visual.color(c.isDark);
+    final baseName = cleaned.split(RegExp(r'[\\/]')).where((e) => e.isNotEmpty).lastOrNull ?? cleaned;
+    final baseTitle = widget.label.isNotEmpty ? widget.label : baseName;
+    final displayTitle = (widget.lineHint != null && widget.lineHint!.isNotEmpty)
+        ? '$baseTitle:${widget.lineHint}'
+        : baseTitle;
+    final purposeText = _purposeLabel(widget.purpose);
+    final tipLines = [
+      if (purposeText != null) '[$purposeText] $cleaned' else cleaned,
+      '左键预览 · 右键更多操作',
+    ].join('\n');
+
+    return Tooltip(
+      message: tipLines,
+      waitDuration: const Duration(milliseconds: 450),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _openPreview(context),
+          onSecondaryTapDown: (d) => _openMenu(context, d),
+          child: AnimatedContainer(
+            duration: Motion.fast,
+            constraints: const BoxConstraints(maxWidth: 380),
+            padding: const EdgeInsets.fromLTRB(7, 3, 7, 3),
+            decoration: BoxDecoration(
+              color: _hover
+                  ? tint.withValues(alpha: c.isDark ? 0.22 : 0.14)
+                  : tint.withValues(alpha: c.isDark ? 0.12 : 0.08),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: tint.withValues(alpha: _hover ? 0.62 : (c.isDark ? 0.32 : 0.28)),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(visual.icon, size: 14.5, color: tint),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    displayTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: c.text,
+                      height: 1.25,
+                    ),
+                  ),
+                ),
+                if (purposeText != null) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: c.success.withValues(alpha: c.isDark ? 0.2 : 0.14),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Text(
+                      purposeText,
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.success,
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: tint.withValues(alpha: c.isDark ? 0.24 : 0.15),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    visual.badge,
+                    style: monoStyle(context, size: 9.5, color: tint, weight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WebLinkChip extends StatefulWidget {
+  const _WebLinkChip({required this.label, required this.url});
+  final String label;
+  final String url;
+
+  @override
+  State<_WebLinkChip> createState() => _WebLinkChipState();
+}
+
+class _WebLinkChipState extends State<_WebLinkChip> {
+  bool _hover = false;
+
+  void _openUrl(BuildContext context) {
+    if (Platform.isWindows) {
+      unawaited(Process.start('cmd', ['/c', 'start', '', widget.url], runInShell: false).catchError((Object _) async {
+        await Clipboard.setData(ClipboardData(text: widget.url));
+        return Process.start('cmd', ['/c', 'exit', '0']);
+      }));
+    } else {
+      Clipboard.setData(ClipboardData(text: widget.url));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已复制链接：${widget.url}')));
+    }
+  }
+
+  Future<void> _openMenu(BuildContext context, TapDownDetails d) async {
+    final c = context.colors;
+    final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final rect = RelativeRect.fromRect(Rect.fromLTWH(d.globalPosition.dx, d.globalPosition.dy, 1, 1), Offset.zero & overlay.size);
+    final choice = await showMenu<String>(
+      context: context,
+      position: rect,
+      color: c.paneSolid,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: c.paneBorder)),
+      items: const [
+        PopupMenuItem(value: 'open', height: 34, child: Text('在浏览器打开', style: TextStyle(fontSize: 12.5))),
+        PopupMenuItem(value: 'copy', height: 34, child: Text('复制链接', style: TextStyle(fontSize: 12.5))),
+      ],
+    );
+    if (!context.mounted || choice == null) return;
+    if (choice == 'open') {
+      _openUrl(context);
+    } else if (choice == 'copy') {
+      await Clipboard.setData(ClipboardData(text: widget.url));
+      if (context.mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('已复制链接')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Tooltip(
+      message: widget.url,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _openUrl(context),
+          onSecondaryTapDown: (d) => _openMenu(context, d),
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              color: c.accent,
+              fontWeight: FontWeight.w500,
+              decoration: _hover ? TextDecoration.underline : TextDecoration.none,
+              decorationColor: c.accent,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -187,7 +496,7 @@ List<TextSpan> highlightCode(BuildContext context, String code) {
   final c = context.colors;
   final comment = TextStyle(color: c.textTertiary, fontStyle: FontStyle.italic);
   final string = TextStyle(color: c.isDark ? const Color(0xFF8FE3B0) : const Color(0xFF0A7F4F));
-  final keyword = TextStyle(color: c.isDark ? const Color(0xFFC9A7FF) : const Color(0xFF7C3AED), fontWeight: FontWeight.w600);
+  final keyword = TextStyle(color: c.isDark ? const Color(0xFFC9A7FF) : const Color(0xFF7C3AED), fontWeight: FontWeight.w500);
   final number = TextStyle(color: c.isDark ? const Color(0xFFFFC27A) : const Color(0xFFB45309));
   final re = RegExp(
     r'''(#[^\n]*|//[^\n]*)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\b(def|async|await|return|if|elif|else|is|not|and|or|None|True|False|import|from|class|for|in|while|try|except|raise|with|as|lambda|yield|pass|self|const|final|var|let|function|new|null|true|false)\b|\b(\d+(?:\.\d+)?)\b''',
@@ -245,10 +554,94 @@ final class _Code extends _Block {
 
 final _heading = RegExp(r'^(#{1,3})\s+(.*)$');
 final _check = RegExp(r'^[-*]\s+\[( |x|X)\]\s+(.*)$');
-final _bullet = RegExp(r'^[-*•]\s+(.*)$');
+final _bullet = RegExp(r'^(?:[-*•]\s+|•(?=\[))(.*)$');
 final _ordered = RegExp(r'^(\d+)[.)]\s+(.*)$');
 
+/// F2：有界 LRU 块级缓存（容量 200）+ 流式前缀增量解析，避免每个流式 delta 重建全篇语法树。
+const _kMaxParseCache = 200;
+const _kMaxStreamSnaps = 8;
+
+class _StreamSnap {
+  const _StreamSnap(this.prefix, this.closedBlocks);
+  final String prefix;
+  final List<_Block> closedBlocks;
+}
+
+final LinkedHashMap<String, List<_Block>> _parseCache = LinkedHashMap<String, List<_Block>>();
+final List<_StreamSnap> _streamSnaps = <_StreamSnap>[];
+int _incrementalHits = 0;
+
+@visibleForTesting
+int get debugMarkdownCacheSize => _parseCache.length;
+
+@visibleForTesting
+int get debugMarkdownIncrementalHits => _incrementalHits;
+
+@visibleForTesting
+void debugResetMarkdownCache() {
+  _parseCache.clear();
+  _streamSnaps.clear();
+  _incrementalHits = 0;
+}
+
+@visibleForTesting
+List<String> debugParseMarkdownSummary(String src) => [
+      for (final b in _parse(src))
+        switch (b) {
+          _Para(:final text) => 'P:$text',
+          _Heading(:final level, :final text) => 'H$level:$text',
+          _Quote(:final text) => 'Q:$text',
+          _ListItem(:final marker, :final text, :final checked) => 'L($marker,$checked):$text',
+          _Code(:final lang, :final code) => 'C($lang):$code',
+        },
+    ];
+
 List<_Block> _parse(String src) {
+  final cached = _parseCache.remove(src);
+  if (cached != null) {
+    _parseCache[src] = cached;
+    return cached;
+  }
+
+  List<_Block>? baseBlocks;
+  var tailSrc = src;
+  var prefixOffset = 0;
+  for (var i = _streamSnaps.length - 1; i >= 0; i--) {
+    final snap = _streamSnaps[i];
+    if (snap.prefix.isNotEmpty && src.length > snap.prefix.length && src.startsWith(snap.prefix)) {
+      baseBlocks = snap.closedBlocks;
+      tailSrc = src.substring(snap.prefix.length);
+      prefixOffset = snap.prefix.length;
+      _incrementalHits++;
+      break;
+    }
+  }
+
+  final (tailBlocks, tailSafeOffset, tailSafeCount) = _parseRaw(tailSrc);
+  final result = baseBlocks == null
+      ? List<_Block>.unmodifiable(tailBlocks)
+      : List<_Block>.unmodifiable(<_Block>[...baseBlocks, ...tailBlocks]);
+
+  if (_parseCache.length >= _kMaxParseCache) {
+    _parseCache.remove(_parseCache.keys.first);
+  }
+  _parseCache[src] = result;
+
+  final totalSafeOffset = tailSafeOffset > 0 ? prefixOffset + tailSafeOffset : prefixOffset;
+  if (totalSafeOffset > 0) {
+    final totalSafeCount = (baseBlocks?.length ?? 0) + (tailSafeOffset > 0 ? tailSafeCount : 0);
+    final safePrefix = src.substring(0, totalSafeOffset);
+    final safeBlocks = List<_Block>.unmodifiable(result.sublist(0, totalSafeCount));
+    _streamSnaps.removeWhere((s) => safePrefix.startsWith(s.prefix) || s.prefix == safePrefix);
+    _streamSnaps.add(_StreamSnap(safePrefix, safeBlocks));
+    if (_streamSnaps.length > _kMaxStreamSnaps) {
+      _streamSnaps.removeAt(0);
+    }
+  }
+  return result;
+}
+
+(List<_Block> blocks, int safeOffset, int safeBlockCount) _parseRaw(String src) {
   final lines = src.split('\n');
   final out = <_Block>[];
   final para = <String>[];
@@ -259,25 +652,39 @@ List<_Block> _parse(String src) {
     }
   }
 
+  var safeOffset = 0;
+  var safeBlockCount = 0;
+  var charPos = 0;
   var i = 0;
   while (i < lines.length) {
     final line = lines[i];
+    final lineAdvance = line.length + (i + 1 < lines.length ? 1 : 0);
     final t = line.trimLeft();
     if (t.startsWith('```')) {
       flush();
       final lang = t.substring(3).trim();
       final buf = <String>[];
+      charPos += lineAdvance;
       i++;
       while (i < lines.length && !lines[i].trimLeft().startsWith('```')) {
         buf.add(lines[i]);
+        charPos += lines[i].length + (i + 1 < lines.length ? 1 : 0);
         i++;
       }
       out.add(_Code(lang, buf.join('\n')));
-      i++;
+      if (i < lines.length) {
+        charPos += lines[i].length + (i + 1 < lines.length ? 1 : 0);
+        i++;
+      }
       continue;
     }
     if (t.isEmpty) {
       flush();
+      charPos += lineAdvance;
+      if (i + 1 < lines.length && out.isNotEmpty) {
+        safeOffset = charPos;
+        safeBlockCount = out.length;
+      }
       i++;
       continue;
     }
@@ -300,8 +707,9 @@ List<_Block> _parse(String src) {
     } else {
       para.add(line);
     }
+    charPos += lineAdvance;
     i++;
   }
   flush();
-  return out;
+  return (out, safeOffset, safeBlockCount);
 }

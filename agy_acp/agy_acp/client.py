@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import json
 import os
+import subprocess
 from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -12,6 +14,7 @@ from typing import Any
 from .models import (
     AcpError,
     AcpRpcError,
+    AcpTransportError,
     ConfigOption,
     McpHttpServer,
     McpStdioServer,
@@ -90,8 +93,10 @@ class AgyAcpClient:
         client_title: str = "Local Agents Workbench",
         client_version: str = "0.1.0",
         agy_path: str | os.PathLike[str] | None = None,
+        command: list[str] | None = None,
         process_per_session: bool = False,
         sandbox: bool = False,
+        dangerously_skip_permissions: bool = False,
         add_dirs: list[str] | None = None,
         agent_name: str | None = None,
         log_file: str | None = None,
@@ -101,16 +106,22 @@ class AgyAcpClient:
         on_permission_request: PermissionHandler | None = None,
         on_elicitation: ElicitationHandler | None = None,
         stderr_max_lines: int = 500,
+        collect_thoughts: bool = True,
+        subprocess_env: dict[str, str] | None = None,
     ) -> None:
         self.cwd = os.path.abspath(os.fspath(cwd))
+        self.subprocess_env = subprocess_env
+        self.collect_thoughts = collect_thoughts
         self.client_info = {
             "name": client_name,
             "title": client_title,
             "version": client_version,
         }
-        self.agy_path = find_agy_binary(agy_path)
+        self.command=list(command) if command else None
+        self.agy_path = self.command[0] if self.command else find_agy_binary(agy_path)
         self.process_per_session = process_per_session
         self.sandbox = sandbox
+        self.dangerously_skip_permissions = dangerously_skip_permissions
         self.add_dirs = list(add_dirs or [])
         self.agent_name = agent_name
         self.log_file = log_file
@@ -125,6 +136,7 @@ class AgyAcpClient:
         self._next_id = 1
         self._write_lock = asyncio.Lock()
         self._pending_requests: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._reverse_tasks=set()
         self._active_perm_tasks: dict[str, set[tuple[int | str, asyncio.Task[None]]]] = {}
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
@@ -146,11 +158,14 @@ class AgyAcpClient:
         return self.proc is not None and self.proc.returncode is None
 
     def build_command(self) -> list[str]:
+        if self.command:return list(self.command)
         cmd = [self.agy_path, "acp"]
         if self.process_per_session:
             cmd.append("--process-per-session")
         if self.sandbox:
             cmd.append("--sandbox")
+        if self.dangerously_skip_permissions:
+            cmd.append("--dangerously-skip-permissions")
         if self.agent_name:
             cmd.extend(["--agent", self.agent_name])
         if self.log_file:
@@ -171,9 +186,12 @@ class AgyAcpClient:
         self.proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=self.cwd,
+            env=self.subprocess_env,
+            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=32 * 1024 * 1024,
         )
         self._stdout_task = asyncio.create_task(self._read_stdout_loop(), name="agy-acp-stdout")
         self._stderr_task = asyncio.create_task(self._read_stderr_loop(), name="agy-acp-stderr")
@@ -195,6 +213,8 @@ class AgyAcpClient:
 
     async def close(self) -> None:
         """Gracefully close stdin and terminate the `agy acp` subprocess."""
+        for task in list(self._reverse_tasks):task.cancel()
+        await asyncio.gather(*tuple(self._reverse_tasks),return_exceptions=True)
         if self.proc and self.proc.stdin:
             try:
                 self.proc.stdin.close()
@@ -225,7 +245,7 @@ class AgyAcpClient:
 
         for fut in self._pending_requests.values():
             if not fut.done():
-                fut.set_exception(AcpError("ACP client closed before response arrived."))
+                fut.set_exception(AcpTransportError("ACP client closed before response arrived."))
         self._pending_requests.clear()
 
     async def __aenter__(self) -> "AgyAcpClient":
@@ -241,7 +261,7 @@ class AgyAcpClient:
 
     async def _send_json(self, payload: dict[str, Any]) -> None:
         if not self.proc or not self.proc.stdin:
-            raise AcpError("ACP subprocess is not running.")
+            raise AcpTransportError("ACP subprocess is not running.")
         data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
         async with self._write_lock:
             self.proc.stdin.write(data)
@@ -252,8 +272,8 @@ class AgyAcpClient:
         self._next_id += 1
         fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         self._pending_requests[req_id] = fut
-        await self._send_json({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
         try:
+            await self._send_json({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
             msg = await asyncio.wait_for(fut, timeout=timeout)
         finally:
             self._pending_requests.pop(req_id, None)
@@ -279,9 +299,10 @@ class AgyAcpClient:
         while True:
             raw = await self.proc.stdout.readline()
             if not raw:
+                for task in list(self._reverse_tasks):task.cancel()
                 for fut in self._pending_requests.values():
                     if not fut.done():
-                        fut.set_exception(AcpError("`agy acp` stdout closed unexpectedly."))
+                        fut.set_exception(AcpTransportError("`agy acp` stdout closed unexpectedly."))
                 break
 
             line = raw.decode("utf-8", errors="replace").strip()
@@ -303,6 +324,8 @@ class AgyAcpClient:
             # 2. Server-initiated request (must reply without blocking stdout reader)
             if "id" in msg and "method" in msg:
                 task = asyncio.create_task(self._dispatch_server_request(msg))
+                self._reverse_tasks.add(task)
+                task.add_done_callback(self._reverse_done)
                 if msg["method"] == "session/request_permission":
                     sid = str((msg.get("params") or {}).get("sessionId", ""))
                     entry = (msg["id"], task)
@@ -315,10 +338,14 @@ class AgyAcpClient:
 
     async def _dispatch_notification(self, msg: dict[str, Any]) -> None:
         method = msg.get("method")
-        params = dict(msg.get("params") or {})
-        if method == "session/update":
+        params = msg.get("params")
+        if (
+            method == "session/update"
+            and isinstance(params, dict)
+            and isinstance(params.get("update"), dict)
+        ):
             sid = str(params.get("sessionId", ""))
-            update = dict(params.get("update") or {})
+            update = params["update"]
             self._accumulate_turn_update(sid, update)
             if self.on_session_update:
                 res = self.on_session_update(sid, update)
@@ -332,12 +359,20 @@ class AgyAcpClient:
         kind = update.get("sessionUpdate")
         if kind == "agent_message_chunk":
             content = update.get("content") or {}
-            if content.get("type") == "text":
-                acc["text"].append(str(content.get("text", "")))
-        elif kind == "agent_thought_chunk":
+            if (
+                isinstance(content, dict)
+                and content.get("type") == "text"
+                and isinstance(content.get("text"), str)
+            ):
+                acc["text"].append(content["text"])
+        elif kind == "agent_thought_chunk" and self.collect_thoughts:
             content = update.get("content") or {}
-            if content.get("type") == "text":
-                acc["thoughts"].append(str(content.get("text", "")))
+            if (
+                isinstance(content, dict)
+                and content.get("type") == "text"
+                and isinstance(content.get("text"), str)
+            ):
+                acc["thoughts"].append(content["text"])
         elif kind == "tool_call":
             tc_id = str(update.get("toolCallId", ""))
             acc["tool_calls"][tc_id] = dict(update)
@@ -347,6 +382,17 @@ class AgyAcpClient:
             for k, v in update.items():
                 if v is not None:
                     existing[k] = v
+
+    def _reverse_done(self,task):
+        self._reverse_tasks.discard(task)
+        if not task.cancelled() and task.exception():
+            logging.getLogger(__name__).warning("Unexpected ACP reverse RPC failure (%s)",type(task.exception()).__name__)
+
+    async def _reply(self,payload):
+        try:await self._send_json(payload)
+        except (OSError,ConnectionError,AcpTransportError):
+            # No recipient remains. Retrying a reverse RPC on another connection would be incorrect.
+            return
 
     async def _dispatch_server_request(self, msg: dict[str, Any]) -> None:
         req_id = msg["id"]
@@ -360,7 +406,7 @@ class AgyAcpClient:
                     result = await self.on_permission_request(req)
                 else:
                     result = {"outcome": {"outcome": "cancelled"}}
-                await self._send_json({"jsonrpc": "2.0", "id": req_id, "result": result})
+                await self._reply({"jsonrpc": "2.0", "id": req_id, "result": result})
                 return
 
             if method == "elicitation/create":
@@ -368,18 +414,18 @@ class AgyAcpClient:
                     result = await self.on_elicitation(params)
                 else:
                     result = {"action": "cancel"}
-                await self._send_json({"jsonrpc": "2.0", "id": req_id, "result": result})
+                await self._reply({"jsonrpc": "2.0", "id": req_id, "result": result})
                 return
 
-            await self._send_json(
+            await self._reply(
                 {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
             )
         except asyncio.CancelledError:
             if method == "session/request_permission":
-                await self._send_json({"jsonrpc": "2.0", "id": req_id, "result": {"outcome": {"outcome": "cancelled"}}})
+                await self._reply({"jsonrpc": "2.0", "id": req_id, "result": {"outcome": {"outcome": "cancelled"}}})
             raise
         except Exception as exc:
-            await self._send_json(
+            await self._reply(
                 {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": str(exc)}}
             )
 
@@ -404,7 +450,7 @@ class AgyAcpClient:
 
     @staticmethod
     def _parse_session_setup(session_id: str, result: dict[str, Any]) -> SessionSetupResult:
-        opts = [ConfigOption.from_dict(o) for o in (result.get("configOptions") or [])]
+        opts = ConfigOption.from_list(result.get("configOptions"))
         tier_name = (
             ((result.get("_meta") or {}).get("antigravity") or {}).get("tier") or {}
         ).get("name")
@@ -548,7 +594,7 @@ class AgyAcpClient:
         if isinstance(value, bool):
             params["type"] = "boolean"
         result = await self.request("session/set_config_option", params, timeout=timeout)
-        return [ConfigOption.from_dict(o) for o in (result.get("configOptions") or [])]
+        return ConfigOption.from_list(result.get("configOptions"))
 
     async def select_model(
         self,

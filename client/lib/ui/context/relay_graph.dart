@@ -136,7 +136,7 @@ class _Node extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 11,
-            fontWeight: holder ? FontWeight.w700 : FontWeight.w500,
+            fontWeight: holder ? FontWeight.w500 : FontWeight.w500,
             color: holder ? style.ink(c.isDark) : c.textSecondary,
           ),
         ),

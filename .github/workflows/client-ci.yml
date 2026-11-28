@@ -1,0 +1,62 @@
+name: Client CI
+
+on:
+  push:
+    paths:
+      - 'client/**'
+      - '.github/workflows/client-ci.yml'
+  pull_request:
+    paths:
+      - 'client/**'
+      - '.github/workflows/client-ci.yml'
+
+jobs:
+  analyze_and_test:
+    name: Analyze & Unit/Widget Tests
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Static analysis
+        run: flutter analyze --no-fatal-infos
+      - name: Run unit & widget tests
+        run: flutter test --reporter expanded
+
+  windows_release_smoke:
+    name: Windows x64 Standalone Package Smoke
+    needs: analyze_and_test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build pure-frontend Windows x64 zip
+        run: python client/scripts/build_windows_x64.py
+      - name: Verify zip has zero backend files
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead("dist/agents-client-0.2.0-windows-x64.zip")
+          try {
+            $bad = $zip.Entries | Where-Object { $_.FullName -match '(^|/)server/|room_server|agy_acp|AgentsHost' }
+            if ($bad.Count -gt 0) {
+              Write-Error "Unexpected backend entries in frontend zip: $($bad.FullName -join ', ')"
+              exit 1
+            }
+            Write-Host "Pure-frontend package verified: $($zip.Entries.Count) entries, 0 backend files."
+          } finally {
+            $zip.Dispose()
+          }

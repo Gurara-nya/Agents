@@ -1,0 +1,442 @@
+"""Durable host state. A queued delivery and the message that created it commit together."""
+
+from __future__ import annotations
+from .errors import NotFound
+
+import hashlib
+import json
+from contextlib import contextmanager
+
+from .models import utc_now_iso
+from .members import MemberDirectory
+from .storage import RoomDatabase, new_id
+from .schema import TYPED, CONTROL, EFFECT_KINDS
+from .timeline import Timeline, excerpt, record_state
+from .round_flow import RoundFlow
+from .stream_journal import StreamJournal
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+class Ledger:
+    def __init__(self, db: RoomDatabase):
+        self.db = db
+        self.sql = db._conn
+        self.sql.executescript("""
+        CREATE TABLE IF NOT EXISTS host_devices(hash TEXT PRIMARY KEY, name TEXT NOT NULL, created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS host_bindings(room TEXT NOT NULL, member TEXT NOT NULL, vendor TEXT NOT NULL,
+            native TEXT, model TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, last_seen INTEGER DEFAULT 0,
+            PRIMARY KEY(room, member), UNIQUE(vendor, native));
+        CREATE TABLE IF NOT EXISTS host_messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+            room TEXT NOT NULL, payload TEXT NOT NULL, request_hash TEXT);
+        CREATE INDEX IF NOT EXISTS host_messages_room ON host_messages(room,seq);
+        CREATE TABLE IF NOT EXISTS host_work(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL,
+            member TEXT NOT NULL, source TEXT NOT NULL, reply TEXT NOT NULL, task TEXT, state TEXT NOT NULL,
+            native_turn TEXT, UNIQUE(source,member));
+        CREATE TABLE IF NOT EXISTS host_objects(kind TEXT NOT NULL, room TEXT NOT NULL, id TEXT NOT NULL,
+            payload TEXT NOT NULL, PRIMARY KEY(kind,room,id));
+        CREATE TABLE IF NOT EXISTS host_read(device TEXT NOT NULL, room TEXT NOT NULL, seq INTEGER NOT NULL,
+            PRIMARY KEY(device,room));
+        """)
+        self.profiles = MemberDirectory(self, MEMBERS)
+        self.timeline = Timeline(self)
+        self.flow = RoundFlow(self)
+        if not self.obj("migration", "", "turn-controls-v1"):
+            with self.sql:
+                self.sql.execute("""
+                    UPDATE host_messages AS m SET payload=json_set(payload,'$.deliveryRecords',json((
+                        SELECT json_group_object(d.key,json_set(d.value,'$.turnKey',w.reply))
+                        FROM json_each(m.payload,'$.deliveryRecords') AS d
+                        LEFT JOIN host_work w ON w.room=m.room AND w.source=m.id AND w.member=d.key
+                    ))) WHERE json_type(payload,'$.deliveryRecords')='object'
+                      AND EXISTS(SELECT 1 FROM host_work w WHERE w.room=m.room AND w.source=m.id)
+                """)
+                last = self.sql.execute("SELECT type FROM events ORDER BY seq DESC LIMIT 1").fetchone()
+                if (not last or last[0] != "resync") and self.sql.execute(
+                    "SELECT 1 FROM host_messages LIMIT 1"
+                ).fetchone():
+                    self.event("resync", None, {})
+                self.save("migration", "", "turn-controls-v1", {"version": 1})
+        self.replay_epoch = self.sql.execute(
+            "SELECT coalesce(max(seq),0) FROM events WHERE type='resync'"
+        ).fetchone()[0]
+        self._writing = False
+        self.rollback_epoch = 0
+        from .live_journal import LiveJournal
+
+        self.live = LiveJournal(self)
+        self.streams = StreamJournal(self)
+        # Existing prototypes stored explicit native bindings in the room record.
+        for room in db.list_rooms():
+            for member, native in room.sessions.items():
+                if member in MEMBERS and native and not self.binding(room.id, member):
+                    self.bind(room.id, member, native)
+        self.sql.commit()
+
+    @contextmanager
+    def transaction(self):
+        with self.db.transaction():
+            outer = not self._writing
+            if outer:
+                self._writing = True
+            try:
+                yield
+                if outer:
+                    self.timeline.flush()
+            except BaseException:
+                self.rollback_epoch += 1
+                raise
+            finally:
+                if outer:
+                    self._writing = False
+
+    def event(self, kind, room, payload):
+        from .host_insights import ATTENTION_EVENTS
+
+        seq = self.db.insert_event(kind, room, payload).lastrowid
+        if (
+            kind in ATTENTION_EVENTS
+            or kind == "message.updated"
+            and (
+                payload.get("patch", {}).get("state") in ("failed", "uncertain")
+                or "purpose" in payload.get("patch", {})
+            )
+        ):
+            self.db.insert_event(
+                "attention.updated", room, {"roomId": room, "source": kind, "sourceSeq": seq}
+            )
+        return seq
+
+    def cursor(self):
+        return self.sql.execute(
+            "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0)"
+        ).fetchone()[0]
+
+    def obj(self, kind, room, key, default=None):
+        if kind in TYPED:
+            row = self.sql.execute(
+                "SELECT payload FROM " + TYPED[kind] + " WHERE room=? AND id=?", (room, key)
+            ).fetchone()
+            return json.loads(row[0]) if row else default
+        if kind in EFFECT_KINDS:
+            row = self.sql.execute(
+                "SELECT payload,state,last_error FROM effects WHERE kind=? AND room=? AND key=?",
+                (EFFECT_KINDS[kind], room, key),
+            ).fetchone()
+            return {**json.loads(row[0]), "state": row[1], "error": row[2]} if row else default
+        if kind in CONTROL:
+            row = self.sql.execute(
+                "SELECT payload FROM control_state WHERE kind=? AND room=? AND id=?", (kind, room, key)
+            ).fetchone()
+            return json.loads(row[0]) if row else default
+        row = self.sql.execute(
+            "SELECT payload FROM host_objects WHERE kind=? AND room=? AND id=?", (kind, room, key)
+        ).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def objects(self, kind, room):
+        if kind in TYPED:
+            return [
+                json.loads(r[0])
+                for r in self.sql.execute(
+                    "SELECT payload FROM " + TYPED[kind] + " WHERE room=? ORDER BY rowid", (room,)
+                )
+            ]
+        if kind in EFFECT_KINDS:
+            return [
+                {**json.loads(r[0]), "state": r[1], "error": r[2]}
+                for r in self.sql.execute(
+                    "SELECT payload,state,last_error FROM effects WHERE room=? AND kind=? ORDER BY rowid",
+                    (room, EFFECT_KINDS[kind]),
+                )
+            ]
+        return [
+            json.loads(r[0])
+            for r in self.sql.execute(
+                "SELECT payload FROM host_objects WHERE kind=? AND room=? ORDER BY rowid", (kind, room)
+            )
+        ]
+
+    def save(self, kind, room, key, payload, event=None):
+        encoded = json.dumps(payload, ensure_ascii=False)
+        if kind in TYPED:
+            self.sql.execute(
+                "INSERT INTO "
+                + TYPED[kind]
+                + "(room,id,payload) VALUES(?,?,?) ON CONFLICT(room,id) DO UPDATE SET payload=excluded.payload",
+                (room, key, encoded),
+            )
+        elif kind in CONTROL:
+            self.sql.execute(
+                "INSERT INTO control_state VALUES(?,?,?,?) ON CONFLICT(kind,room,id) DO UPDATE SET payload=excluded.payload",
+                (kind, room, key, encoded),
+            )
+        elif kind in EFFECT_KINDS:
+            self.sql.execute(
+                """INSERT INTO effects(kind,room,key,payload,state) VALUES(?,?,?,?,?) ON CONFLICT(kind,room,key)
+            DO UPDATE SET payload=excluded.payload,state=excluded.state""",
+                (EFFECT_KINDS[kind], room, key, encoded, payload.get("state", "queued")),
+            )
+        else:
+            self.sql.execute(
+                """INSERT INTO host_objects VALUES(?,?,?,?) ON CONFLICT(kind,room,id) DO UPDATE SET payload=excluded.payload""",
+                (kind, room, key, encoded),
+            )
+        if kind == "task" and getattr(self, "flow", None):
+            self.flow.snapshot_task(room, payload)
+        if event:
+            self.event(event, room, payload)
+
+    def task(self, room, task_id=None):
+        if task_id:
+            obj = self.obj("discussionTask", room, task_id)
+            if obj:
+                return obj
+        current = self.obj("task", room, "current", {})
+        return current if not task_id or current.get("id") == task_id else {}
+
+    def save_task(self, room, task, *, select=False):
+        self.save("discussionTask", room, task["id"], task)
+        current = self.obj("task", room, "current", {})
+        if select or not current or current.get("id") == task["id"]:
+            self.save("task", room, "current", task, "task.updated")
+        else:
+            self.flow.snapshot_task(room, task)
+        self.event("workTask.updated", room, task)
+
+    def binding(self, room, member):
+        return self.sql.execute(
+            "SELECT * FROM host_bindings WHERE room=? AND member=?", (room, member)
+        ).fetchone()
+
+    def bind(self, room, member, native, model=None):
+        config = self.profiles.profile(member)
+        self.sql.execute(
+            """INSERT INTO host_bindings(room,member,vendor,native,model) VALUES(?,?,?,?,?)
+            ON CONFLICT(room,member) DO UPDATE SET native=excluded.native,model=excluded.model""",
+            (room, member, config["vendor"], native, model or config["model"]),
+        )
+
+    def room(self, room, device=""):
+        row = self.db.get_room(room)
+        if not row:
+            raise NotFound("圆桌不存在")
+        data = row.to_json()
+        data["sessions"] = {
+            r["member"]: r["native"]
+            for r in self.sql.execute(
+                "SELECT member,native FROM host_bindings WHERE room=? AND native IS NOT NULL AND member!='scribe'",
+                (room,),
+            )
+            if r["member"] in row.member_ids
+        }
+        last = self.sql.execute(
+            "SELECT payload FROM host_messages WHERE room=? ORDER BY seq DESC LIMIT 1", (room,)
+        ).fetchone()
+        if last:
+            msg = self.streams.present(json.loads(last[0]))
+            data.update(lastPreview=msg["body"][:120], lastAt=msg["createdAt"])
+        data["unread"] = self.sql.execute(
+            """SELECT count(*) FROM host_messages WHERE room=? AND
+            seq > coalesce((SELECT seq FROM host_read WHERE device=? AND room=?),0)""",
+            (room, device, room),
+        ).fetchone()[0]
+        return data
+
+    def message(self, room, mid):
+        return self.streams.present(self.raw_message(room, mid))
+
+    def raw_message(self, room, mid):
+        row = self.sql.execute(
+            "SELECT payload FROM host_messages WHERE room=? AND id=?", (room, mid)
+        ).fetchone()
+        if not row:
+            raise NotFound("此圆桌无该消息")
+        return json.loads(row[0])
+
+    def messages(self, room, limit=80, before=None):
+        top = (
+            self.sql.execute("SELECT seq FROM host_messages WHERE room=? AND id=?", (room, before)).fetchone()
+            if before
+            else None
+        )
+        if before and not top:
+            raise NotFound("消息游标无效")
+        rows = self.sql.execute(
+            """SELECT payload FROM host_messages WHERE room=? AND seq<?
+             ORDER BY seq DESC LIMIT ?""",
+            (room, top[0] if top else 2**63 - 1, limit),
+        ).fetchall()
+        return [self.streams.present(json.loads(r[0])) for r in reversed(rows)]
+
+    def post(
+        self,
+        room,
+        author,
+        body,
+        to=(),
+        *,
+        mid=None,
+        reply_to=None,
+        state="done",
+        request_hash=None,
+        attachment_ids=(),
+        process_key=None,
+        mode=None,
+        kind="chat",
+        round_source=None,
+        meta=None,
+    ):
+        mid = mid or new_id("msg")
+        now = utc_now_iso()
+        root = (
+            mid
+            if author == "user" and not round_source
+            else self.timeline.root_for(room, round_source or reply_to)
+        )
+        msg = dict(
+            id=mid,
+            roomId=room,
+            authorId=author,
+            body=body,
+            to=list(to),
+            replyToId=reply_to,
+            createdAt=now,
+            updatedAt=now,
+            state=state,
+            kind=kind,
+            purpose="normal",
+            roundId=root,
+            revision=1,
+            excerpt=excerpt(body),
+            deliveries={},
+            deliveryRecords={},
+            attachmentIds=list(attachment_ids),
+        )
+        if author == "system":
+            msg["systemPurpose"] = (
+                "attention"
+                if (meta or {}).get("type") in ("discussion.blocked", "attention")
+                else "result"
+                if kind == "event"
+                else "ack"
+            )
+        if author == "user":
+            msg["mode"] = mode or "group"
+        if meta or author == "user":
+            msg["meta"] = {**(meta or {}), **({"mode": msg["mode"]} if author == "user" else {})}
+        if reply_to:
+            self.message(room, reply_to)
+        if process_key:
+            from .process_trace import empty_card
+            from .turn_phase import message_context
+
+            sender, targets, _ = message_context(self, room, mid, reply_to, "message", author, "preparing")
+
+            msg["processRef"] = {
+                "turnKey": process_key,
+                "defaultCollapsed": True,
+                "summary": empty_card(
+                    "preparing", "recorded", msg["createdAt"], author=sender, targets=msg["to"] or targets
+                ),
+            }
+        self.sql.execute(
+            "INSERT INTO host_messages(id,room,payload,request_hash,round_id) VALUES(?,?,?,?,?)",
+            (msg["id"], room, json.dumps(msg, ensure_ascii=False), request_hash, root),
+        )
+        self.event("message.created", room, msg)
+        self.timeline.touch(room, root)
+        return msg
+
+    def change(self, room, mid, *, _tool_changes=None, **fields):
+        # Reconcile pending public deltas before any patch to this message. Keep the checkpoint
+        # body untouched on metadata-only updates so native streaming never rewrites the prefix.
+        self.streams.flush(room, mid)
+        raw = self.raw_message(room, mid)
+        msg = self.streams.present(dict(raw))
+        terminal = "body" in fields or fields.get("state") in ("done", "failed", "cancelled", "uncertain")
+        if terminal:
+            draft = self.streams.finish(room, mid)
+            if draft:
+                fields.setdefault("body", msg["body"])
+            tools = self.streams.final_tools(room, mid)
+            if tools:
+                fields["toolCalls"] = tools
+        if "body" in fields:
+            fields["excerpt"] = excerpt(fields["body"])
+        patch = {k: v for k, v in fields.items() if (raw if k == "toolCalls" else msg).get(k) != v}
+        if terminal and msg.get("state") == "streaming" and "body" in fields:
+            patch.update(body=fields["body"], excerpt=fields["excerpt"])
+            if fields.get("toolCalls"):
+                patch["toolCalls"] = fields["toolCalls"]
+        self.timeline.touch(room, msg.get("roundId"))
+        if not patch:
+            return msg
+        patch["updatedAt"] = utc_now_iso()
+        raw.update(patch)
+        raw["revision"] = msg["revision"] + 1
+        self.sql.execute(
+            "UPDATE host_messages SET payload=? WHERE room=? AND id=?",
+            (json.dumps(raw, ensure_ascii=False), room, mid),
+        )
+        if _tool_changes:
+            patch.pop("toolCalls", None)
+            for index, tool in enumerate(_tool_changes):
+                self.event(
+                    "message.updated",
+                    room,
+                    {
+                        "roomId": room,
+                        "messageId": mid,
+                        "revision": raw["revision"] + index,
+                        "patch": {**patch, "toolCall": tool},
+                    },
+                )
+            if len(_tool_changes) > 1:
+                raw["revision"] += len(_tool_changes) - 1
+                self.sql.execute(
+                    "UPDATE host_messages SET payload=json_set(payload,'$.revision',?) WHERE room=? AND id=?",
+                    (raw["revision"], room, mid),
+                )
+        else:
+            self.event(
+                "message.updated",
+                room,
+                {"roomId": room, "messageId": mid, "revision": raw["revision"], "patch": patch},
+            )
+        return self.streams.present(raw)
+
+    def append_text(self, room, mid, text):
+        return self.streams.append(room, mid, text)
+
+    def delivery(self, room, source, member, state):
+        msg = self.message(room, source)
+        reply = self.sql.execute(
+            """SELECT m.id,w.reply FROM host_work w LEFT JOIN host_messages m ON m.room=w.room AND m.id=w.reply
+            WHERE w.room=? AND w.source=? AND w.member=?""",
+            (room, source, member),
+        ).fetchone()
+        records = {
+            **msg.get("deliveryRecords", {}),
+            member: {
+                "state": record_state(state),
+                "replyId": reply[0] if reply else None,
+                "turnKey": reply[1] if reply else None,
+            },
+        }
+        self.change(room, source, deliveries={**msg["deliveries"], member: state}, deliveryRecords=records)
+
+    def enqueue(self, room, source, member, task=None):
+        from .work_state import enqueue
+
+        return enqueue(self, room, source, member, task)
+
+
+MEMBERS = {
+    "astra": dict(id="astra", name="Astra", vendor="openai", model="gpt-6.2-astra"),
+    "sol": dict(id="sol", name="Sol", vendor="openai", model="gpt-6.2-sol"),
+    "carbon": dict(id="carbon", name="Carbon", vendor="google", model="gemini-4-carbon"),
+    "scribe": dict(id="scribe", name="轻量书记员", vendor="openai", model="gpt-6-luna"),
+}

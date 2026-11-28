@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -8,14 +8,18 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
+import '../sheets/file_preview_sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/question_card.dart';
 import '../widgets/segmented_pill.dart';
 import 'approval_card.dart';
+import 'board_tab.dart';
 import 'diff_view.dart';
-import 'relay_graph.dart';
+import 'minutes_tab.dart';
+import 'plan_card.dart';
 
-/// 右栏：当前任务、产物、改动差异、待批准操作。
+/// 右栏「会议桌」：跟踪面板、双轨时间对齐纪要、产物与差异、原生权限审批。
 class ContextPanel extends StatelessWidget {
   const ContextPanel({super.key, required this.room, this.framed = true, this.onClose, this.onJump});
 
@@ -23,7 +27,7 @@ class ContextPanel extends StatelessWidget {
   final bool framed;
   final VoidCallback? onClose;
 
-  /// 点交接记录时跳到对应消息（窄屏需要先回到聊天页）。
+  /// 点纪要原话跳转时回到聊天页并高亮对应消息。
   final ValueChanged<String>? onJump;
 
   @override
@@ -36,7 +40,7 @@ class ContextPanel extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(16, framed ? 14 : 4, 10, 10),
           child: Row(
             children: [
-              Text('协作面板', style: context.textStyles.titleMedium),
+              Text('会议桌', style: context.textStyles.titleMedium),
               const SizedBox(width: 8),
               ListenableBuilder(
                 listenable: room,
@@ -59,7 +63,9 @@ class ContextPanel extends StatelessWidget {
               values: ContextTab.values,
               selected: app.contextTab.value,
               label: (t) => t.label,
-              badge: (t) => t == ContextTab.approvals ? room.pending.length : 0,
+              badge: (t) => t == ContextTab.approvals
+                  ? (room.pending.length + room.pendingQuestions.length + room.pendingPlans.length)
+                  : 0,
               onChanged: (t) => app.contextTab.value = t,
             ),
           ),
@@ -82,9 +88,9 @@ class ContextPanel extends StatelessWidget {
               child: KeyedSubtree(
                 key: ValueKey(tab),
                 child: switch (tab) {
-                  ContextTab.task => _TaskTab(room: room, onJump: onJump ?? room.jumpTo),
-                  ContextTab.artifacts => _ArtifactsTab(room: room),
-                  ContextTab.diff => _DiffTab(room: room),
+                  ContextTab.board => BoardTab(room: room, onJump: onJump ?? room.jumpTo),
+                  ContextTab.minutes => MinutesTab(room: room, onJump: onJump ?? room.jumpTo),
+                  ContextTab.artifacts => _ArtifactsAndDiffTab(room: room),
                   ContextTab.approvals => _ApprovalsTab(room: room),
                 },
               ),
@@ -117,45 +123,6 @@ class _StatusPill extends StatelessWidget {
       duration: Motion.medium,
       transitionBuilder: (child, a) => ScaleTransition(scale: a, child: FadeTransition(opacity: a, child: child)),
       child: Tag(status.label, key: ValueKey(status), color: color, filled: true),
-    );
-  }
-}
-
-class _Card extends StatelessWidget {
-  const _Card({required this.title, required this.child, this.trailing, this.delay = 0});
-  final String title;
-  final Widget child;
-  final Widget? trailing;
-  final int delay;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return FadeSlideIn(
-      delay: Duration(milliseconds: delay),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: c.paneBorder),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(title.toUpperCase(), style: context.textStyles.labelSmall),
-                const Spacer(),
-                ?trailing,
-              ],
-            ),
-            const SizedBox(height: 10),
-            child,
-          ],
-        ),
-      ),
     );
   }
 }
@@ -195,128 +162,136 @@ class _Hint extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// 任务
+// 产物与差异（合并视图：顶部产物切换 + 下方内联 Diff）
 // ---------------------------------------------------------------------------
 
-class _TaskTab extends StatelessWidget {
-  const _TaskTab({required this.room, required this.onJump});
+class _ArtifactsAndDiffTab extends StatelessWidget {
+  const _ArtifactsAndDiffTab({required this.room});
   final RoomController room;
-  final ValueChanged<String> onJump;
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final c = context.colors;
     return ListenableBuilder(
-      listenable: room,
+      listenable: Listenable.merge([room, room.selectedArtifact]),
       builder: (context, _) {
-        final task = room.task;
-        if (task == null) {
+        final list = room.artifacts.reversed.toList();
+        if (list.isEmpty) {
           return const _Hint(
-            icon: Icons.route_rounded,
-            title: '还没有接力任务',
-            text: '在输入区选择“接力”，指定起点、交接上限和完成条件。\n成员之间的交接会画在这里。',
+            icon: Icons.inventory_2_outlined,
+            title: '桌上还没有产物',
+            text: '成员提交的补丁、文件版本和测试结果会摆在这里，\n选中即可直接审阅双行号差异。',
           );
         }
-        final done = task.criteria.where((x) => x.done).length;
+        final active = room.artifact(room.selectedArtifact.value) ?? list.first;
+        final activeTarget = PreviewTarget.artifact(
+          roomId: room.roomId,
+          artifactId: active.id,
+          title: active.title,
+          path: active.path,
+        );
         return ListView(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
           children: [
-            _Card(
-              title: '任务目标',
-              child: Row(
+            for (final a in list)
+              _CompactArtifactCard(
+                artifact: a,
+                selected: a.id == active.id,
+                onTap: () {
+                  room.selectedArtifact.value = a.id;
+                  unawaited(room.ensureArtifactDiff(a.id));
+                },
+                onPreview: () => showFilePreviewSheet(
+                  context,
+                  PreviewTarget.artifact(roomId: room.roomId, artifactId: a.id, title: a.title, path: a.path),
+                ),
+              ),
+            if (room.artifactsNextOffset != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: TextButton.icon(
+                  onPressed: room.loadingMoreArtifacts ? null : () => unawaited(room.loadMoreArtifacts()),
+                  icon: room.loadingMoreArtifacts
+                      ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8))
+                      : const Icon(Icons.expand_more_rounded, size: 16),
+                  label: Text(room.loadingMoreArtifacts ? '加载中…' : '加载更多产物'),
+                ),
+              ),
+            const SizedBox(height: 6),
+            FadeSlideIn(
+              key: ValueKey(active.id),
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(task.goal, style: context.textStyles.titleMedium?.copyWith(height: 1.4)),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Text('负责人', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
-                            const SizedBox(width: 6),
-                            MemberAvatar(memberId: task.ownerId, size: 20, ring: false),
-                            const SizedBox(width: 4),
-                            Text(app.nameOf(task.ownerId), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text)),
-                            const SizedBox(width: 12),
-                            Text('参与', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
-                            const SizedBox(width: 6),
-                            for (final id in task.participantIds)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 2),
-                                child: MemberAvatar(memberId: id, size: 20, ring: false),
-                              ),
-                          ],
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          active.path ?? active.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: monoStyle(context, size: 12, weight: FontWeight.w500),
                         ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  _ProgressRing(value: task.handoffs, max: task.handoffLimit),
-                ],
-              ),
-            ),
-            _Card(
-              title: '接力图',
-              delay: 60,
-              trailing: Text('交接 ${task.handoffs} 次', style: TextStyle(fontSize: 11, color: c.textTertiary)),
-              child: SizedBox(height: 220, child: RelayGraph(task: task)),
-            ),
-            _Card(
-              title: '完成条件',
-              delay: 120,
-              trailing: Text('$done/${task.criteria.length}', style: monoStyle(context, size: 11, color: c.textTertiary)),
-              child: Column(
-                children: [
-                  for (final cr in task.criteria)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        children: [
-                          AnimatedSwitcher(
-                            duration: Motion.slow,
-                            transitionBuilder: (child, a) =>
-                                ScaleTransition(scale: CurvedAnimation(parent: a, curve: Motion.spring), child: child),
-                            child: Icon(
-                              cr.done ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                              key: ValueKey(cr.done),
-                              size: 18,
-                              color: cr.done ? c.success : c.textTertiary,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: AnimatedDefaultTextStyle(
-                              duration: Motion.medium,
-                              style: TextStyle(
-                                fontFamily: AppFonts.family,
-                                fontFamilyFallback: AppFonts.fallback,
-                                fontSize: 13,
-                                color: cr.done ? c.textSecondary : c.text,
-                              ),
-                              child: Text(cr.text),
-                            ),
-                          ),
-                        ],
                       ),
+                      if (active.additions > 0 || active.deletions > 0) ...[
+                        Text('+${active.additions}', style: monoStyle(context, size: 11.5, color: c.success)),
+                        const SizedBox(width: 6),
+                        Text('−${active.deletions}', style: monoStyle(context, size: 11.5, color: c.danger)),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${app.nameOf(active.authorId)} 提交 · v${active.version} · ${clockLabel(active.createdAt)}'
+                    '${active.diffBytes > 0 ? ' · ${(active.diffBytes / 1024).toStringAsFixed(1)} KB' : ''}',
+                    style: TextStyle(fontSize: 11, color: c.textTertiary),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _ArtifactActionChip(
+                        icon: Icons.preview_outlined,
+                        label: '预览文件',
+                        accent: true,
+                        onTap: () => showFilePreviewSheet(context, activeTarget),
+                      ),
+                      _ArtifactActionChip(
+                        icon: Icons.download_rounded,
+                        label: '下载',
+                        onTap: () => downloadPreviewTarget(context, activeTarget),
+                      ),
+                      if (app.canRevealLocalFiles && active.path != null && active.path!.isNotEmpty)
+                        _ArtifactActionChip(
+                          icon: Icons.folder_open_rounded,
+                          label: '打开所在位置',
+                          onTap: () => revealPreviewTarget(context, activeTarget),
+                        ),
+                      if (app.capabilities.reviews || app.isDemo)
+                        _ArtifactActionChip(
+                          icon: Icons.rate_review_outlined,
+                          label: '请成员审阅',
+                          onTap: () => _showRequestReviewDialog(context, app, room, active),
+                        ),
+                    ],
+                  ),
+                  if (active.diff != null) ...[
+                    const SizedBox(height: 8),
+                    DiffView(diff: active.diff!),
+                  ] else if (active.kind == ArtifactKind.patch) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => unawaited(room.ensureArtifactDiff(active.id)),
+                      icon: const Icon(Icons.difference_outlined, size: 15),
+                      label: const Text('按需加载完整差异正文'),
                     ),
-                ],
-              ),
-            ),
-            _Card(
-              title: '交接记录',
-              delay: 180,
-              child: Column(
-                children: [
-                  for (var i = 0; i < task.chain.length; i++)
-                    _HandoffRow(
-                      handoff: task.chain[i],
-                      index: i,
-                      last: i == task.chain.length - 1,
-                      onTap: task.chain[i].messageId == null ? null : () => onJump(task.chain[i].messageId!),
-                    ),
+                  ],
+                  if (app.capabilities.reviews || app.isDemo) ...[
+                    const SizedBox(height: 12),
+                    _ArtifactReviewSection(key: ValueKey('rev:${active.id}'), room: room, artifact: active),
+                  ],
                 ],
               ),
             ),
@@ -327,203 +302,49 @@ class _TaskTab extends StatelessWidget {
   }
 }
 
-class _ProgressRing extends StatelessWidget {
-  const _ProgressRing({required this.value, required this.max});
-  final int value;
-  final int max;
+class _ArtifactActionChip extends StatelessWidget {
+  const _ArtifactActionChip({required this.icon, required this.label, required this.onTap, this.accent = false});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool accent;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(end: max == 0 ? 0 : value / max),
-      duration: const Duration(milliseconds: 900),
-      curve: Motion.emphasized,
-      builder: (context, v, _) => SizedBox(
-        width: 58,
-        height: 58,
-        child: CustomPaint(
-          painter: _RingPainter(v.clamp(0.0, 1.0), c.divider),
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('$value', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.text, height: 1.1)),
-                Text('/ $max', style: monoStyle(context, size: 9.5, color: c.textTertiary)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RingPainter extends CustomPainter {
-  _RingPainter(this.v, this.track);
-  final double v;
-  final Color track;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = (Offset.zero & size).deflate(4);
-    canvas.drawArc(
-      rect,
-      0,
-      math.pi * 2,
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 5
-        ..color = track,
-    );
-    if (v <= 0) return;
-    canvas.drawArc(
-      rect,
-      -math.pi / 2,
-      math.pi * 2 * v,
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 5
-        ..strokeCap = StrokeCap.round
-        ..shader = const SweepGradient(
-          colors: [...brandGradient, Color(0xFFB09BFF)],
-          transform: GradientRotation(-math.pi / 2),
-        ).createShader(rect),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_RingPainter old) => old.v != v || old.track != track;
-}
-
-class _HandoffRow extends StatelessWidget {
-  const _HandoffRow({required this.handoff, required this.index, required this.last, this.onTap});
-  final Handoff handoff;
-  final int index;
-  final bool last;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    final c = context.colors;
-    final color = memberStyle(handoff.to).solid;
+    final fg = accent ? c.accent : c.textSecondary;
     return Pressable(
       onTap: onTap,
-      tooltip: onTap == null ? null : '跳到这条消息',
-      pressScale: 0.98,
+      pressScale: 0.95,
       builder: (context, hi, _) => AnimatedContainer(
         duration: Motion.fast,
-        decoration: BoxDecoration(color: hi ? c.hover : Colors.transparent, borderRadius: BorderRadius.circular(10)),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: 22,
-                child: Column(
-                  children: [
-                    const SizedBox(height: 10),
-                    Container(
-                      width: 9,
-                      height: 9,
-                      decoration: BoxDecoration(
-                        color: last ? color : c.cardHigh,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: color, width: 2),
-                        boxShadow: last ? [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 8)] : null,
-                      ),
-                    ),
-                    if (!last) Expanded(child: Container(width: 1.5, color: c.divider)),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 6, 8, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          MemberAvatar(memberId: handoff.from, size: 18, ring: false),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: Icon(Icons.arrow_forward_rounded, size: 12, color: c.textTertiary),
-                          ),
-                          MemberAvatar(memberId: handoff.to, size: 18, ring: false),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '${app.nameOf(handoff.from)} → ${app.nameOf(handoff.to)}',
-                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text),
-                            ),
-                          ),
-                          Text(clockLabel(handoff.at), style: TextStyle(fontSize: 11, color: c.textTertiary)),
-                        ],
-                      ),
-                      if (handoff.note != null) ...[
-                        const SizedBox(height: 3),
-                        Text(handoff.note!, style: TextStyle(fontSize: 12, color: c.textSecondary)),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
+        padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 4.5),
+        decoration: BoxDecoration(
+          color: accent
+              ? c.accent.withValues(alpha: hi ? 0.22 : 0.13)
+              : (hi ? c.hover : (c.isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04))),
+          borderRadius: BorderRadius.circular(8),
+          border: accent ? Border.all(color: c.accent.withValues(alpha: 0.35)) : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13.5, color: fg),
+            const SizedBox(width: 4.5),
+            Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: fg)),
+          ],
         ),
       ),
     );
   }
 }
 
-// ---------------------------------------------------------------------------
-// 产物
-// ---------------------------------------------------------------------------
-
-class _ArtifactsTab extends StatelessWidget {
-  const _ArtifactsTab({required this.room});
-  final RoomController room;
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    return ListenableBuilder(
-      listenable: Listenable.merge([room, room.selectedArtifact]),
-      builder: (context, _) {
-        final list = room.artifacts.reversed.toList();
-        if (list.isEmpty) {
-          return const _Hint(
-            icon: Icons.inventory_2_outlined,
-            title: '还没有产物',
-            text: '成员提交的补丁、文件版本和测试结果会出现在这里，\n每一项都能定位到对应版本。',
-          );
-        }
-        return ListView.builder(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-          itemCount: list.length,
-          itemBuilder: (context, i) => FadeSlideIn(
-            delay: Duration(milliseconds: 50 * i),
-            child: _ArtifactCard(
-              artifact: list[i],
-              selected: list[i].id == room.selectedArtifact.value,
-              onTap: () => app.openArtifact(list[i].id),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _ArtifactCard extends StatelessWidget {
-  const _ArtifactCard({required this.artifact, required this.selected, required this.onTap});
+class _CompactArtifactCard extends StatelessWidget {
+  const _CompactArtifactCard({required this.artifact, required this.selected, required this.onTap, required this.onPreview});
   final Artifact artifact;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback onPreview;
 
   @override
   Widget build(BuildContext context) {
@@ -536,145 +357,75 @@ class _ArtifactCard extends StatelessWidget {
       ArtifactKind.file => (Icons.description_outlined, c.info),
     };
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Pressable(
         onTap: onTap,
         pressScale: 0.98,
         builder: (context, hi, _) => AnimatedContainer(
           duration: Motion.medium,
-          curve: Motion.emphasized,
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
           decoration: BoxDecoration(
-            color: c.card,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: selected ? c.accent.withValues(alpha: 0.6) : (hi ? c.textTertiary.withValues(alpha: 0.4) : c.paneBorder)),
-            boxShadow: selected ? [BoxShadow(color: c.accent.withValues(alpha: 0.15), blurRadius: 16)] : null,
+            color: selected ? c.accentSoft.withValues(alpha: c.isDark ? 0.25 : 0.45) : (hi ? c.selection : c.card),
+            borderRadius: BorderRadius.circular(12),
+            border: selected ? Border.all(color: c.accent.withValues(alpha: 0.45)) : null,
           ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(color: tint.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(10)),
-                child: Icon(icon, size: 18, color: tint),
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(color: tint.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8)),
+                child: Icon(icon, size: 15, color: tint),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 9),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 12.5, weight: FontWeight.w600)),
-                    if (a.summary != null) ...[
-                      const SizedBox(height: 2),
-                      Text(a.summary!, style: TextStyle(fontSize: 12, color: c.textSecondary)),
-                    ],
-                    const SizedBox(height: 8),
                     Row(
                       children: [
-                        MemberAvatar(memberId: a.authorId, size: 18, ring: false),
-                        const SizedBox(width: 5),
-                        Text(app.nameOf(a.authorId), style: TextStyle(fontSize: 11.5, color: c.textSecondary)),
-                        const SizedBox(width: 8),
-                        Tag('v${a.version}', mono: true),
-                        const Spacer(),
-                        Text('+${a.additions}', style: monoStyle(context, size: 11.5, color: c.success)),
+                        Expanded(
+                          child: Text(
+                            a.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: monoStyle(context, size: 12, weight: FontWeight.w500),
+                          ),
+                        ),
                         const SizedBox(width: 6),
-                        Text('−${a.deletions}', style: monoStyle(context, size: 11.5, color: c.danger)),
+                        Text('+${a.additions}', style: monoStyle(context, size: 11, color: c.success)),
+                        const SizedBox(width: 4),
+                        Text('−${a.deletions}', style: monoStyle(context, size: 11, color: c.danger)),
                       ],
                     ),
-                    if (a.status != null) ...[
-                      const SizedBox(height: 8),
-                      Tag(a.status!, color: c.warning, filled: true, icon: Icons.rate_review_outlined),
-                    ],
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        MemberAvatar(memberId: a.authorId, size: 15, ring: false),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            a.summary ?? app.nameOf(a.authorId),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: c.textSecondary),
+                          ),
+                        ),
+                        if (a.status != null) ...[
+                          const SizedBox(width: 6),
+                          Tag(a.status!, color: c.warning, filled: true),
+                        ],
+                      ],
+                    ),
                   ],
                 ),
               ),
+              const SizedBox(width: 4),
+              IconAction(icon: Icons.preview_outlined, size: 26, iconSize: 14, tooltip: '预览产物', onTap: onPreview),
             ],
           ),
         ),
       ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 差异
-// ---------------------------------------------------------------------------
-
-class _DiffTab extends StatelessWidget {
-  const _DiffTab({required this.room});
-  final RoomController room;
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    final c = context.colors;
-    return ListenableBuilder(
-      listenable: Listenable.merge([room, room.selectedArtifact]),
-      builder: (context, _) {
-        final a = room.artifact(room.selectedArtifact.value) ?? room.artifacts.lastOrNull;
-        if (a == null || a.diff == null) {
-          return const _Hint(icon: Icons.difference_outlined, title: '没有可查看的差异', text: '选中一个补丁或文件产物后，在这里审阅改动。');
-        }
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-          children: [
-            SizedBox(
-              height: 34,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final x in room.artifacts)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Pressable(
-                        onTap: () => room.selectedArtifact.value = x.id,
-                        builder: (context, hi, _) => AnimatedContainer(
-                          duration: Motion.medium,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: x.id == a.id ? c.accentSoft : (hi ? c.hover : Colors.transparent),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: x.id == a.id ? c.accent.withValues(alpha: 0.5) : c.paneBorder),
-                          ),
-                          child: Text(
-                            x.title.split('/').last,
-                            style: monoStyle(context, size: 11.5, color: x.id == a.id ? c.text : c.textSecondary),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            FadeSlideIn(
-              key: ValueKey(a.id),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: Text(a.path ?? a.title, style: monoStyle(context, size: 12.5, weight: FontWeight.w600))),
-                      Text('+${a.additions}', style: monoStyle(context, size: 12, color: c.success)),
-                      const SizedBox(width: 6),
-                      Text('−${a.deletions}', style: monoStyle(context, size: 12, color: c.danger)),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${app.nameOf(a.authorId)} 提交 · v${a.version} · ${clockLabel(a.createdAt)}',
-                    style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                  ),
-                  const SizedBox(height: 10),
-                  DiffView(diff: a.diff!),
-                ],
-              ),
-            ),
-          ],
-        );
-      },
     );
   }
 }
@@ -694,23 +445,49 @@ class _ApprovalsTab extends StatelessWidget {
       listenable: room,
       builder: (context, _) {
         final pending = room.pending;
+        final pendingQuestions = room.pendingQuestions;
+        final pendingPlans = room.pendingPlans;
+        final resolvedPlans = room.plans.where((p) => !p.isPending).toList();
         final resolved = room.approvals.where((a) => !a.isPending).toList().reversed.toList();
-        if (pending.isEmpty && resolved.isEmpty) {
+        if (pending.isEmpty && pendingQuestions.isEmpty && pendingPlans.isEmpty && resolved.isEmpty && resolvedPlans.isEmpty) {
           return const _Hint(
             icon: Icons.verified_user_outlined,
             title: '没有待批准的操作',
-            text: '成员执行命令或写文件时，原生权限请求会带上成员、操作和路径出现在这里。',
+            text: '成员执行命令、写文件、提交执行计划或向你提问时，会带上上下文与风险标示出现在这里。',
           );
         }
         return ListView(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
           children: [
+            if (pending.isNotEmpty) BatchApprovalBar(approvals: pending),
             for (final a in pending)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: FadeSlideIn(key: ValueKey(a.id), child: ApprovalCard(approval: a)),
               ),
-            if (pending.isEmpty)
+            if (pendingQuestions.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(2, 4, 2, 6),
+                child: Text('待回答提问 · ${pendingQuestions.length}', style: context.textStyles.labelSmall),
+              ),
+              for (final q in pendingQuestions)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: FadeSlideIn(key: ValueKey(q.id), child: QuestionCard(question: q, dense: true)),
+                ),
+            ],
+            if (pendingPlans.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(2, 4, 2, 6),
+                child: Text('待批准计划 · ${pendingPlans.length}', style: context.textStyles.labelSmall),
+              ),
+              for (final p in pendingPlans)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: FadeSlideIn(key: ValueKey(p.id), child: PlanCard(plan: p, dense: true)),
+                ),
+            ],
+            if (pending.isEmpty && pendingQuestions.isEmpty && pendingPlans.isEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Row(
@@ -721,16 +498,392 @@ class _ApprovalsTab extends StatelessWidget {
                   ],
                 ),
               ),
+            if (resolvedPlans.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
+                child: Text('已处理计划 · ${resolvedPlans.length}', style: context.textStyles.labelSmall),
+              ),
+              for (final p in resolvedPlans)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: PlanCard(plan: p, dense: true),
+                ),
+            ],
             if (resolved.isNotEmpty) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
-                child: Text('已处理 · ${resolved.length}', style: context.textStyles.labelSmall),
+                child: Text('已处理审批 · ${resolved.length}', style: context.textStyles.labelSmall),
               ),
               for (final a in resolved) ResolvedApprovalRow(key: ValueKey(a.id), approval: a),
             ],
+            if (room.resolvedApprovalsCursor != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: TextButton.icon(
+                  onPressed: room.loadingMoreApprovals ? null : () => unawaited(room.loadMoreApprovals(resolved: true)),
+                  icon: room.loadingMoreApprovals
+                      ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8))
+                      : const Icon(Icons.expand_more_rounded, size: 16),
+                  label: Text(room.loadingMoreApprovals ? '加载中…' : '加载更多历史审批'),
+                ),
+              ),
           ],
         );
       },
+    );
+  }
+}
+
+Future<void> _showRequestReviewDialog(
+  BuildContext context,
+  AppController app,
+  RoomController room,
+  Artifact artifact,
+) async {
+  final candidates = [
+    for (final id in app.roomById(room.roomId)?.memberIds ?? const <String>[])
+      if (id != artifact.authorId) id,
+  ];
+  final allMembers = candidates.isNotEmpty ? candidates : (app.roomById(room.roomId)?.memberIds ?? const <String>[]);
+  if (allMembers.isEmpty) return;
+  var reviewer = allMembers.first;
+  final focusCtrl = TextEditingController(text: '边界条件, 错误处理');
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDlg) => AlertDialog(
+        title: const Text('发起只读代码审阅'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('审阅目标：${artifact.path ?? artifact.title}', style: monoStyle(ctx, size: 11.5)),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final id in allMembers)
+                  ChoiceChip(
+                    label: Text(app.nameOf(id)),
+                    selected: reviewer == id,
+                    onSelected: (_) => setDlg(() => reviewer = id),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: focusCtrl,
+              decoration: const InputDecoration(labelText: '关注点（逗号分隔）', isDense: true),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('发起审阅')),
+        ],
+      ),
+    ),
+  );
+  final focus = focusCtrl.text.split(RegExp(r'[,，]')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+  focusCtrl.dispose();
+  if (ok != true || !context.mounted) return;
+  try {
+    await room.backend.startReview(
+      room.roomId,
+      reviewerId: reviewer,
+      target: {'artifactId': artifact.id},
+      focus: focus,
+    );
+    await room.refreshReviews();
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('已指派 ${app.nameOf(reviewer)} 审阅「${artifact.title}」')),
+      );
+    }
+  } on Object catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('发起审阅失败：$e')));
+    }
+  }
+}
+
+/// F17 / B23：产物行内批注列表、发表批注、勾选并一键「发给作者修改」。
+class _ArtifactReviewSection extends StatefulWidget {
+  const _ArtifactReviewSection({super.key, required this.room, required this.artifact});
+  final RoomController room;
+  final Artifact artifact;
+
+  @override
+  State<_ArtifactReviewSection> createState() => _ArtifactReviewSectionState();
+}
+
+class _ArtifactReviewSectionState extends State<_ArtifactReviewSection> {
+  List<ReviewComment> _comments = const [];
+  final Set<String> _selectedIds = {};
+  bool _loading = false;
+  bool _composing = false;
+  bool _submitting = false;
+  bool _forwarding = false;
+  final _lineCtrl = TextEditingController(text: '1');
+  final _bodyCtrl = TextEditingController();
+  final _suggestionCtrl = TextEditingController();
+  String _severity = 'warning';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadComments());
+  }
+
+  @override
+  void dispose() {
+    _lineCtrl.dispose();
+    _bodyCtrl.dispose();
+    _suggestionCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadComments() async {
+    setState(() => _loading = true);
+    try {
+      final list = await widget.room.backend.listArtifactComments(widget.room.roomId, widget.artifact.id);
+      if (mounted) setState(() => _comments = list);
+    } on Object {
+      // 老宿主可能不支持批注。
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _postComment() async {
+    final text = _bodyCtrl.text.trim();
+    if (text.isEmpty || _submitting) return;
+    final line = int.tryParse(_lineCtrl.text.trim()) ?? 1;
+    final matchingReview = widget.room.reviews.where((r) => r.target == widget.artifact.id).firstOrNull;
+    setState(() => _submitting = true);
+    try {
+      await widget.room.backend.postArtifactComment(
+        widget.room.roomId,
+        widget.artifact.id,
+        ReviewComment(
+          reviewId: matchingReview?.id,
+          path: widget.artifact.path ?? widget.artifact.title,
+          line: line < 1 ? 1 : line,
+          side: 'right',
+          severity: _severity,
+          body: text,
+          suggestion: _suggestionCtrl.text.trim().isEmpty ? null : _suggestionCtrl.text.trim(),
+        ),
+      );
+      _bodyCtrl.clear();
+      _suggestionCtrl.clear();
+      if (mounted) setState(() => _composing = false);
+      await _loadComments();
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('发布批注失败：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _forwardSelected(CodeReview review) async {
+    if (_selectedIds.isEmpty || _forwarding) return;
+    setState(() => _forwarding = true);
+    try {
+      await widget.room.backend.forwardReviewComments(widget.room.roomId, review.id, _selectedIds.toList());
+      if (mounted) {
+        final count = _selectedIds.length;
+        setState(() => _selectedIds.clear());
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已将 $count 条批注转发给作者修改')));
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('转发失败：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _forwarding = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    final reviews = widget.room.reviews.where((r) => r.target == widget.artifact.id).toList();
+    final primaryReview = reviews.firstOrNull;
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.paneBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.comment_outlined, size: 15, color: c.accent),
+              const SizedBox(width: 6),
+              Text('审阅与行内批注 · ${_comments.length}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text)),
+              const Spacer(),
+              if (_loading)
+                const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6))
+              else
+                TextButton(
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: () => setState(() => _composing = !_composing),
+                  child: Text(_composing ? '收起' : '+ 写批注', style: const TextStyle(fontSize: 11.5)),
+                ),
+            ],
+          ),
+          for (final rev in reviews)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: c.isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.025),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        MemberAvatar(memberId: rev.reviewerId, size: 16, ring: false),
+                        const SizedBox(width: 5),
+                        Text('${app.nameOf(rev.reviewerId)} 审阅', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: c.text)),
+                        const Spacer(),
+                        Tag(rev.state == 'done' ? '已完成' : rev.state, color: rev.state == 'done' ? c.success : c.warning),
+                      ],
+                    ),
+                    if (rev.result != null && rev.result!.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(rev.result!, style: TextStyle(fontSize: 11.5, color: c.textSecondary, height: 1.4)),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          if (_composing) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                SizedBox(
+                  width: 72,
+                  child: TextField(
+                    controller: _lineCtrl,
+                    keyboardType: TextInputType.number,
+                    style: monoStyle(context, size: 11.5, color: c.text),
+                    decoration: const InputDecoration(isDense: true, labelText: '行号', border: OutlineInputBorder()),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SegmentedPill<String>(
+                    values: const ['comment', 'warning', 'blocker'],
+                    selected: _severity,
+                    height: 30,
+                    label: (s) => switch (s) {
+                      'blocker' => '阻塞',
+                      'warning' => '建议',
+                      _ => '批注',
+                    },
+                    onChanged: (s) => setState(() => _severity = s),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _bodyCtrl,
+              minLines: 2,
+              maxLines: 3,
+              style: TextStyle(fontSize: 12, color: c.text),
+              decoration: const InputDecoration(isDense: true, hintText: '输入行内审阅意见…', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _suggestionCtrl,
+              style: monoStyle(context, size: 11.5, color: c.text),
+              decoration: const InputDecoration(isDense: true, hintText: '可选：建议替换代码片段', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                onPressed: _submitting ? null : _postComment,
+                child: Text(_submitting ? '提交中…' : '发布批注'),
+              ),
+            ),
+          ],
+          if (_comments.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            for (final cm in _comments)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.fromLTRB(6, 6, 8, 6),
+                decoration: BoxDecoration(
+                  color: c.isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.025),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (cm.id.isNotEmpty && primaryReview != null)
+                      Checkbox(
+                        visualDensity: VisualDensity.compact,
+                        value: _selectedIds.contains(cm.id),
+                        onChanged: (v) => setState(() => v == true ? _selectedIds.add(cm.id) : _selectedIds.remove(cm.id)),
+                      ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Tag('L${cm.line}', mono: true, color: c.accent),
+                              const SizedBox(width: 5),
+                              Tag(cm.severity, color: cm.severity == 'blocker' ? c.danger : c.warning),
+                              const SizedBox(width: 6),
+                              if (cm.authorId != null)
+                                Text(app.nameOf(cm.authorId!), style: TextStyle(fontSize: 11, color: c.textTertiary)),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(cm.body, style: TextStyle(fontSize: 12, height: 1.45, color: c.text)),
+                          if (cm.suggestion != null && cm.suggestion!.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(color: c.codeBg, borderRadius: BorderRadius.circular(6)),
+                              child: Text(cm.suggestion!, style: monoStyle(context, size: 11)),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          if (primaryReview != null && _selectedIds.isNotEmpty)
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: _forwarding ? null : () => _forwardSelected(primaryReview),
+                icon: const Icon(Icons.send_rounded, size: 14),
+                label: Text(_forwarding ? '转发中…' : '发给作者修改（${_selectedIds.length}）'),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

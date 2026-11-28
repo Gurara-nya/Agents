@@ -1,21 +1,35 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
+import '../../state/settings.dart';
+import '../sheets/attention_sheet.dart';
 import '../sheets/member_sheet.dart';
+import '../sheets/memory_sheet.dart';
+import '../sheets/search_sheet.dart';
+import '../sheets/settings_sheet.dart';
 import '../widgets/common.dart';
+import '../widgets/glass.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/orbit_logo.dart';
+import '../widgets/question_card.dart';
+import '../widgets/size_reporter.dart';
+import 'chat_nav_rail.dart';
 import 'composer.dart';
-import 'message_tile.dart';
+import 'flow_view.dart';
+import 'round_block.dart';
 import 'relay_bar.dart';
 
-/// 中栏：群头部、可引用的时间线、接力状态条、输入区。
+/// 中栏（Liquid Glass 布局）：消息列表铺满，标题栏与输入区浮在列表之上，
+/// 消息从玻璃下方滚过；输入区的实际高度决定列表底部留白。
 class ChatView extends StatefulWidget {
   const ChatView({super.key, required this.room, required this.compact, this.onBack, this.onToggleContext});
 
@@ -31,7 +45,10 @@ class ChatView extends StatefulWidget {
 class _ChatViewState extends State<ChatView> {
   final _scroll = ScrollController();
   final Map<String, GlobalKey> _keys = {};
+  final _bottomInset = ValueNotifier<double>(150);
   bool _showJump = false;
+
+  double get _headerHeight => widget.compact ? 58 : 68;
 
   @override
   void initState() {
@@ -44,20 +61,33 @@ class _ChatViewState extends State<ChatView> {
   void dispose() {
     widget.room.highlight.removeListener(_onHighlight);
     _scroll.dispose();
+    _bottomInset.dispose();
     super.dispose();
   }
 
   void _onScroll() {
-    final show = _scroll.hasClients && _scroll.offset > 420;
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final show = pos.pixels > 420;
     if (show != _showJump) setState(() => _showJump = show);
+    // F3：reverse:true 列表中接近最大滚动位置即到达历史顶部，自动预加载更早消息。
+    if (widget.room.hasMoreHistory &&
+        !widget.room.loadingOlder &&
+        pos.maxScrollExtent > 0 &&
+        pos.pixels >= pos.maxScrollExtent - 360) {
+      unawaited(widget.room.loadOlderHistory());
+    }
   }
 
-  /// 引用跳转：目标已构建就直接滚过去；否则先往旧消息方向滚一段再找。
+  /// 引用/导航跳转：目标已构建就直接滚过去；否则智能判断上下方向分段滚动查找。
   Future<void> _onHighlight() async {
     final id = widget.room.highlight.value;
     if (id == null) return;
     final reduced = VisualPrefs.reduced(context);
-    for (var attempt = 0; attempt < 6; attempt++) {
+    final rounds = widget.room.rounds;
+    final targetRoundId = widget.room.roundOf(id);
+    final targetRoundIdx = targetRoundId == null ? -1 : rounds.indexWhere((r) => r.id == targetRoundId);
+    for (var attempt = 0; attempt < 8; attempt++) {
       if (!mounted) return;
       final ctx = _keys[id]?.currentContext;
       if (ctx != null && ctx.mounted) {
@@ -65,119 +95,305 @@ class _ChatViewState extends State<ChatView> {
           ctx,
           duration: reduced ? Duration.zero : const Duration(milliseconds: 520),
           curve: Motion.emphasized,
-          alignment: 0.35,
+          alignment: 0.25,
         );
         return;
       }
       if (!_scroll.hasClients) return;
-      final target = math.min(_scroll.position.maxScrollExtent, _scroll.offset + 1600);
-      await _scroll.animateTo(target, duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+      final pos = _scroll.position;
+      // 依据目标轮次在列表中的估算比例计算滚动方向（reverse: true -> 0 为最新，max 为最早）。
+      double nextOffset;
+      if (attempt == 0 && targetRoundIdx >= 0 && rounds.length > 1 && pos.maxScrollExtent > 0) {
+        final frac = 1.0 - (targetRoundIdx / (rounds.length - 1));
+        nextOffset = (pos.maxScrollExtent * frac).clamp(0.0, pos.maxScrollExtent);
+      } else {
+        // 先向旧消息滚动，如果已触底则反向回扫。
+        final goOlder = targetRoundIdx < 0 || targetRoundIdx < rounds.length / 2;
+        nextOffset = goOlder
+            ? math.min(pos.maxScrollExtent, _scroll.offset + 1400)
+            : math.max(0.0, _scroll.offset - 1400);
+      }
+      if ((nextOffset - _scroll.offset).abs() < 2) return;
+      await _scroll.animateTo(
+        nextOffset,
+        duration: reduced ? Duration.zero : const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
       await WidgetsBinding.instance.endOfFrame;
     }
+  }
+
+  void _jumpToRound(TimelineRound r) {
+    final id = r.root?.value.id ?? r.items.firstOrNull?.value.id;
+    if (id != null) {
+      widget.room.jumpTo(id);
+      return;
+    }
+    if (!_scroll.hasClients) return;
+    final rounds = widget.room.rounds;
+    final idx = rounds.indexOf(r);
+    if (idx < 0 || rounds.length <= 1) return;
+    final frac = 1.0 - (idx / (rounds.length - 1));
+    _scroll.animateTo(
+      (_scroll.position.maxScrollExtent * frac).clamp(0.0, _scroll.position.maxScrollExtent),
+      duration: const Duration(milliseconds: 480),
+      curve: Motion.emphasized,
+    );
+  }
+
+  void _jumpToTop() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      _scroll.position.maxScrollExtent,
+      duration: const Duration(milliseconds: 560),
+      curve: Motion.emphasized,
+    );
+  }
+
+  void _jumpToBottom() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 560),
+      curve: Motion.emphasized,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final compact = widget.compact;
-    final hPad = compact ? 12.0 : 20.0;
-    return Column(
+    final hPad = compact ? 10.0 : 24.0;
+    final header = _headerHeight;
+    final flow = AppScope.of(context).settings.chatLayout == ChatLayout.flow;
+    return Stack(
       children: [
-        _ChatHeader(room: widget.room, compact: compact, onBack: widget.onBack, onToggleContext: widget.onToggleContext),
-        Expanded(
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: ShaderMask(
-                  blendMode: BlendMode.dstIn,
-                  shaderCallback: (rect) => const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Colors.black, Colors.black, Colors.transparent],
-                    stops: [0, 0.035, 0.985, 1],
-                  ).createShader(rect),
-                  child: ListenableBuilder(
-                    listenable: widget.room,
-                    builder: (context, _) => _buildList(context, hPad),
+        // 消息：铺满整个中栏，顶部在标题栏下方淡出。
+        Positioned.fill(
+          child: LayoutBuilder(
+            builder: (context, cons) {
+              final fadeTo = (header / math.max(cons.maxHeight, 1)).clamp(0.0, 0.4);
+              return ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (rect) => LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: const [Colors.transparent, Colors.black],
+                  stops: [fadeTo * 0.88, fadeTo * 1.5],
+                ).createShader(rect),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _bottomInset,
+                  builder: (context, bottom, _) => ListenableBuilder(
+                    listenable: Listenable.merge([
+                      widget.room,
+                      widget.room.authorFilter,
+                      widget.room.showEvents,
+                      widget.room.foldTick,
+                    ]),
+                    builder: (context, _) => _buildList(context, hPad, header + 4, bottom + 14, flow: flow),
                   ),
                 ),
-              ),
-              Positioned(
-                right: hPad + 4,
-                bottom: 12,
-                child: IgnorePointer(
-                  ignoring: !_showJump,
-                  child: AnimatedScale(
-                    scale: _showJump ? 1 : 0.4,
-                    duration: Motion.medium,
-                    curve: Motion.spring,
-                    child: AnimatedOpacity(
-                      opacity: _showJump ? 1 : 0,
-                      duration: Motion.fast,
-                      child: _JumpButton(
-                        onTap: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 520), curve: Motion.emphasized),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+              );
+            },
           ),
         ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 0),
-          child: RelayBar(room: widget.room, compact: compact),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: _ChatHeader(
+            room: widget.room,
+            compact: compact,
+            height: header,
+            onBack: widget.onBack,
+            onToggleContext: widget.onToggleContext,
+          ),
         ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(compact ? 8 : hPad, 0, compact ? 8 : hPad, compact ? 8 : 16),
-          child: Composer(room: widget.room, compact: compact),
+        // 浮动的接力状态条与输入区。
+        Positioned(
+          left: compact ? 8 : hPad - 6,
+          right: compact ? 8 : hPad - 6,
+          bottom: compact ? 8 : 14,
+          child: SizeReporter(
+            onSize: (s) {
+              if ((s.height - _bottomInset.value).abs() > 0.5) _bottomInset.value = s.height;
+            },
+            child: Composer(
+              room: widget.room,
+              compact: compact,
+              header: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ListenableBuilder(
+                    listenable: widget.room,
+                    builder: (context, _) {
+                      final qs = widget.room.pendingQuestions;
+                      if (qs.isEmpty) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: QuestionCard(question: qs.first, dense: true, maxBodyHeight: 190),
+                      );
+                    },
+                  ),
+                  RelayBar(room: widget.room, compact: compact),
+                ],
+              ),
+            ),
+          ),
         ),
+        // 窄屏显示独立「回到最新」按钮；宽屏由右侧导航条底部内置「回到最新」承担，避免遮挡内容。
+        if (compact)
+          ValueListenableBuilder<double>(
+            valueListenable: _bottomInset,
+            builder: (context, bottom, child) => Positioned(
+              right: hPad,
+              bottom: bottom + 16,
+              child: child!,
+            ),
+            child: IgnorePointer(
+              ignoring: !_showJump,
+              child: SpringBuilder(
+                value: _showJump ? 1 : 0,
+                spring: AppSprings.bouncy,
+                builder: (context, t, child) => Transform.scale(
+                  scale: 0.6 + 0.4 * t.clamp(0.0, 1.2),
+                  child: Visibility(visible: t > 0.02, child: child!),
+                ),
+                child: GlassButton(
+                  tooltip: '回到最新',
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  onTap: _jumpToBottom,
+                  child: Icon(Icons.arrow_downward_rounded, size: 18, color: context.colors.text),
+                ),
+              ),
+            ),
+          ),
+        // 聊天页面右侧浮动轮次导航条（悬停 / 固定弹簧展开，支持对话与流程双视图）。
+        if (!compact)
+          ValueListenableBuilder<double>(
+            valueListenable: _bottomInset,
+            builder: (context, bottom, _) => Positioned(
+              top: header + 14,
+              bottom: bottom + 22,
+              right: 10,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([widget.room, widget.room.authorFilter, widget.room.foldTick]),
+                  builder: (context, _) {
+                    final rounds = [for (final r in widget.room.rounds) if (_roundVisible(widget.room, r)) r];
+                    if (rounds.isEmpty || widget.room.loading) return const SizedBox.shrink();
+                    return ChatNavRail(
+                      room: widget.room,
+                      rounds: rounds,
+                      scrollController: _scroll,
+                      keyFor: (id) => _keys[id],
+                      onJumpRound: _jumpToRound,
+                      onJumpTop: _jumpToTop,
+                      onJumpBottom: _jumpToBottom,
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }
 
-  Widget _buildList(BuildContext context, double hPad) {
+  Widget _buildList(BuildContext context, double hPad, double top, double bottom, {bool flow = false}) {
     final room = widget.room;
-    if (room.loading) return _Skeleton(compact: widget.compact);
-    if (room.error != null) {
-      return _ErrorState(error: room.error!, onRetry: room.load);
-    }
-    if (room.count == 0) return const _EmptyState();
+    Widget centered(Widget child) => Padding(padding: EdgeInsets.only(top: top, bottom: bottom), child: child);
+    if (room.loading) return centered(_Skeleton(compact: widget.compact));
+    if (room.error != null) return centered(_ErrorState(error: room.error!, onRetry: room.load));
+    if (room.count == 0) return centered(const _EmptyState());
+    final rounds = [for (final r in room.rounds) if (_roundVisible(room, r)) r];
+    if (rounds.isEmpty) return centered(_FilterEmpty(room: room));
+    final maxWidth = widget.compact ? double.infinity : (flow ? 1100.0 : 940.0);
+    final rightPad = widget.compact ? hPad : hPad + 30.0;
+    final olderSummaries = room.filtering ? const <RoundSummary>[] : room.unloadedOlderRounds;
+    final hasHistoryFooter = room.hasMoreHistory || room.loadingOlder || olderSummaries.isNotEmpty;
+    final totalItems = rounds.length + (hasHistoryFooter ? 1 : 0);
     return ListView.builder(
       controller: _scroll,
       reverse: true,
       scrollCacheExtent: const ScrollCacheExtent.pixels(2400),
-      padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 12),
-      itemCount: room.count,
+      padding: EdgeInsets.fromLTRB(hPad, top, rightPad, bottom),
+      itemCount: totalItems,
       findChildIndexCallback: (key) {
         if (key is ValueKey<String>) {
-          final i = room.newestIndexOf(key.value);
-          return i < 0 ? null : i;
+          final i = rounds.indexWhere((r) => 'round:${r.id}' == key.value);
+          return i < 0 ? null : rounds.length - 1 - i;
         }
         return null;
       },
       itemBuilder: (context, i) {
-        final n = room.newest(i);
-        final id = n.value.id;
-        final globalKey = _keys.putIfAbsent(id, GlobalKey.new);
-        final tile = MessageTile(notifier: n, room: room, compact: widget.compact);
+        if (i == rounds.length) {
+          return Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: _HistoryTopBanner(room: room, olderSummaries: olderSummaries),
+            ),
+          );
+        }
+        final r = rounds[rounds.length - 1 - i];
+        final Widget block = flow
+            ? FlowRound(
+                room: room,
+                round: r,
+                collapsed: room.isRoundCollapsed(r),
+                compact: widget.compact,
+                keyFor: (id) => _keys.putIfAbsent(id, GlobalKey.new),
+              )
+            : RoundBlock(
+                room: room,
+                round: r,
+                collapsed: room.isRoundCollapsed(r),
+                compact: widget.compact,
+                keyFor: (id) => _keys.putIfAbsent(id, GlobalKey.new),
+              );
+        final fresh = r.root != null && room.fresh.contains(r.root!.value.id);
         return KeyedSubtree(
-          key: ValueKey<String>(id),
-          child: KeyedSubtree(
-            key: globalKey,
-            child: room.fresh.contains(id)
-                ? RiseIn(child: tile)
-                : FadeSlideIn(delay: Duration(milliseconds: math.min(i, 8) * 45), child: tile),
+          key: ValueKey<String>('round:${r.id}'),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: fresh
+                  ? block
+                  : FadeSlideIn(
+                      delay: Duration(milliseconds: math.min(i, 5) * 45),
+                      offset: const Offset(0, 10),
+                      child: block,
+                    ),
+            ),
           ),
         );
       },
     );
   }
+
+  /// 筛选时只保留含目标成员发言的轮次（选了“你”则保留你发起的轮次）。
+  bool _roundVisible(RoomController room, TimelineRound r) {
+    if (!room.filtering) return true;
+    final f = room.authorFilter.value;
+    if (f.contains(userId) && r.root != null) return true;
+    return r.items.any((n) => !n.value.isEvent && f.contains(n.value.authorId));
+  }
 }
 
 class _ChatHeader extends StatelessWidget {
-  const _ChatHeader({required this.room, required this.compact, this.onBack, this.onToggleContext});
+  const _ChatHeader({
+    required this.room,
+    required this.compact,
+    required this.height,
+    this.onBack,
+    this.onToggleContext,
+  });
+
   final RoomController room;
   final bool compact;
+  final double height;
   final VoidCallback? onBack;
   final VoidCallback? onToggleContext;
 
@@ -187,100 +403,221 @@ class _ChatHeader extends StatelessWidget {
     final c = context.colors;
     final r = app.roomById(room.roomId);
     final project = app.project;
-    if (r == null) return const SizedBox(height: 56);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(compact ? 6 : 20, compact ? 6 : 14, compact ? 8 : 16, 6),
-      child: Row(
+    if (r == null) return SizedBox(height: height);
+    final subtitle = [
+      if (project != null) project.name,
+      if (project != null && !compact) project.git.branch,
+      '${r.memberIds.length} 位成员',
+    ].join(' · ');
+    Widget sub(Set<String> f) {
+      if (f.isEmpty) {
+        return Text(
+          subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12, color: c.textTertiary, height: 1.35),
+        );
+      }
+      return Row(
         children: [
-          if (onBack != null) ...[
-            IconAction(icon: Icons.arrow_back_rounded, tooltip: '返回', onTap: onBack, size: 38, iconSize: 20),
-            const SizedBox(width: 4),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.textStyles.titleLarge),
-                const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Icon(Icons.folder_outlined, size: 13, color: c.textTertiary),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        compact ? (project?.name ?? '') : (project?.path ?? ''),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: monoStyle(context, size: 11, color: c.textTertiary),
-                      ),
-                    ),
-                    Text('  ·  ${r.memberIds.length} 位成员', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
-                  ],
-                ),
-              ],
+          Flexible(
+            child: Text(
+              '只看 ${f.map(app.nameOf).join('、')} · ${room.countBy(f)} 条发言',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: c.accent, height: 1.35),
             ),
           ),
-          const SizedBox(width: 12),
-          for (final id in r.memberIds)
-            if (app.member(id) case final n?)
-              Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: ValueListenableBuilder<Member>(
-                  valueListenable: n,
-                  builder: (context, m, _) => Pressable(
-                    onTap: () => showMemberSheet(context, id),
-                    tooltip: '${m.name} · ${m.status.label}${m.activity == null ? '' : '\n${m.activity}'}',
-                    pressScale: 0.9,
-                    child: MemberAvatar(memberId: id, size: compact ? 30 : 34, status: m.status, queued: m.queued),
-                  ),
-                ),
-              ),
           const SizedBox(width: 8),
-          if (onToggleContext != null)
-            ValueListenableBuilder<List<ApprovalRequest>>(
-              valueListenable: app.pendingApprovals,
-              builder: (context, pending, _) => ValueListenableBuilder<bool>(
-                valueListenable: app.contextOpen,
-                builder: (context, open, _) => IconAction(
-                  icon: compact ? Icons.dashboard_customize_outlined : Icons.view_sidebar_outlined,
-                  tooltip: '协作面板：任务、产物、差异、审批',
-                  active: open && !compact,
-                  badge: pending.where((a) => a.roomId == room.roomId).length,
-                  onTap: onToggleContext,
-                  size: 36,
-                  iconSize: 19,
-                ),
+          Pressable(
+            onTap: room.clearFilter,
+            child: Text('清除', style: TextStyle(fontSize: 12, color: c.textSecondary, decoration: TextDecoration.underline)),
+          ),
+        ],
+      );
+    }
+
+    return SizedBox(
+      height: height,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(compact ? 4 : 24, compact ? 4 : 10, compact ? 8 : 18, 4),
+        child: Row(
+          children: [
+            if (onBack != null) ...[
+              GlassButton(
+                tooltip: '返回',
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                onTap: onBack,
+                child: Icon(Icons.chevron_left_rounded, size: 22, color: c.text),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    r.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: compact ? 16 : 19,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.3,
+                      color: c.text,
+                      height: 1.25,
+                    ),
+                  ),
+                  ValueListenableBuilder<Set<String>>(
+                    valueListenable: room.authorFilter,
+                    builder: (context, f, _) => sub(f),
+                  ),
+                ],
               ),
             ),
-        ],
+            if (!compact) ...[
+              _MemberFilter(room: room, memberIds: r.memberIds),
+              const SizedBox(width: 6),
+            ],
+            ValueListenableBuilder<HostHealth?>(
+              valueListenable: app.hostHealth,
+              builder: (context, h, _) {
+                if (h == null || !h.isDegraded) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: IconAction(
+                    icon: Icons.health_and_safety_outlined,
+                    size: 34,
+                    iconSize: 18,
+                    color: c.warning,
+                    badge: h.degraded.length,
+                    tooltip: '主机有 ${h.degraded.length} 项后台降级告警，点击查看主机运维',
+                    onTap: () => showSettingsSheet(context, initialTab: SettingsTab.hostOps),
+                  ),
+                );
+              },
+            ),
+            if (app.capabilities.roomsSearch || app.isDemo) ...[
+              IconAction(
+                icon: Icons.search_rounded,
+                size: 34,
+                iconSize: 18,
+                tooltip: '搜索本圆桌（Ctrl+K）',
+                onTap: () => showRoomSearchSheet(context, room),
+              ),
+              const SizedBox(width: 4),
+            ],
+            const _LayoutToggle(),
+            const SizedBox(width: 4),
+            _ViewMenu(room: room, memberIds: r.memberIds, compact: compact),
+            const SizedBox(width: 8),
+            if (onToggleContext != null) _Toolbar(room: room, compact: compact, onToggleContext: onToggleContext!),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _JumpButton extends StatelessWidget {
-  const _JumpButton({required this.onTap});
+/// 右上角的玻璃工具胶囊：会议桌开关 + 待审批。
+class _Toolbar extends StatelessWidget {
+  const _Toolbar({required this.room, required this.compact, required this.onToggleContext});
+  final RoomController room;
+  final bool compact;
+  final VoidCallback onToggleContext;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.pendingApprovals, app.pendingQuestions, app.contextOpen, room]),
+      builder: (context, _) {
+        final open = app.contextOpen.value;
+        final waiting = app.pendingApprovals.value.where((a) => a.roomId == room.roomId).length;
+        final attention = app.attentionCount;
+        return LiquidGlass(
+          radius: 19,
+          interactive: true,
+          elevation: 0.7,
+          padding: const EdgeInsets.all(3),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (attention > 0)
+                _ToolbarButton(
+                  icon: Icons.notifications_active_outlined,
+                  tooltip: '注意力收件箱（$attention 项待处理 · Ctrl+Shift+A）',
+                  color: c.warning,
+                  badge: attention,
+                  onTap: () => showAttentionSheet(context),
+                ),
+              if (waiting > 0 && waiting != attention)
+                _ToolbarButton(
+                  icon: Icons.front_hand_outlined,
+                  tooltip: '$waiting 项待审批',
+                  color: c.warning,
+                  badge: waiting,
+                  onTap: () => app.showContext(ContextTab.approvals),
+                ),
+              _ToolbarButton(
+                icon: compact ? Icons.dashboard_customize_outlined : Icons.view_sidebar_outlined,
+                tooltip: open ? '收起会议桌' : '打开会议桌：跟踪面板、纪要、产物、审批',
+                active: open && !compact,
+                onTap: onToggleContext,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ToolbarButton extends StatelessWidget {
+  const _ToolbarButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.active = false,
+    this.color,
+    this.badge = 0,
+  });
+
+  final IconData icon;
+  final String tooltip;
   final VoidCallback onTap;
+  final bool active;
+  final Color? color;
+  final int badge;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Pressable(
       onTap: onTap,
-      tooltip: '回到最新',
+      tooltip: tooltip,
       pressScale: 0.9,
       builder: (context, hi, _) => AnimatedContainer(
         duration: Motion.fast,
-        width: 38,
-        height: 38,
+        height: 32,
+        padding: EdgeInsets.symmetric(horizontal: badge > 0 ? 8 : 7),
         decoration: BoxDecoration(
-          color: hi ? c.cardHigh : c.card,
-          shape: BoxShape.circle,
-          border: Border.all(color: c.paneBorder),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 14, offset: const Offset(0, 4))],
+          color: active ? c.selection : (hi ? c.hover : Colors.transparent),
+          borderRadius: BorderRadius.circular(16),
         ),
-        child: Icon(Icons.arrow_downward_rounded, size: 18, color: c.text),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18, color: color ?? (active ? c.accent : c.textSecondary)),
+            if (badge > 0) ...[
+              const SizedBox(width: 4),
+              Text('$badge', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color ?? c.text)),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -310,7 +647,7 @@ class _SkeletonState extends State<_Skeleton> with SingleTickerProviderStateMixi
           width: w,
           height: h,
           margin: const EdgeInsets.only(bottom: 8),
-          decoration: BoxDecoration(color: c.hover, borderRadius: BorderRadius.circular(8)),
+          decoration: BoxDecoration(color: c.hover, borderRadius: BorderRadius.circular(6)),
         );
     return AnimatedBuilder(
       animation: _c,
@@ -318,20 +655,20 @@ class _SkeletonState extends State<_Skeleton> with SingleTickerProviderStateMixi
         opacity: 0.5 + 0.5 * math.sin(_c.value * math.pi * 2).abs(),
         child: ListView(
           reverse: true,
-          padding: EdgeInsets.all(widget.compact ? 12 : 24),
+          padding: EdgeInsets.all(widget.compact ? 12 : 28),
           children: [
             for (var i = 0; i < 4; i++)
               Padding(
-                padding: const EdgeInsets.only(bottom: 22),
+                padding: const EdgeInsets.only(bottom: 24),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(width: 34, height: 34, decoration: BoxDecoration(color: c.hover, shape: BoxShape.circle)),
+                    Container(width: 30, height: 30, decoration: BoxDecoration(color: c.hover, shape: BoxShape.circle)),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [bar(120, 12), bar(double.infinity, 12), bar(220.0 + i * 40, 12)],
+                        children: [bar(110, 11), bar(double.infinity, 11), bar(200.0 + i * 40, 11)],
                       ),
                     ),
                   ],
@@ -355,14 +692,14 @@ class _EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const OrbitLogo(size: 88),
+            const OrbitLogo(size: 72),
             const SizedBox(height: 16),
             Text('在这里开始讨论', style: context.textStyles.titleMedium),
             const SizedBox(height: 6),
             SizedBox(
               width: 320,
               child: Text(
-                '全群发言只进时间线；点名、各自作答或接力时，才会为成员安排一轮。',
+                '全群发言只进时间线；点名、各自作答、互评或接力时，才会为成员安排一轮。',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12.5, height: 1.6, color: c.textSecondary),
               ),
@@ -386,13 +723,361 @@ class _ErrorState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cloud_off_rounded, size: 36, color: c.textTertiary),
+          Icon(Icons.cloud_off_rounded, size: 34, color: c.textTertiary),
           const SizedBox(height: 10),
-          Text('没能载入这个群', style: context.textStyles.titleMedium),
+          Text('没能载入这个圆桌', style: context.textStyles.titleMedium),
           const SizedBox(height: 4),
           Text('$error', style: TextStyle(fontSize: 12, color: c.textSecondary)),
           const SizedBox(height: 12),
           TextButton.icon(onPressed: onRetry, icon: const Icon(Icons.refresh_rounded, size: 18), label: const Text('重试')),
+        ],
+      ),
+    );
+  }
+}
+
+/// 标题栏里的成员筛选：点一下“只看 TA”，Ctrl / Shift 点击多选，右键查看成员详情。
+class _MemberFilter extends StatelessWidget {
+  const _MemberFilter({required this.room, required this.memberIds});
+  final RoomController room;
+  final List<String> memberIds;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    return ValueListenableBuilder<Set<String>>(
+      valueListenable: room.authorFilter,
+      builder: (context, f, _) => Container(
+        height: 34,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: c.isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(17),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Pressable(
+              onTap: room.clearFilter,
+              tooltip: '显示所有成员的发言',
+              pressScale: 0.94,
+              builder: (context, hi, _) => AnimatedContainer(
+                duration: Motion.fast,
+                height: 28,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: f.isEmpty ? (c.isDark ? Colors.white.withValues(alpha: 0.12) : Colors.white) : (hi ? c.hover : Colors.transparent),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  '全部',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: f.isEmpty ? c.text : c.textSecondary),
+                ),
+              ),
+            ),
+            for (final id in [...memberIds, userId])
+              Padding(
+                padding: const EdgeInsets.only(left: 3),
+                child: _FilterAvatar(
+                  id: id,
+                  member: app.member(id),
+                  selected: f.contains(id),
+                  dimmed: f.isNotEmpty && !f.contains(id),
+                  onTap: () {
+                    final multi = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isShiftPressed;
+                    room.toggleAuthor(id, exclusive: !multi);
+                  },
+                  onDetails: id == userId ? null : () => showMemberSheet(context, id),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterAvatar extends StatelessWidget {
+  const _FilterAvatar({
+    required this.id,
+    required this.member,
+    required this.selected,
+    required this.dimmed,
+    required this.onTap,
+    this.onDetails,
+  });
+
+  final String id;
+  final ValueNotifier<Member>? member;
+  final bool selected;
+  final bool dimmed;
+  final VoidCallback onTap;
+  final VoidCallback? onDetails;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    final who = id == userId ? '我的发言' : app.nameOf(id);
+    Widget avatar(Member? m) => AnimatedOpacity(
+          duration: Motion.fast,
+          opacity: dimmed ? 0.38 : 1,
+          child: AnimatedContainer(
+            duration: Motion.medium,
+            padding: const EdgeInsets.all(1.5),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: selected ? memberStyle(id).ink(c.isDark) : Colors.transparent,
+                width: 1.5,
+              ),
+            ),
+            child: MemberAvatar(
+              memberId: id,
+              size: 23,
+              status: m?.status,
+              queued: m?.queued ?? 0,
+              ring: m?.status.isActive ?? false,
+            ),
+          ),
+        );
+    return Pressable(
+      onTap: onTap,
+      onSecondaryTap: onDetails,
+      onLongPress: onDetails,
+      pressScale: 0.9,
+      tooltip: selected ? '取消只看 $who' : '只看 $who（Ctrl 点击多选${onDetails == null ? '' : '，右键查看详情'}）',
+      child: member == null
+          ? avatar(null)
+          : ValueListenableBuilder<Member>(valueListenable: member!, builder: (context, m, _) => avatar(m)),
+    );
+  }
+}
+
+/// 视图选项：轮次折叠、系统事件，以及窄屏下的成员筛选。
+class _ViewMenu extends StatelessWidget {
+  const _ViewMenu({required this.room, required this.memberIds, required this.compact});
+  final RoomController room;
+  final List<String> memberIds;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    return ListenableBuilder(
+      listenable: Listenable.merge([room.showEvents, room.authorFilter]),
+      builder: (context, _) => MenuAnchor(
+        alignmentOffset: const Offset(-140, 6),
+        menuChildren: [
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.unfold_less_rounded, size: 16),
+            onPressed: room.collapseEarlier,
+            child: const Text('折叠较早的轮次'),
+          ),
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.unfold_more_rounded, size: 16),
+            onPressed: room.expandAll,
+            child: const Text('展开全部轮次'),
+          ),
+          const Divider(height: 9),
+          MenuItemButton(
+            leadingIcon: Icon(room.showEvents.value ? Icons.check_rounded : Icons.remove_rounded, size: 16),
+            onPressed: () => room.setShowEvents(!room.showEvents.value),
+            child: const Text('显示交接与系统事件'),
+          ),
+          if (app.capabilities.roomsMemory || app.capabilities.roomsWarm || app.isDemo) const Divider(height: 9),
+          if (app.capabilities.roomsMemory || app.isDemo)
+            MenuItemButton(
+              leadingIcon: const Icon(Icons.auto_stories_outlined, size: 16),
+              onPressed: () => showRoomMemorySheet(context, room),
+              child: const Text('圆桌长期记忆（MEMORY.md）…'),
+            ),
+          if (app.capabilities.roomsWarm || app.isDemo)
+            MenuItemButton(
+              leadingIcon: const Icon(Icons.whatshot_outlined, size: 16),
+              onPressed: () async {
+                try {
+                  final results = await app.warmRoom(room.roomId);
+                  if (!context.mounted) return;
+                  final ready = results.where((x) => x.state == 'ready').length;
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    SnackBar(content: Text('已预热 $ready/${results.length} 位成员进程，首轮响应将更快')),
+                  );
+                } on Object catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('预热失败：$e')));
+                  }
+                }
+              },
+              child: const Text('预热本桌成员进程'),
+            ),
+          if (compact) ...[
+            const Divider(height: 9),
+            MenuItemButton(
+              leadingIcon: Icon(room.filtering ? Icons.remove_rounded : Icons.check_rounded, size: 16),
+              onPressed: room.clearFilter,
+              child: const Text('全部成员'),
+            ),
+            for (final id in [...memberIds, userId])
+              MenuItemButton(
+                leadingIcon: Icon(room.authorFilter.value.contains(id) ? Icons.check_rounded : Icons.person_outline_rounded, size: 16),
+                onPressed: () => room.toggleAuthor(id),
+                child: Text(id == userId ? '只看我的发言' : '只看 ${app.nameOf(id)}'),
+              ),
+          ],
+        ],
+        builder: (context, controller, _) => IconAction(
+          icon: room.filtering ? Icons.filter_alt_rounded : Icons.tune_rounded,
+          tooltip: '视图选项',
+          size: 34,
+          iconSize: 18,
+          color: room.filtering ? c.accent : null,
+          onTap: () => controller.isOpen ? controller.close() : controller.open(),
+        ),
+      ),
+    );
+  }
+}
+
+/// F3：时间线顶部更早历史翻页条 + 服务端未展开轮次摘要。
+class _HistoryTopBanner extends StatelessWidget {
+  const _HistoryTopBanner({required this.room, required this.olderSummaries});
+  final RoomController room;
+  final List<RoundSummary> olderSummaries;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (room.hasMoreHistory || room.loadingOlder)
+            Center(
+              child: TextButton.icon(
+                onPressed: room.loadingOlder ? null : () => unawaited(room.loadOlderHistory()),
+                icon: room.loadingOlder
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8))
+                    : const Icon(Icons.history_rounded, size: 16),
+                label: Text(room.loadingOlder ? '正在加载更早历史…' : '加载更早历史消息'),
+              ),
+            ),
+          for (final s in olderSummaries)
+            Pressable(
+              onTap: () => unawaited(room.loadRoundMessages(s.id)),
+              pressScale: 0.99,
+              builder: (context, hi, _) => Container(
+                margin: const EdgeInsets.only(top: 6),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                decoration: BoxDecoration(
+                  color: hi ? c.hover : c.card,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: c.divider),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.unfold_more_rounded, size: 16, color: c.accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${clockLabel(s.startedAt)} · ${s.mode.label} · ${s.replyCount} 条回复',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.textSecondary),
+                          ),
+                          if (s.lastExcerpt != null && s.lastExcerpt!.isNotEmpty)
+                            Text(
+                              '${s.lastAuthorId == null ? '' : '${app.nameOf(s.lastAuthorId!)}：'}${s.lastExcerpt}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, color: c.textTertiary),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Text('按需载入', style: TextStyle(fontSize: 11.5, color: c.accent)),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 筛选后没有匹配的发言。
+class _FilterEmpty extends StatelessWidget {
+  const _FilterEmpty({required this.room});
+  final RoomController room;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    final names = room.authorFilter.value.map(app.nameOf).join('、');
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.filter_alt_off_outlined, size: 30, color: c.textTertiary),
+          const SizedBox(height: 10),
+          Text('$names 在已载入的记录里还没有发言', style: TextStyle(fontSize: 13, color: c.textSecondary)),
+          const SizedBox(height: 8),
+          TextButton(onPressed: room.clearFilter, child: const Text('显示全部成员')),
+        ],
+      ),
+    );
+  }
+}
+
+/// 对话 / 流程 两种显示方式的切换。
+class _LayoutToggle extends StatelessWidget {
+  const _LayoutToggle();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    final current = app.settings.chatLayout;
+    Widget seg(IconData icon, String tip, ChatLayout v) {
+      final selected = current == v;
+      return Pressable(
+        onTap: selected ? null : () => app.settings.update((s) => s.chatLayout = v),
+        tooltip: tip,
+        pressScale: 0.92,
+        builder: (context, hi, _) => AnimatedContainer(
+          duration: Motion.fast,
+          width: 32,
+          height: 28,
+          decoration: BoxDecoration(
+            color: selected ? (c.isDark ? Colors.white.withValues(alpha: 0.12) : Colors.white) : (hi ? c.hover : Colors.transparent),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Icon(icon, size: 16, color: selected ? c.text : c.textSecondary),
+        ),
+      );
+    }
+
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: c.isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(17),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          seg(Icons.forum_outlined, '对话视图', ChatLayout.timeline),
+          const SizedBox(width: 2),
+          seg(Icons.account_tree_outlined, '流程视图：你的发言是节点，成员回复是卡片', ChatLayout.flow),
         ],
       ),
     );

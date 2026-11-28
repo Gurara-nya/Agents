@@ -1,36 +1,63 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/file_links.dart';
 import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
+import '../sheets/file_preview_sheet.dart';
+import '../widgets/clamped.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
+import 'process_card.dart';
 
 /// 时间线上的一条：用户气泡、成员卡片或系统事件。
 class MessageTile extends StatelessWidget {
-  const MessageTile({super.key, required this.notifier, required this.room, required this.compact});
+  const MessageTile({
+    super.key,
+    required this.notifier,
+    required this.room,
+    required this.compact,
+    this.metaTrailing,
+    this.compactUserIndent = false,
+  });
 
   final ValueNotifier<Message> notifier;
   final RoomController room;
   final bool compact;
 
+  /// 附在你的发言元信息行末尾（轮次的折叠按钮）。
+  final Widget? metaTrailing;
+
+  /// 当右侧并排展示轻量书记员随行卡时，收窄用户气泡左侧留白以让出合理宽度。
+  final bool compactUserIndent;
+
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<Message>(
-      valueListenable: notifier,
-      builder: (context, m, _) {
-        final Widget child = switch (m) {
-          Message(isEvent: true) => _EventRow(message: m),
-          Message(isUser: true) => _UserBubble(message: m, room: room, compact: compact),
-          _ => _AgentCard(message: m, room: room, compact: compact),
-        };
-        return _Highlight(room: room, id: m.id, child: child);
-      },
+    return RepaintBoundary(
+      child: ValueListenableBuilder<Message>(
+        valueListenable: notifier,
+        builder: (context, m, _) {
+          final Widget child = switch (m) {
+            Message(isEvent: true) => _EventRow(message: m),
+            Message(isUser: true) => _UserBubble(
+                message: m,
+                room: room,
+                compact: compact,
+                compactIndent: compactUserIndent,
+                trailing: metaTrailing,
+              ),
+            _ => _AgentCard(message: m, room: room, compact: compact),
+          };
+          return _Highlight(room: room, id: m.id, child: child);
+        },
+      ),
     );
   }
 }
@@ -114,32 +141,41 @@ class _AgentCardState extends State<_AgentCard> {
     final m = widget.message;
     final style = memberStyle(m.authorId, name: app.nameOf(m.authorId));
     final streaming = m.isStreaming;
-    final avatarSize = widget.compact ? 30.0 : 34.0;
+    final avatarSize = widget.compact ? 26.0 : 28.0;
 
     final body = <Widget>[
       Padding(
-        padding: EdgeInsets.only(right: widget.compact ? 0 : 58),
+        padding: EdgeInsets.only(right: widget.compact ? 0 : 64, top: 3),
         child: _Header(message: m),
       ),
-      if (m.replyToId != null) ...[const SizedBox(height: 8), _Quote(room: widget.room, id: m.replyToId!)],
-      if (m.thoughts.isNotEmpty) ...[
-        const SizedBox(height: 8),
-        _Thoughts(text: m.thoughts, seconds: m.thinkingSeconds, live: streaming && m.body.isEmpty, color: style.solid),
+      if (m.replyToId != null) ...[const SizedBox(height: 6), _Quote(room: widget.room, id: m.replyToId!)],
+      if (m.processRef != null) ...[
+        const SizedBox(height: 5),
+        ProcessCard(room: widget.room, message: m),
+      ] else ...[
+        if (m.thoughts.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _Thoughts(text: m.thoughts, seconds: m.thinkingSeconds, live: streaming && m.body.isEmpty, color: style.solid),
+        ],
+        if (m.toolCalls.isNotEmpty) ...[const SizedBox(height: 8), _ToolCalls(calls: m.toolCalls, color: style.solid)],
       ],
-      if (m.toolCalls.isNotEmpty) ...[const SizedBox(height: 8), _ToolCalls(calls: m.toolCalls, color: style.solid)],
       if (m.body.isNotEmpty) ...[
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         AnimatedSize(
           duration: const Duration(milliseconds: 140),
           alignment: Alignment.topLeft,
-          child: SelectionArea(
-            child: MarkdownText(m.body, caretColor: streaming ? style.solid : null),
+          child: ClampedContent(
+            enabled: !streaming && !widget.room.fresh.contains(m.id),
+            child: SelectionArea(
+              child: MarkdownText(m.body, caretColor: streaming ? style.solid : null),
+            ),
           ),
         ),
-      ] else if (streaming && m.thoughts.isEmpty && m.toolCalls.isEmpty) ...[
+      ] else if (streaming && m.processRef == null && m.thoughts.isEmpty && m.toolCalls.isEmpty) ...[
         const SizedBox(height: 10),
         TypingDots(color: style.solid),
       ],
+      if (m.attachmentIds.isNotEmpty) ...[const SizedBox(height: 8), _AttachmentChips(roomId: m.roomId, ids: m.attachmentIds)],
       if (m.artifactIds.isNotEmpty) ...[const SizedBox(height: 10), _ArtifactChips(room: widget.room, ids: m.artifactIds)],
       if (m.state == MessageState.cancelled || m.state == MessageState.failed || m.state == MessageState.uncertain) ...[
         const SizedBox(height: 8),
@@ -152,58 +188,36 @@ class _AgentCardState extends State<_AgentCard> {
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         onLongPress: () => _showActions(context),
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: 6, horizontal: widget.compact ? 0 : 4),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          margin: const EdgeInsets.symmetric(vertical: 2),
+          padding: EdgeInsets.fromLTRB(widget.compact ? 4 : 10, 10, widget.compact ? 4 : 10, 12),
+          decoration: BoxDecoration(
+            color: _hover && !widget.compact ? c.hover.withValues(alpha: c.hover.a * 0.7) : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Stack(
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: MemberAvatar(
-                  memberId: m.authorId,
-                  size: avatarSize,
-                  status: streaming ? MemberStatus.streaming : MemberStatus.idle,
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  MemberAvatar(
+                    memberId: m.authorId,
+                    size: avatarSize,
+                    status: streaming ? MemberStatus.streaming : MemberStatus.idle,
+                    ring: streaming,
+                  ),
+                  SizedBox(width: widget.compact ? 10 : 12),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: body)),
+                  if (!widget.compact) const SizedBox(width: 20),
+                ],
               ),
-              SizedBox(width: widget.compact ? 10 : 12),
-              Expanded(
-                child: Stack(
-                  children: [
-                    AnimatedContainer(
-                      duration: Motion.medium,
-                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-                      decoration: BoxDecoration(
-                        color: c.card,
-                        borderRadius: const BorderRadius.only(
-                          topLeft: Radius.circular(6),
-                          topRight: Radius.circular(18),
-                          bottomLeft: Radius.circular(18),
-                          bottomRight: Radius.circular(18),
-                        ),
-                        border: Border.all(
-                          color: streaming ? style.solid.withValues(alpha: 0.45) : c.paneBorder,
-                        ),
-                        boxShadow: [
-                          if (streaming) BoxShadow(color: style.solid.withValues(alpha: 0.16), blurRadius: 24),
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: c.isDark ? 0.18 : 0.04),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: body),
-                    ),
-                    if (!widget.compact)
-                      Positioned(
-                        top: 5,
-                        right: 6,
-                        child: _HoverActions(visible: _hover, message: m, room: widget.room),
-                      ),
-                  ],
+              if (!widget.compact)
+                Positioned(
+                  top: -4,
+                  right: 0,
+                  child: _HoverActions(visible: _hover, message: m, room: widget.room),
                 ),
-              ),
-              if (!widget.compact) const SizedBox(width: 40),
             ],
           ),
         ),
@@ -241,6 +255,15 @@ class _AgentCardState extends State<_AgentCard> {
                     Navigator.pop(ctx);
                   },
                 ),
+                if (AppScope.read(context).capabilities.roomsFork || AppScope.read(context).isDemo)
+                  ListTile(
+                    leading: const Icon(Icons.fork_right_rounded),
+                    title: const Text('从此消息分叉新圆桌'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      unawaited(_promptForkRoom(context, widget.room, m));
+                    },
+                  ),
               ],
             ),
           ),
@@ -263,21 +286,48 @@ class _Header extends StatelessWidget {
     final member = app.member(m.authorId)?.value;
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 6,
+      spacing: 7,
       runSpacing: 4,
       children: [
-        Text(app.nameOf(m.authorId), style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: style.ink(c.isDark))),
-        if (member != null)
-          Text(member.model, style: monoStyle(context, size: 10.5, color: c.textTertiary)),
+        Tooltip(
+          message: member == null ? app.nameOf(m.authorId) : '${member.name} · ${member.model}',
+          child: Text(
+            app.nameOf(m.authorId),
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: style.ink(c.isDark)),
+          ),
+        ),
         RecipientArrow(to: m.to),
+        if (m.purpose != null && m.purpose != 'normal' && m.purpose!.isNotEmpty)
+          Tag(
+            switch (m.purpose) {
+              'decision_needed' => '待你拍板',
+              'blocker' => '阻塞项',
+              'handoff_to_user' => '交回给你',
+              _ => m.purpose!,
+            },
+            color: m.purpose == 'blocker' ? c.danger : c.warning,
+            filled: true,
+          ),
         Text(clockLabel(m.createdAt), style: TextStyle(fontSize: 11, color: c.textTertiary)),
         if (m.isStreaming)
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               TypingDots(color: style.ink(c.isDark), size: 4),
-              const SizedBox(width: 4),
-              Text(member?.status.label ?? '正在回复', style: TextStyle(fontSize: 11, color: style.ink(c.isDark))),
+              const SizedBox(width: 5),
+              if (app.member(m.authorId) case final n?)
+                ValueListenableBuilder<Member>(
+                  valueListenable: n,
+                  builder: (context, live, _) => Text(
+                    live.status == MemberStatus.idle ? '正在回复' : live.status.label,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: live.status == MemberStatus.awaitingApproval ? c.warning : style.ink(c.isDark),
+                    ),
+                  ),
+                )
+              else
+                Text('正在回复', style: TextStyle(fontSize: 11, color: style.ink(c.isDark))),
             ],
           ),
       ],
@@ -300,7 +350,7 @@ class RecipientArrow extends StatelessWidget {
         Icon(Icons.arrow_forward_rounded, size: 12, color: c.textTertiary),
         const SizedBox(width: 3),
         if (to.isEmpty)
-          Text('全群', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.textSecondary))
+          Text('全群', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: c.textSecondary))
         else
           for (var i = 0; i < to.length; i++) ...[
             if (i > 0) Text('、', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
@@ -308,7 +358,7 @@ class RecipientArrow extends StatelessWidget {
               app.nameOf(to[i]),
               style: TextStyle(
                 fontSize: 11.5,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w500,
                 color: to[i] == userId ? c.textSecondary : memberStyle(to[i]).ink(c.isDark),
               ),
             ),
@@ -342,7 +392,6 @@ class _HoverActions extends StatelessWidget {
               color: c.cardHigh,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: c.paneBorder),
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.2), blurRadius: 12)],
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -361,12 +410,63 @@ class _HoverActions extends StatelessWidget {
                   tooltip: '复制正文',
                   onTap: () => Clipboard.setData(ClipboardData(text: message.body)),
                 ),
+                if (AppScope.of(context).capabilities.roomsFork || AppScope.of(context).isDemo)
+                  IconAction(
+                    icon: Icons.fork_right_rounded,
+                    size: 26,
+                    iconSize: 15,
+                    tooltip: '从此消息分叉新圆桌',
+                    onTap: () => unawaited(_promptForkRoom(context, room, message)),
+                  ),
               ],
             ),
           ),
         ),
       ),
     );
+  }
+}
+
+Future<void> _promptForkRoom(BuildContext context, RoomController room, Message message) async {
+  final app = AppScope.read(context);
+  final curName = app.roomById(room.roomId)?.name ?? '讨论';
+  final ctrl = TextEditingController(text: '$curName（分支）');
+  final name = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('从此处分叉新圆桌'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('将复制截至此消息的公开记录、关联附件与纪要，Codex 原生会话会自动 thread/fork 到对应回合。', style: TextStyle(fontSize: 12.5)),
+          const SizedBox(height: 12),
+          TextField(
+            controller: ctrl,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: '新圆桌名称', isDense: true, border: OutlineInputBorder()),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('创建分叉圆桌')),
+      ],
+    ),
+  );
+  ctrl.dispose();
+  if (name == null || name.isEmpty || !context.mounted) return;
+  try {
+    final receipt = await app.forkRoom(room.roomId, fromMessageId: message.id, name: name);
+    if (!context.mounted) return;
+    final partial = receipt.partialMessageIds.isEmpty ? '' : '（${receipt.partialMessageIds.length} 条当时输出中的消息保留摘要）';
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text('已分叉新圆桌「$name」，复制 ${receipt.copiedMessages} 条消息$partial')),
+    );
+  } on Object catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('分叉失败：$e')));
+    }
   }
 }
 
@@ -389,30 +489,27 @@ class _Quote extends StatelessWidget {
       tooltip: '跳到原话',
       builder: (context, hi, _) => AnimatedContainer(
         duration: Motion.fast,
-        padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+        padding: const EdgeInsets.fromLTRB(10, 1, 6, 1),
         decoration: BoxDecoration(
-          color: hi ? style.solid.withValues(alpha: 0.12) : style.solid.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(10),
-          border: Border(left: BorderSide(color: style.solid, width: 2.5)),
+          color: hi ? c.hover : Colors.transparent,
+          border: Border(left: BorderSide(color: style.ink(c.isDark).withValues(alpha: 0.5), width: 2)),
         ),
         child: Row(
           children: [
-            Icon(Icons.format_quote_rounded, size: 14, color: style.solid),
-            const SizedBox(width: 6),
-            Text(app.nameOf(q.authorId), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: style.solid)),
+            Text(app.nameOf(q.authorId), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: style.ink(c.isDark))),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
                 q.body.replaceAll('\n', ' ').replaceAll(RegExp(r'[`*#>]'), ''),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: c.textSecondary),
+                style: TextStyle(fontSize: 12, color: c.textTertiary),
               ),
             ),
             AnimatedOpacity(
               duration: Motion.fast,
               opacity: hi ? 1 : 0,
-              child: Icon(Icons.north_east_rounded, size: 13, color: style.solid),
+              child: Icon(Icons.north_east_rounded, size: 13, color: c.textTertiary),
             ),
           ],
         ),
@@ -452,7 +549,7 @@ class _ThoughtsState extends State<_Thoughts> {
               Icon(Icons.psychology_alt_rounded, size: 15, color: widget.live ? widget.color : c.textTertiary),
               const SizedBox(width: 6),
               widget.live
-                  ? _Shimmer(color: widget.color, child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)))
+                  ? _Shimmer(color: widget.color, child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)))
                   : Text(label, style: TextStyle(fontSize: 12, color: hi ? c.text : c.textTertiary, fontWeight: FontWeight.w500)),
               const SizedBox(width: 2),
               if (!widget.live)
@@ -522,7 +619,9 @@ class _ShimmerState extends State<_Shimmer> with SingleTickerProviderStateMixin 
           return LinearGradient(
             begin: Alignment(x - 1, 0),
             end: Alignment(x + 1, 0),
-            colors: [widget.color.withValues(alpha: 0.55), Colors.white, widget.color.withValues(alpha: 0.55)],
+            colors: Theme.of(context).brightness == Brightness.dark
+                ? [widget.color.withValues(alpha: 0.55), Colors.white, widget.color.withValues(alpha: 0.55)]
+                : [widget.color.withValues(alpha: 0.45), Color.lerp(widget.color, Colors.black, 0.25)!, widget.color.withValues(alpha: 0.45)],
             stops: const [0.3, 0.5, 0.7],
           ).createShader(rect);
         },
@@ -533,17 +632,80 @@ class _ShimmerState extends State<_Shimmer> with SingleTickerProviderStateMixin 
   }
 }
 
-class _ToolCalls extends StatelessWidget {
+class _ToolCalls extends StatefulWidget {
   const _ToolCalls({required this.calls, required this.color});
   final List<ToolCall> calls;
   final Color color;
 
   @override
+  State<_ToolCalls> createState() => _ToolCallsState();
+}
+
+class _ToolCallsState extends State<_ToolCalls> {
+  bool _open = false;
+
+  @override
   Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [for (final t in calls) _ToolChip(call: t, color: color)],
+    final c = context.colors;
+    final calls = widget.calls;
+    final live = calls.where((t) => t.status == ToolStatus.running || t.status == ToolStatus.pending).toList();
+    final failed = calls.where((t) => t.status == ToolStatus.failed).length;
+    final rest = calls.where((t) => !live.contains(t)).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (rest.isNotEmpty)
+          Pressable(
+            onTap: () => setState(() => _open = !_open),
+            builder: (context, hi, _) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.handyman_outlined, size: 13, color: hi ? c.text : c.textTertiary),
+                const SizedBox(width: 6),
+                Text(
+                  '${rest.length} 个工具调用',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: hi ? c.text : c.textTertiary),
+                ),
+                if (failed > 0) ...[
+                  const SizedBox(width: 6),
+                  Text('· $failed 未通过', style: TextStyle(fontSize: 12, color: c.danger)),
+                ],
+                const SizedBox(width: 2),
+                AnimatedRotation(
+                  turns: _open ? 0.25 : 0,
+                  duration: Motion.medium,
+                  curve: Motion.emphasized,
+                  child: Icon(Icons.chevron_right_rounded, size: 16, color: c.textTertiary),
+                ),
+              ],
+            ),
+          ),
+        AnimatedSize(
+          duration: Motion.medium,
+          curve: Motion.emphasized,
+          alignment: Alignment.topLeft,
+          child: _open && rest.isNotEmpty
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 7),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [for (final t in rest) _ToolChip(call: t, color: widget.color)],
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+        if (live.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: rest.isEmpty ? 0 : 7),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [for (final t in live) _ToolChip(call: t, color: widget.color)],
+            ),
+          ),
+      ],
     );
   }
 }
@@ -581,13 +743,10 @@ class _ToolChip extends StatelessWidget {
         duration: Motion.medium,
         padding: const EdgeInsets.fromLTRB(8, 4, 9, 4),
         decoration: BoxDecoration(
-          color: call.status == ToolStatus.running
-              ? color.withValues(alpha: 0.1)
-              : (c.isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.035)),
+          color: call.status == ToolStatus.pending
+              ? c.warning.withValues(alpha: 0.1)
+              : (c.isDark ? Colors.white.withValues(alpha: 0.045) : Colors.black.withValues(alpha: 0.04)),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: call.status == ToolStatus.pending ? c.warning.withValues(alpha: 0.5) : c.paneBorder,
-          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -641,11 +800,10 @@ class _ArtifactChips extends StatelessWidget {
                 onTap: () => app.openArtifact(a.id),
                 builder: (context, hi, _) => AnimatedContainer(
                   duration: Motion.fast,
-                  padding: const EdgeInsets.fromLTRB(10, 7, 12, 7),
+                  padding: const EdgeInsets.fromLTRB(9, 5, 11, 5),
                   decoration: BoxDecoration(
-                    color: hi ? c.accentSoft : c.cardHigh,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: hi ? c.accent.withValues(alpha: 0.5) : c.paneBorder),
+                    color: hi ? c.hover : (c.isDark ? Colors.white.withValues(alpha: 0.045) : Colors.black.withValues(alpha: 0.04)),
+                    borderRadius: BorderRadius.circular(9),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -680,6 +838,111 @@ class _ArtifactChips extends StatelessWidget {
   }
 }
 
+class _AttachmentChips extends StatefulWidget {
+  const _AttachmentChips({required this.roomId, required this.ids, this.onBubble = false});
+  final String roomId;
+  final List<String> ids;
+  final bool onBubble;
+
+  @override
+  State<_AttachmentChips> createState() => _AttachmentChipsState();
+}
+
+class _AttachmentChipsState extends State<_AttachmentChips> {
+  static final Map<String, AttachmentMeta> _cache = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadMetas());
+  }
+
+  @override
+  void didUpdateWidget(_AttachmentChips oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ids.join(',') != widget.ids.join(',')) {
+      _loadMetas();
+    }
+  }
+
+  Future<void> _loadMetas() async {
+    if (!mounted) return;
+    final app = AppScope.read(context);
+    var changed = false;
+    for (final id in widget.ids) {
+      final key = '${widget.roomId}/$id';
+      if (_cache.containsKey(key)) continue;
+      try {
+        final meta = await app.backend.getAttachment(widget.roomId, id);
+        _cache[key] = meta;
+        changed = true;
+      } on Object {
+        // 忽略单个元数据读取失败，仍可用 ID 打开预览/下载
+      }
+    }
+    if (changed && mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final id in widget.ids)
+          Builder(builder: (context) {
+            final meta = _cache['${widget.roomId}/$id'];
+            final name = meta?.name ?? '附件 ${shortId(id, keep: 10)}';
+            final visual = fileVisualOf(name);
+            final tint = widget.onBubble ? Colors.white : visual.color(c.isDark);
+            final target = PreviewTarget.attachment(roomId: widget.roomId, attachmentId: id, title: name);
+            return Pressable(
+              onTap: () => showFilePreviewSheet(context, target),
+              tooltip: '$name · 点击预览或下载',
+              pressScale: 0.96,
+              builder: (context, hi, _) => AnimatedContainer(
+                duration: Motion.fast,
+                constraints: const BoxConstraints(maxWidth: 240),
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                decoration: BoxDecoration(
+                  color: widget.onBubble
+                      ? Colors.white.withValues(alpha: hi ? 0.24 : 0.14)
+                      : tint.withValues(alpha: hi ? 0.18 : 0.11),
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(
+                    color: widget.onBubble ? Colors.white.withValues(alpha: 0.28) : tint.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(visual.icon, size: 14, color: tint),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: widget.onBubble ? Colors.white : c.text,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Icon(Icons.visibility_outlined, size: 12.5, color: tint.withValues(alpha: 0.85)),
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+}
+
 class _StateNote extends StatelessWidget {
   const _StateNote({required this.state});
   final MessageState state;
@@ -709,10 +972,18 @@ class _StateNote extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _UserBubble extends StatelessWidget {
-  const _UserBubble({required this.message, required this.room, required this.compact});
+  const _UserBubble({
+    required this.message,
+    required this.room,
+    required this.compact,
+    this.compactIndent = false,
+    this.trailing,
+  });
   final Message message;
   final RoomController room;
   final bool compact;
+  final bool compactIndent;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -724,7 +995,7 @@ class _UserBubble extends StatelessWidget {
       padding: EdgeInsets.symmetric(vertical: 6, horizontal: compact ? 0 : 4),
       child: Row(
         children: [
-          SizedBox(width: compact ? 36 : 96),
+          SizedBox(width: compactIndent ? 8 : (compact ? 36 : 96)),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -734,10 +1005,11 @@ class _UserBubble extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (mode != null && mode != SendMode.group)
-                      Tag(mode.label, color: c.accent, filled: true),
+                      Tag(mode.label, color: c.textSecondary, filled: true),
                     if (mode == SendMode.group) Tag('仅发到群里 · 不唤醒成员', color: c.textTertiary),
                     if (mode != SendMode.group) RecipientArrow(to: m.to),
                     Text(clockLabel(m.createdAt), style: TextStyle(fontSize: 11, color: c.textTertiary)),
+                    ?trailing,
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -746,22 +1018,16 @@ class _UserBubble extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(14, 10, 14, 11),
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: c.isDark
-                          ? const [Color(0xFF3A3F8F), Color(0xFF2A2F6E)]
-                          : const [Color(0xFF6366F1), Color(0xFF5B5FEF)],
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color.lerp(c.bubble, Colors.white, 0.08)!, c.bubble],
                     ),
                     borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(18),
+                      topLeft: Radius.circular(20),
                       topRight: Radius.circular(6),
-                      bottomLeft: Radius.circular(18),
-                      bottomRight: Radius.circular(18),
+                      bottomLeft: Radius.circular(20),
+                      bottomRight: Radius.circular(20),
                     ),
-                    border: Border.all(color: Colors.white.withValues(alpha: c.isDark ? 0.08 : 0.0)),
-                    boxShadow: [
-                      BoxShadow(color: const Color(0xFF5B5FEF).withValues(alpha: c.isDark ? 0.25 : 0.25), blurRadius: 18, offset: const Offset(0, 6)),
-                    ],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -771,9 +1037,14 @@ class _UserBubble extends StatelessWidget {
                         _UserQuote(room: room, id: m.replyToId!),
                         const SizedBox(height: 6),
                       ],
-                      SelectionArea(
-                        child: Text(m.body, style: const TextStyle(fontSize: 14, height: 1.6, color: Colors.white)),
-                      ),
+                      if (m.body.isNotEmpty)
+                        SelectionArea(
+                          child: Text(m.body, style: TextStyle(fontSize: 14, height: 1.6, color: c.bubbleText)),
+                        ),
+                      if (m.attachmentIds.isNotEmpty) ...[
+                        if (m.body.isNotEmpty) const SizedBox(height: 8),
+                        _AttachmentChips(roomId: m.roomId, ids: m.attachmentIds, onBubble: true),
+                      ],
                     ],
                   ),
                 ),
@@ -841,6 +1112,8 @@ class _Deliveries extends StatelessWidget {
                 transitionBuilder: (child, a) => ScaleTransition(scale: a, child: child),
                 child: Icon(
                   switch (e.value) {
+                    DeliveryState.cancelled => Icons.cancel_outlined,
+                    DeliveryState.uncertain => Icons.help_outline_rounded,
                     DeliveryState.queued => Icons.schedule_rounded,
                     DeliveryState.delivered => Icons.done_rounded,
                     DeliveryState.working => Icons.autorenew_rounded,
@@ -892,9 +1165,8 @@ class _EventRow extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.fromLTRB(6, 4, 12, 4),
               decoration: BoxDecoration(
-                color: c.isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.04),
+                color: Colors.transparent,
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: c.paneBorder),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,

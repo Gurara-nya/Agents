@@ -28,9 +28,8 @@ class RelayBar extends StatelessWidget {
   Widget _build(BuildContext context, bool compact) {
     final task = room.task;
     final Widget strip = task != null && task.status.isLive
-        ? Padding(
+        ? KeyedSubtree(
             key: ValueKey(task.status),
-            padding: const EdgeInsets.only(bottom: 8),
             child: _Strip(room: room, task: task, compact: compact),
           )
         : const SizedBox(width: double.infinity);
@@ -40,7 +39,7 @@ class RelayBar extends StatelessWidget {
       alignment: Alignment.bottomCenter,
       child: AnimatedSwitcher(
         duration: Motion.medium,
-        transitionBuilder: (child, a) => FadeTransition(opacity: a, child: child),
+        transitionBuilder: (child, a) => SizeTransition(sizeFactor: a, alignment: Alignment.bottomCenter, child: child),
         child: strip,
       ),
     );
@@ -76,7 +75,7 @@ class _Strip extends StatelessWidget {
         },
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text),
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text),
       );
     }
 
@@ -113,21 +112,17 @@ class _Strip extends StatelessWidget {
       ),
     ];
 
-    return AnimatedContainer(
-      duration: Motion.medium,
-      padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-      decoration: BoxDecoration(
-        color: c.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: tone.withValues(alpha: 0.4)),
-        boxShadow: [BoxShadow(color: tone.withValues(alpha: 0.12), blurRadius: 20)],
-      ),
+    // 嵌在输入区顶部的一行：不再单独占一块浮动面板。
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.divider))),
       child: Row(
         children: [
           if (holder != null)
             ValueListenableBuilder<Member>(
               valueListenable: holderMember ?? ValueNotifier(_placeholder(holder)),
-              builder: (context, m, _) => MemberAvatar(memberId: holder, size: 30, status: holder == userId ? null : m.status),
+              builder: (context, m, _) => MemberAvatar(memberId: holder, size: 24, status: holder == userId ? null : m.status),
             ),
           const SizedBox(width: 10),
           Expanded(
@@ -151,7 +146,7 @@ class _Strip extends StatelessWidget {
                           curve: Motion.emphasized,
                           builder: (context, v, _) => LinearProgressIndicator(
                             value: v.clamp(0.0, 1.0),
-                            minHeight: 4,
+                            minHeight: 3,
                             backgroundColor: c.divider,
                             valueColor: AlwaysStoppedAnimation(tone),
                           ),
@@ -219,7 +214,7 @@ class _ActionButton extends StatelessWidget {
               Icon(icon, size: 15, color: fg),
               if (!compact) ...[
                 const SizedBox(width: 5),
-                Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: fg)),
+                Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: fg)),
               ],
             ],
           ),

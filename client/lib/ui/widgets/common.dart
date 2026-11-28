@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/motion.dart';
 import '../../core/theme.dart';
+import 'glass.dart';
 
 /// 可点击区域：悬停 / 键盘焦点高亮、按下回弹，Enter / 空格可触发。
 class Pressable extends StatefulWidget {
@@ -79,7 +79,14 @@ class _PressableState extends State<Pressable> {
       },
       child: w,
     );
-    if (widget.tooltip != null) w = Tooltip(message: widget.tooltip!, child: w);
+    if (widget.tooltip != null) {
+      w = Semantics(
+        button: _enabled,
+        enabled: _enabled,
+        label: widget.tooltip,
+        child: Tooltip(message: widget.tooltip!, child: w),
+      );
+    }
     return w;
   }
 }
@@ -89,11 +96,12 @@ class GlassPanel extends StatelessWidget {
   const GlassPanel({
     super.key,
     required this.child,
-    this.radius = 22,
+    this.radius = Radii.panel,
     this.padding,
     this.blur = true,
     this.color,
     this.shadow = true,
+    this.elevation = 1.0,
   });
 
   final Widget child;
@@ -102,51 +110,20 @@ class GlassPanel extends StatelessWidget {
   final bool blur;
   final Color? color;
   final bool shadow;
+  final double elevation;
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final useBlur = blur && VisualPrefs.glassOf(context);
-    final br = BorderRadius.circular(radius);
-    Widget body = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: br,
-        border: Border.all(color: c.paneBorder),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Colors.white.withValues(alpha: c.isDark ? 0.035 : 0.25),
-            Colors.white.withValues(alpha: 0),
-          ],
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: LiquidGlass(
+          radius: radius,
+          padding: padding,
+          enabled: blur,
+          tint: color,
+          shadow: shadow,
+          elevation: elevation,
+          child: child,
         ),
-      ),
-      child: padding == null ? child : Padding(padding: padding!, child: child),
-    );
-    // gradient 会覆盖 color，所以再叠一层底色。
-    body = DecoratedBox(
-      decoration: BoxDecoration(color: color ?? (useBlur ? c.pane : c.paneSolid), borderRadius: br),
-      child: body,
-    );
-    if (useBlur) {
-      body = BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26), child: body);
-    }
-    body = ClipRRect(borderRadius: br, child: body);
-    if (!shadow) return body;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: br,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: c.isDark ? 0.35 : 0.08),
-            blurRadius: 30,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
-      child: body,
-    );
-  }
+      );
 }
 
 /// 数字角标；数字变化时弹一下。
@@ -182,7 +159,7 @@ class CountBadge extends StatelessWidget {
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: small ? 10 : 10.5,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w600,
                   height: 1.1,
                 ),
               ),
@@ -222,7 +199,7 @@ class Tag extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: mono
                   ? monoStyle(context, size: 11, color: fg, weight: FontWeight.w500)
-                  : TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: fg, height: 1.3),
+                  : TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: fg, height: 1.3),
             ),
           ),
         ],

@@ -1,4 +1,5 @@
 #include "flutter_window.h"
+#include "host_controls.h"
 
 #include <dwmapi.h>
 #include <flutter/standard_method_codec.h>
@@ -18,18 +19,9 @@ namespace {
 #define DWMWA_CAPTION_COLOR 35
 #endif
 
-}  // namespace
-
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
-
-FlutterWindow::~FlutterWindow() {}
-
-void FlutterWindow::ApplyCaptionStyle(bool dark, uint32_t argb) {
-  caption_dark_ = dark;
-  caption_argb_ = argb;
-  HWND hwnd = GetHandle();
-  if (!hwnd) {
+// Dark/light caption and caption color (shared by the main and detail windows).
+void ApplyCaptionTo(HWND hwnd, bool dark, uint32_t argb) {
+  if (!hwnd || !IsWindow(hwnd)) {
     return;
   }
   const BOOL use_dark = dark ? TRUE : FALSE;
@@ -40,6 +32,52 @@ void FlutterWindow::ApplyCaptionStyle(bool dark, uint32_t argb) {
   const BYTE b = static_cast<BYTE>(argb & 0xFF);
   const COLORREF color = RGB(r, g, b);
   DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &color, sizeof(color));
+}
+
+// Reads dark / color / hwnd from the method call arguments.
+void ReadCaptionArgs(const flutter::EncodableValue* arguments, bool* dark,
+                     uint32_t* argb, HWND* hwnd) {
+  const auto* args = std::get_if<flutter::EncodableMap>(arguments);
+  if (!args) {
+    return;
+  }
+  const auto dark_it = args->find(flutter::EncodableValue("dark"));
+  if (dark_it != args->end()) {
+    if (const auto* val = std::get_if<bool>(&dark_it->second)) {
+      *dark = *val;
+    }
+  }
+  const auto color_it = args->find(flutter::EncodableValue("color"));
+  if (color_it != args->end()) {
+    if (const auto* val64 = std::get_if<int64_t>(&color_it->second)) {
+      *argb = static_cast<uint32_t>(*val64);
+    } else if (const auto* val32 = std::get_if<int32_t>(&color_it->second)) {
+      *argb = static_cast<uint32_t>(*val32);
+    }
+  }
+  if (hwnd) {
+    const auto hwnd_it = args->find(flutter::EncodableValue("hwnd"));
+    if (hwnd_it != args->end()) {
+      if (const auto* val64 = std::get_if<int64_t>(&hwnd_it->second)) {
+        *hwnd = reinterpret_cast<HWND>(static_cast<intptr_t>(*val64));
+      } else if (const auto* val32 = std::get_if<int32_t>(&hwnd_it->second)) {
+        *hwnd = reinterpret_cast<HWND>(static_cast<intptr_t>(*val32));
+      }
+    }
+  }
+}
+
+}  // namespace
+
+FlutterWindow::FlutterWindow(const flutter::DartProject& project)
+    : project_(project) {}
+
+FlutterWindow::~FlutterWindow() {}
+
+void FlutterWindow::ApplyCaptionStyle(bool dark, uint32_t argb) {
+  caption_dark_ = dark;
+  caption_argb_ = argb;
+  ApplyCaptionTo(GetHandle(), dark, argb);
 }
 
 bool FlutterWindow::OnCreate() {
@@ -72,28 +110,22 @@ bool FlutterWindow::OnCreate() {
         if (call.method_name() == "setCaption") {
           bool dark = caption_dark_;
           uint32_t argb = caption_argb_;
-          if (const auto* args =
-                  std::get_if<flutter::EncodableMap>(call.arguments())) {
-            const auto dark_it = args->find(flutter::EncodableValue("dark"));
-            if (dark_it != args->end()) {
-              if (const auto* val = std::get_if<bool>(&dark_it->second)) {
-                dark = *val;
-              }
-            }
-            const auto color_it = args->find(flutter::EncodableValue("color"));
-            if (color_it != args->end()) {
-              if (const auto* val64 = std::get_if<int64_t>(&color_it->second)) {
-                argb = static_cast<uint32_t>(*val64);
-              } else if (const auto* val32 =
-                             std::get_if<int32_t>(&color_it->second)) {
-                argb = static_cast<uint32_t>(*val32);
-              }
-            }
-          }
+          ReadCaptionArgs(call.arguments(), &dark, &argb, nullptr);
           ApplyCaptionStyle(dark, argb);
           result->Success();
           return;
         }
+        // Detail windows (experimental multi-window): style the caption by HWND.
+        if (call.method_name() == "setCaptionFor") {
+          bool dark = caption_dark_;
+          uint32_t argb = caption_argb_;
+          HWND target = nullptr;
+          ReadCaptionArgs(call.arguments(), &dark, &argb, &target);
+          ApplyCaptionTo(target, dark, argb);
+          result->Success();
+          return;
+        }
+        if (HandleHostControl(GetHandle(), call, result.get())) return;
         result->NotImplemented();
       });
 

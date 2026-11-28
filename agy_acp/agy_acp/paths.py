@@ -11,6 +11,11 @@ from urllib.parse import unquote
 _POSIX_WIN_DRIVE_RE = re.compile(r"^/([a-zA-Z]):(/.*)?$")
 
 
+def acp_file_path(path: str) -> str:
+    """ACP locations may use a POSIX slash before a Windows drive letter."""
+    return path[1:] if re.match(r"^/[A-Za-z]:[/\\]", path) else path
+
+
 def find_agy_binary(explicit_path: str | os.PathLike[str] | None = None) -> str:
     """Locate the official `agy` binary on Windows, macOS, or Linux.
 

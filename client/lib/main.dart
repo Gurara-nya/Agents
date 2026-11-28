@@ -4,14 +4,39 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'app.dart';
+import 'state/settings.dart';
+import 'ui/windows/app_windows.dart';
 
 /// 桌面端支持命令行参数：
 ///   --demo       启动后直接进入演示模式
 ///   --autoplay   配合 --demo，自动发起一次接力任务，展示流式回复、工具调用和审批
+///   --theme=light|dark|system  启动时的外观（默认深色）
+///   --host=URL   预填主机地址
+///   --layout=flow  启动时用流程视图显示聊天
+///   --single-window  关闭多窗口（工作过程改用应用内弹层）
 void main(List<String> args) {
+  enableMultiWindow(args);
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isAndroid) {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
-  runApp(AgentsApp(demo: args.contains('--demo'), autoplay: args.contains('--autoplay')));
+  final host = args.where((v)=>v.startsWith('--host=')).firstOrNull;
+  final theme = switch (args.where((v) => v.startsWith('--theme=')).firstOrNull?.substring(8)) {
+    'light' => ThemeMode.light,
+    'system' => ThemeMode.system,
+    _ => ThemeMode.dark,
+  };
+  final app = AgentsApp(
+    host: host?.substring(7),
+    demo: args.contains('--demo'),
+    autoplay: args.contains('--autoplay'),
+    themeMode: theme,
+    layout: args.contains('--layout=flow') ? ChatLayout.flow : ChatLayout.timeline,
+  );
+  // 多窗口：主窗口之外，工作过程等页面可以各开一个原生窗口。
+  if (AppWindows.instance.supported) {
+    runWidget(MultiWindowRoot(app: app));
+  } else {
+    runApp(app);
+  }
 }

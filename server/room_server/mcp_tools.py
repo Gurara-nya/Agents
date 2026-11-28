@@ -1,0 +1,427 @@
+"""Local HTTP MCP JSON-RPC router compatible with Google agy acp v1.5.18 and OpenAI codex app-server."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from .collaboration_tools import register as register_collaboration_tools
+from .write_receipts import WriteReceipts
+from .version import HOST_VERSION
+from .board_service import BoardService
+from .minutes_service import MinutesService
+from .models import BoardItemStatus, MinuteKind
+from .storage import RoomDatabase
+from .tool_activity import clean
+
+MCP_PROTOCOL_VERSION = "2025-03-26"
+
+TOOLS_CATALOG: list[dict[str, Any]] = [
+    {
+        "name": "board_get",
+        "description": "Read the current roundtable tracking board snapshot, including shared project Git state and items.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "board_upsert_item",
+        "description": "Atomically create or update a single tracking board item without overwriting other members' items.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["title", "status"],
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Existing item id to update; omit to create a new item.",
+                },
+                "title": {"type": "string"},
+                "status": {"type": "string", "enum": [s.value for s in BoardItemStatus]},
+                "ownerId": {"type": "string"},
+                "summary": {"type": "string"},
+                "priority": {"type": "integer"},
+                "artifactIds": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+    },
+    {
+        "name": "board_set_focus",
+        "description": "Set the shared goal or focused tracking item on the roundtable desk.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "goal": {"type": "string"},
+                "focusItemId": {"type": ["string", "null"]},
+            },
+        },
+    },
+    {
+        "name": "minutes_append",
+        "description": (
+            "Append your handoff/milestone brief to the roundtable minutes. "
+            "Automatically triggers the parallel lightweight Scribe on the exact same milestone timestamp."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["title", "bullets"],
+            "properties": {
+                "title": {"type": "string"},
+                "bullets": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "kind": {"type": "string", "enum": [k.value for k in MinuteKind], "default": "handoff"},
+                "milestoneId": {"type": "string"},
+                "alignedAt": {"type": "string", "description": "ISO-8601 UTC timestamp anchor."},
+                "to": {"type": "string", "description": "Next recipient member id when handing off."},
+                "refMessageIds": {"type": "array", "items": {"type": "string"}},
+                "boardItemId": {"type": "string"},
+                "gitRef": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "minutes_list",
+        "description": "Read the time-aligned dual-track minutes (participant handoff track + lightweight scribe track).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "send_message",
+        "description": "Publish a public message and address the selected roundtable members.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["to", "body"],
+            "properties": {
+                "to": {"type": "array", "items": {"type": "string"}},
+                "body": {"type": "string"},
+                "replyTo": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "artifact_publish",
+        "description": "Pin a project file reference or a real terminal tool result from your current turn on this table.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["kind", "title"],
+            "properties": {
+                "kind": {"type": "string", "enum": ["file", "tests"]},
+                "title": {"type": "string"},
+                "path": {"type": "string", "description": "Project-relative existing file for kind=file."},
+                "toolCallId": {"type": "string", "description": "Native terminal tool id for kind=tests."},
+                "boardItemId": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "get_message",
+        "description": "Read a public message from this roundtable by message ID.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {"id": {"type": "string"}},
+        },
+    },
+]
+
+
+TOOLS_CATALOG.append(
+    {
+        "name": "attachment_preview",
+        "description": "Read the preview of an attachment published on your current table.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+                "id": {"type": "string"},
+                "page": {"type": "integer", "minimum": 0},
+                "offset": {"type": "integer", "minimum": 0},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            },
+            "additionalProperties": False,
+        },
+    }
+)
+
+TOOLS_CATALOG.append(
+    {
+        "name": "workspace_get",
+        "description": "Read your assigned working directory, runtime confirmation and effective file access, plus the table roster.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    }
+)
+
+for definition in TOOLS_CATALOG:
+    definition["annotations"] = {
+        "readOnlyHint": definition["name"]
+        in {"get_message", "board_get", "minutes_list", "attachment_preview", "workspace_get"},
+        "openWorldHint": False,
+        "destructiveHint": False,
+    }
+
+
+TOOLS_CATALOG.append(
+    {
+        "name": "discussion_signal",
+        "description": "Publish this active discussion turn's explicit decision and public conclusion.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["converged", "summary"],
+            "properties": {
+                "converged": {"type": "boolean"},
+                "summary": {"type": "string"},
+                **{
+                    k: {"type": "array", "items": {"type": "string"}}
+                    for k in ("agreements", "disagreements", "openQuestions")
+                },
+            },
+        },
+    }
+)
+next(t for t in TOOLS_CATALOG if t["name"] == "board_upsert_item")["inputSchema"]["properties"][
+    "expectedVersion"
+] = {"type": "integer", "minimum": 0}
+
+
+register_collaboration_tools(TOOLS_CATALOG)
+
+
+class McpRouter:
+    """Handles MCP JSON-RPC requests authenticated via per-member Bearer tokens."""
+
+    def __init__(self, db: RoomDatabase, board: BoardService, minutes: MinutesService) -> None:
+        self.db = db
+        self.receipts = WriteReceipts(db)
+        self.board = board
+        self.minutes = minutes
+        self.scheduler = None
+
+    async def handle_jsonrpc(
+        self,
+        payload: dict[str, Any],
+        *,
+        authorization: str | None,
+    ) -> tuple[int, dict[str, Any] | None]:
+        """Return (http_status, json_body_or_None).
+
+        Compatible with agy acp v1.5.18:
+        - `server/discover` returns JSON-RPC -32601 (never HTTP 500).
+        - Notifications (no `id`) return HTTP 202 with empty body.
+        """
+        identity = self._authenticate(authorization)
+        if identity is None:
+            return 401, {"error": "Unauthorized: invalid or missing Bearer member token"}
+        room_id, member_id = identity
+
+        method = payload.get("method")
+        req_id = payload.get("id")
+        params = payload.get("params") or {}
+
+        # JSON-RPC notifications (no id) -> 202 Accepted
+        if req_id is None and isinstance(method, str) and method.startswith("notifications/"):
+            return 202, None
+
+        if method == "server/discover":
+            return 200, {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": "Method not found: server/discover"},
+            }
+
+        if method == "initialize":
+            return 200, {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "agents-roundtable-mcp", "version": HOST_VERSION},
+                },
+            }
+
+        if method == "tools/list":
+            return 200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS_CATALOG}}
+
+        if method == "tools/call":
+            tool_name = params.get("name")
+            arguments = params.get("arguments") or {}
+            try:
+                if not isinstance(arguments, dict):
+                    raise ValueError("arguments 必须是对象")
+
+                async def execute():
+                    return await self._dispatch_tool(
+                        tool_name=str(tool_name), args=arguments, room_id=room_id, member_id=member_id
+                    )
+
+                row = self.scheduler.active.get((room_id, member_id)) if self.scheduler else None
+                meta = params.get("_meta") or {}
+                native = meta.get("toolCallId") if isinstance(meta, dict) else None
+                if tool_name in (
+                    "board_upsert_item",
+                    "board_set_focus",
+                    "minutes_append",
+                    "artifact_publish",
+                    "send_message",
+                    "discussion_signal",
+                    "task_create",
+                    "task_claim",
+                    "task_update",
+                    "plan_submit",
+                    "review_comment",
+                    "handoff",
+                ) and (row or native):
+                    result_obj = await self.receipts.call(
+                        room_id,
+                        member_id,
+                        row["reply"] if row else None,
+                        tool_name,
+                        arguments,
+                        native,
+                        execute,
+                    )
+                else:
+                    result_obj = await execute()
+                return 200, {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(result_obj, ensure_ascii=False)}],
+                        "structuredContent": result_obj,
+                        "isError": False,
+                    },
+                }
+            except Exception as exc:
+                return 200, {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": f"Tool error ({clean(tool_name)[:160]}): {clean(exc)[:4096]}",
+                            }
+                        ],
+                        "isError": True,
+                        "structuredContent": {
+                            "code": getattr(exc, "code", "invalid_tool_call"),
+                            "status": getattr(exc, "status", 400),
+                            "details": getattr(exc, "details", {}),
+                        },
+                    },
+                }
+
+        return 200, {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32601, "message": f"Unknown method: {method}"},
+        }
+
+    def _authenticate(self, authorization: str | None) -> tuple[str, str] | None:
+        if not authorization or not authorization.lower().startswith("bearer "):
+            return None
+        token = authorization[7:].strip()
+        if not token:
+            return None
+        return self.db.resolve_member_token(token)
+
+    async def _dispatch_tool(
+        self,
+        *,
+        tool_name: str,
+        args: dict[str, Any],
+        room_id: str,
+        member_id: str,
+    ) -> dict[str, Any]:
+        async def invoke():
+            return await self._execute_tool(tool_name, args, room_id, member_id)
+
+        if self.scheduler:
+            return await self.scheduler.roundtable_call(room_id, member_id, tool_name, args, invoke)
+        return await invoke()
+
+    async def _execute_tool(self, tool_name, args, room_id, member_id):
+        if tool_name == "workspace_get" and self.scheduler:
+            r = self.db.get_room(room_id)
+            return dict(
+                workspace=self.scheduler.f.workspace(room_id, member_id),
+                members=[dict(id=m, name=self.scheduler.s.profiles.profile(m)["name"]) for m in r.member_ids],
+            )
+        if self.scheduler and tool_name in (
+            "task_create",
+            "task_claim",
+            "task_update",
+            "handoff",
+            "plan_submit",
+            "review_comment",
+        ):
+            return self.scheduler.collab.tool(tool_name, room_id, member_id, args)
+        if tool_name == "discussion_signal" and self.scheduler:
+            return self.scheduler.discussion_signal(room_id, member_id, args)
+        if tool_name == "board_get":
+            result = self.board.get_board(room_id).to_json()
+            if self.scheduler:
+                result["memberWorkspace"] = self.scheduler.f.workspace(room_id, member_id)
+                result["workingGit"] = self.scheduler.f.workspace_project(room_id, member_id).git.to_json()
+            return result
+
+        if tool_name == "board_upsert_item":
+            item, snap = await self.board.upsert_item(
+                room_id,
+                item_id=args.get("id"),
+                title=str(args["title"]),
+                status=str(args["status"]),
+                owner_id=args.get("ownerId", member_id),
+                summary=str(args.get("summary", "")),
+                priority=int(args.get("priority", 0)),
+                artifact_ids=args.get("artifactIds"),
+                updated_by=member_id,
+                expected_version=args.get("expectedVersion"),
+            )
+            return {"item": item.to_json(), "boardVersion": snap.version}
+
+        if tool_name == "board_set_focus":
+            kwargs: dict[str, Any] = {"actor_id": member_id, "expected_version": args.get("expectedVersion")}
+            if "goal" in args:
+                kwargs["goal"] = str(args["goal"])
+            if "focusItemId" in args:
+                kwargs["focus_item_id"] = args["focusItemId"]
+            snap = await self.board.set_focus(room_id, **kwargs)
+            return snap.to_json()
+
+        if tool_name == "minutes_append":
+            bullets = [str(b) for b in args.get("bullets", []) if str(b).strip()]
+            if not bullets:
+                raise ValueError("bullets must contain at least one item")
+            entry, scribe_entry = await self.minutes.append_participant_brief(
+                room_id=room_id,
+                author_id=member_id,
+                title=str(args["title"]),
+                bullets=bullets,
+                kind=str(args.get("kind", "handoff")),
+                milestone_id=args.get("milestoneId"),
+                aligned_at=args.get("alignedAt"),
+                to_member_id=args.get("to"),
+                ref_message_ids=[str(x) for x in args.get("refMessageIds", [])],
+                board_item_id=args.get("boardItemId"),
+                git_ref=args.get("gitRef"),
+                trigger_scribe=True,
+            )
+            return {
+                "participantEntry": entry.to_json(),
+                "scribeEntry": scribe_entry.to_json() if scribe_entry else None,
+                "alignedAt": entry.aligned_at,
+                "milestoneId": entry.milestone_id,
+            }
+
+        if tool_name == "minutes_list":
+            return {
+                "roomId": room_id,
+                "milestones": [m.to_json() for m in self.minutes.list_aligned_milestones(room_id)],
+            }
+
+        if tool_name == "attachment_preview" and self.scheduler:
+            return await self.scheduler.files.member_preview(room_id, args)
+        if tool_name == "artifact_publish" and self.scheduler:
+            return await self.scheduler.publish_artifact(room_id, member_id, args)
+        if tool_name == "send_message" and self.scheduler:
+            return self.scheduler.tool_message(room_id, member_id, args)
+        if tool_name == "get_message" and self.scheduler:
+            return self.scheduler.s.message(room_id, str(args["id"]))
+
+        raise ValueError(f"Unknown tool: {tool_name}")

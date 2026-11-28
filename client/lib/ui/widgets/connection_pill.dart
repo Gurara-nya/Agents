@@ -17,7 +17,7 @@ class ConnectionPill extends StatelessWidget {
     final c = context.colors;
     return Pressable(
       onTap: onTap,
-      tooltip: app.isDemo ? '演示模式：数据来自本地模拟' : '已经中转服务器连到 ${app.host?.name ?? '主机'}',
+      tooltip: app.isDemo ? '演示模式：数据来自本地模拟' : '已连接 ${app.host?.name ?? '主机'}',
       builder: (context, hi, _) => AnimatedContainer(
         duration: Motion.fast,
         padding: const EdgeInsets.fromLTRB(4, 3, 10, 3),
@@ -36,8 +36,8 @@ class ConnectionPill extends StatelessWidget {
                 PulseDot(color: color, size: 7),
                 if (!compact) ...[
                   Text(
-                    app.isDemo ? '演示' : (app.host?.name ?? '主机'),
-                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.textSecondary),
+                    app.isDemo ? '演示' : (app.remote?.base.host == '127.0.0.1' || app.remote?.base.host == 'localhost' ? '本机' : '主机'),
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: c.textSecondary),
                   ),
                   const SizedBox(width: 6),
                 ],
