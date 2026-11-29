@@ -6,16 +6,18 @@ import '../../core/theme.dart';
 import '../../data/backend.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
+import '../members/agent_page.dart';
+import '../members/model_tab.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
 import 'member_sheet.dart';
 import 'sheet.dart';
 
-/// 成员管理：邀请（已有角色 / 新建角色）、编辑角色档案、换工作目录、目录总览。
+/// 成员管理：邀请（已有角色 / 新建角色）、换工作目录、目录总览；成员编辑统一跳转单页成员管理。
 ///
 /// 所有操作经 [AppController] 调用宿主接口（演示模式同样可用）；ETag 冲突、需要新会话、
-/// 成员忙碌、持有写锁、目录不存在等情况都有对应提示。
+/// 成员忙碌、别名冲突、目录不存在等情况都有对应提示。
 
 /// 档案颜色候选（#RRGGBB）。
 const memberPalette = ['#6E5BF5', '#3977A9', '#26A0F0', '#2BA3B8', '#00B894', '#C08A1E', '#E8743B', '#E5486F'];
@@ -25,7 +27,7 @@ String describeMemberError(Object e) {
   if (e is! BackendException) return '$e';
   return switch (e.code) {
     'member_busy' => '成员还有进行中或排队的任务，等它结束后再操作。',
-    'workspace_locked' => '成员持有项目写锁，请先在会议桌里释放写锁。',
+    'alias_conflict' => '别名与其他成员名字或别名冲突，请更换后重试。',
     'revision_conflict' => '配置刚被其他设备修改过，已更新到最新版本，请确认后再保存一次。',
     'directory_not_found' => '目录不存在，可以在目录选择器里新建。',
     'workspace_not_registered' => '这个目录不属于任何已登记的项目，请先在主机管理里接入项目。',
@@ -429,7 +431,7 @@ class _ProfileRowState extends State<_ProfileRow> {
 class ProfileDraftController extends ChangeNotifier {
   ProfileDraftController([MemberProfile? p]) {
     load(p);
-    for (final t in [name, id, model, description, instructions]) {
+    for (final t in [name, id, model, aliases, description, instructions]) {
       t.addListener(notifyListeners);
     }
   }
@@ -437,6 +439,7 @@ class ProfileDraftController extends ChangeNotifier {
   final name = TextEditingController();
   final id = TextEditingController();
   final model = TextEditingController();
+  final aliases = TextEditingController();
   final description = TextEditingController();
   final instructions = TextEditingController();
   Vendor vendor = Vendor.openai;
@@ -445,11 +448,22 @@ class ProfileDraftController extends ChangeNotifier {
   void load(MemberProfile? p) {
     name.text = p?.name ?? '';
     model.text = p?.model ?? '';
+    aliases.text = p?.aliases.join(', ') ?? '';
     description.text = p?.description ?? '';
     instructions.text = p?.instructions ?? '';
     vendor = p?.vendor ?? Vendor.openai;
     color = p?.color;
     notifyListeners();
+  }
+
+  List<String> get parsedAliases {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final raw in aliases.text.split(RegExp(r'[,，、\n]+'))) {
+      final t = raw.trim();
+      if (t.isNotEmpty && seen.add(t)) out.add(t);
+    }
+    return out;
   }
 
   void setVendor(Vendor v) {
@@ -465,7 +479,7 @@ class ProfileDraftController extends ChangeNotifier {
   }
 
   static final _idPattern = RegExp(r'^[a-z][a-z0-9_-]{0,47}$');
-  static const _reserved = {'user', 'system', 'all', 'host', 'scribe'};
+  static const _reserved = {'user', 'system', 'all', 'host', 'scribe', 'orchestrator'};
 
   String? get idError {
     final v = id.text.trim();
@@ -490,6 +504,7 @@ class ProfileDraftController extends ChangeNotifier {
         description: description.text,
         instructions: instructions.text,
         color: color,
+        aliases: parsedAliases,
       );
 
   /// 0.8 B31：可选的自定义 ACP 运行时 ID（例如 `acp:claude-acp`）。
@@ -505,7 +520,7 @@ class ProfileDraftController extends ChangeNotifier {
 
   @override
   void dispose() {
-    for (final t in [name, id, model, description, instructions]) {
+    for (final t in [name, id, model, aliases, description, instructions]) {
       t.dispose();
     }
     super.dispose();
@@ -674,6 +689,13 @@ class _ProfileFormState extends State<ProfileForm> {
             ),
             const SizedBox(height: 12),
             _TextWell(
+              label: '别名',
+              controller: d.aliases,
+              hint: '别的叫法，例如 6.2sol、小索（逗号分隔）；能力请写在职责说明里',
+              maxLength: 240,
+            ),
+            const SizedBox(height: 12),
+            _TextWell(
               label: '每轮指令',
               controller: d.instructions,
               hint: '每次投递都会附带，例如：引用具体接口与测试结果，列出仍待核对的事项。',
@@ -801,57 +823,24 @@ class _ModelFieldState extends State<ModelField> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
-    final cat = _catalog;
-    final note = _error ??
-        (cat == null
-            ? null
-            : cat.native
-                ? '运行时目录 · ${cat.checkedAt == null ? '' : relativeLabel(cat.checkedAt!)}核对'
-                : '只列出已配置的型号；刷新可向运行时查询。模型是否可用以实际回合为准。');
-    return _TextWell(
-      label: '默认模型',
-      controller: widget.controller,
-      hint: widget.vendor == Vendor.openai ? 'gpt-6.2-sol' : 'gemini-4-carbon',
-      mono: true,
-      maxLength: 160,
-      help: note,
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          MenuAnchor(
-            alignmentOffset: const Offset(-180, 4),
-            menuChildren: [
-              if (cat == null || cat.models.isEmpty)
-                const MenuItemButton(onPressed: null, child: Text('目录为空，可直接输入'))
-              else
-                for (final m in cat.models)
-                  MenuItemButton(
-                    onPressed: () => widget.controller.text = m,
-                    leadingIcon: Icon(
-                      widget.controller.text.trim() == m ? Icons.check_rounded : Icons.memory_rounded,
-                      size: 15,
-                    ),
-                    child: Text(m, style: monoStyle(context, size: 12)),
-                  ),
-            ],
-            builder: (context, menu, _) => IconAction(
-              icon: Icons.unfold_more_rounded,
-              size: 26,
-              iconSize: 15,
-              tooltip: '从运行时目录选择',
-              onTap: () => menu.isOpen ? menu.close() : menu.open(),
-            ),
+          ModelEffortPicker(
+            vendor: widget.vendor,
+            selectedModel: widget.controller.text.trim(),
+            catalog: _catalog,
+            showEffort: false,
+            refreshingCatalog: _loading,
+            onModelChanged: (m) => widget.controller.text = m,
+            onRefreshCatalog: () => _load(refresh: true),
           ),
-          _loading
-              ? SizedBox(width: 26, height: 26, child: Center(child: _Spinner(color: c.textTertiary)))
-              : IconAction(
-                  icon: Icons.refresh_rounded,
-                  size: 26,
-                  iconSize: 15,
-                  tooltip: '向运行时查询模型目录',
-                  onTap: () => _load(refresh: true),
-                ),
+          if (_error != null) ...[
+            const SizedBox(height: 6),
+            Text(_error!, style: TextStyle(fontSize: 11.5, color: context.colors.danger)),
+          ],
         ],
       ),
     );
@@ -859,160 +848,11 @@ class _ModelFieldState extends State<ModelField> {
 }
 
 // ===========================================================================
-// 编辑角色档案
+// 编辑角色档案（统一跳转成员单页「角色」标签）
 // ===========================================================================
 
-Future<void> showProfileEditor(BuildContext context, String memberId) => showAdaptiveSheet<void>(
-      context,
-      maxWidth: 540,
-      builder: (_) => _ProfileEditor(memberId: memberId),
-    );
-
-class _ProfileEditor extends StatefulWidget {
-  const _ProfileEditor({required this.memberId});
-  final String memberId;
-
-  @override
-  State<_ProfileEditor> createState() => _ProfileEditorState();
-}
-
-class _ProfileEditorState extends State<_ProfileEditor> {
-  final _draft = ProfileDraftController();
-  MemberProfile? _base;
-  bool _busy = false;
-  String? _error;
-  String? _notice;
-
-  AppController get app => AppScope.read(context);
-
-  @override
-  void initState() {
-    super.initState();
-    _draft.addListener(_redraw);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
-  }
-
-  @override
-  void dispose() {
-    _draft.removeListener(_redraw);
-    _draft.dispose();
-    super.dispose();
-  }
-
-  void _redraw() {
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _load() async {
-    try {
-      final p = await app.fetchProfile(widget.memberId);
-      if (!mounted) return;
-      _draft.load(p);
-      setState(() => _base = p);
-    } on Object catch (e) {
-      if (mounted) setState(() => _error = describeMemberError(e));
-    }
-  }
-
-  Future<void> _save() async {
-    final base = _base;
-    if (base == null || !_draft.valid || _busy) return;
-    final patch = _draft.draft.patchFrom(base);
-    if (patch.isEmpty) {
-      Navigator.of(context).maybePop();
-      return;
-    }
-    setState(() { _busy = true; _error = null; _notice = null; });
-    try {
-      await app.updateProfile(base, patch);
-      if (mounted) Navigator.of(context).maybePop();
-    } on BackendException catch (e) {
-      if (!mounted) return;
-      if (e.conflict) {
-        // 保留正在编辑的内容，只换成最新版本作为基准；用户确认后再保存一次。
-        try {
-          final fresh = await app.fetchProfile(widget.memberId);
-          if (mounted) setState(() => _base = fresh);
-        } on Object {
-          // 读取失败时保留原基准，下次保存仍会提示冲突。
-        }
-        if (mounted) setState(() { _busy = false; _notice = describeMemberError(e); });
-        return;
-      }
-      setState(() { _busy = false; _error = describeMemberError(e); });
-    }
-  }
-
-  Future<void> _archive() async {
-    final base = _base;
-    if (base == null) return;
-    final ok = await confirmAction(
-      context,
-      title: '归档「${base.name}」？',
-      body: '归档后它不再出现在邀请列表里，历史消息和回合仍可追溯；随时可以在“已归档”里恢复。',
-      action: '归档',
-      danger: true,
-    );
-    if (!ok || !mounted) return;
-    setState(() { _busy = true; _error = null; });
-    try {
-      await app.updateProfile(base, {'archived': true});
-      if (mounted) Navigator.of(context).maybePop();
-    } on Object catch (e) {
-      if (mounted) setState(() { _busy = false; _error = describeMemberError(e); });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final base = _base;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SheetHeader(
-          title: base == null ? '编辑角色' : '编辑「${base.name}」',
-          subtitle: base == null ? null : '${base.id} · 第 ${base.revision} 版${base.builtin ? ' · 内置成员' : ''}',
-        ),
-        Flexible(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-            child: base == null
-                ? (_error != null
-                    ? ErrorNote(_error!)
-                    : const Padding(padding: EdgeInsets.symmetric(vertical: 40), child: Center(child: _Spinner())))
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      ProfileForm(controller: _draft, creating: false, profileId: base.id),
-                      if (_notice != null) ...[const SizedBox(height: 12), ErrorNote(_notice!, warning: true)],
-                      if (_error != null) ...[const SizedBox(height: 12), ErrorNote(_error!)],
-                    ],
-                  ),
-          ),
-        ),
-        _SheetFooter(
-          children: [
-            if (base != null && !base.builtin)
-              TextButton(
-                onPressed: _busy ? null : _archive,
-                style: TextButton.styleFrom(foregroundColor: c.danger),
-                child: const Text('归档角色'),
-              ),
-            const Spacer(),
-            TextButton(onPressed: () => Navigator.of(context).maybePop(), child: const Text('取消')),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: base != null && _draft.valid && !_busy ? _save : null,
-              child: _busy ? _Spinner(color: c.textTertiary) : const Text('保存'),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
+Future<void> showProfileEditor(BuildContext context, String memberId) =>
+    showAgentPage(context, memberId, initialTab: AgentPageTab.role);
 
 // ===========================================================================
 // 工作目录：选择器与换目录
@@ -1466,7 +1306,7 @@ class _WorkspaceEditorState extends State<_WorkspaceEditor> {
 // 工作目录摘要（成员详情、目录总览、换目录共用）
 // ===========================================================================
 
-/// 一个工作目录：路径、来源、与配置是否一致、写锁、可用性。
+/// 一个工作目录：路径、来源、与配置是否一致、可写状态、可用性。
 class WorkspaceSummary extends StatelessWidget {
   const WorkspaceSummary({super.key, required this.workspace, this.dense = false});
   final MemberWorkspace workspace;
@@ -1499,10 +1339,7 @@ class WorkspaceSummary extends StatelessWidget {
             WorkspaceStateTag(workspace: w),
             Tag(w.displaySource.label, color: c.textTertiary),
             if (w.readOnly) Tag('只读', color: c.textTertiary, icon: Icons.visibility_outlined),
-            if (w.writable)
-              (context.dependOnInheritedWidgetOfExactType<AppScope>()?.notifier?.sharedWrites ?? false)
-                  ? Tag('可写', color: c.success, icon: Icons.edit_outlined)
-                  : Tag('持有写锁', color: c.warning, filled: true, icon: Icons.edit_rounded),
+            if (w.writable) Tag('可写', color: c.success, icon: Icons.edit_outlined),
             if (!dense && w.assigned) Tag(w.locationLabel, color: c.textSecondary, mono: true),
           ],
         ),
@@ -1897,7 +1734,6 @@ class _TextWell extends StatefulWidget {
     this.maxLength,
     this.mono = false,
     this.autofocus = false,
-    this.trailing,
     this.onSubmitted,
   });
 
@@ -1911,7 +1747,6 @@ class _TextWell extends StatefulWidget {
   final int? maxLength;
   final bool mono;
   final bool autofocus;
-  final Widget? trailing;
   final ValueChanged<String>? onSubmitted;
 
   @override
@@ -1945,7 +1780,7 @@ class _TextWellState extends State<_TextWell> {
         if (widget.label != null) _FieldLabel(widget.label!),
         AnimatedContainer(
           duration: Motion.fast,
-          padding: EdgeInsets.fromLTRB(10, 2, widget.trailing == null ? 10 : 4, 2),
+          padding: const EdgeInsets.fromLTRB(10, 2, 10, 2),
           decoration: BoxDecoration(
             color: c.isDark ? Colors.white.withValues(alpha: 0.045) : Colors.black.withValues(alpha: 0.035),
             borderRadius: BorderRadius.circular(10),
@@ -1980,7 +1815,6 @@ class _TextWellState extends State<_TextWell> {
                   ),
                 ),
               ),
-              ?widget.trailing,
             ],
           ),
         ),
@@ -2098,676 +1932,8 @@ Future<bool> confirmAction(
 }
 
 // ===========================================================================
-// 运行设置：模型、思考强度、权限、审批策略 / Agy 模式
+// 运行设置（统一跳转成员单页「权限」标签）
 // ===========================================================================
 
-const accessLabels = {
-  'inherit': '跟随写锁',
-  'read-only': '只读',
-  'workspace-write': '可写工作区',
-  'danger-full-access': '完全访问',
-};
-const approvalLabels = {'untrusted': '不信任时询问', 'on-request': '按需询问', 'never': '从不询问'};
-const reviewerLabels = {'user': '我来审批', 'auto_review': '自动审阅'};
-const agyModeLabels = {
-  'default': '默认',
-  'accept-edits': '自动批准编辑',
-  'auto': '自动模式',
-  'plan': '只规划',
-};
-const agyModeDescriptions = {
-  'default': '写入文件与执行命令前逐项询问确认',
-  'accept-edits': '文件编辑自动批准，执行终端命令前仍询问',
-  'auto': '常规安全操作自动放行，高风险操作询问确认',
-  'plan': '仅分析与制定方案，不直接修改文件或执行写操作',
-};
-
-String accessLabel(String mode, {bool sharedWrites = false}) {
-  if (mode == 'inherit' && sharedWrites) return '默认（可写工作区）';
-  return accessLabels[mode] ?? mode;
-}
-
-/// 运行设置的一行摘要：“gemini-4-carbon · 思考 medium · 可写工作区 · 模式 自动模式 · Turbo 极速”。
-String agentSettingsLine(AgentSettings s, {bool sharedWrites = false}) => [
-      s.model,
-      if (s.reasoningEffort != null) '思考 ${s.reasoningEffort}',
-      accessLabel(s.accessMode, sharedWrites: sharedWrites),
-      if (s.vendor == Vendor.openai && s.approvalPolicy != null) approvalLabels[s.approvalPolicy] ?? s.approvalPolicy!,
-      if (s.vendor == Vendor.google && s.agyMode != null) '模式 ${agyModeLabels[s.agyMode] ?? s.agyMode}',
-      if (s.vendor == Vendor.google && (s.effectiveAgyTurbo || s.agyTurbo)) 'Turbo 极速',
-      if (s.vendor == Vendor.google && s.agentName != null && s.agentName!.isNotEmpty) 'Agent ${s.agentName}',
-    ].join(' · ');
-
-Future<void> showAgentSettingsSheet(BuildContext context, String memberId) => showAdaptiveSheet<void>(
-      context,
-      maxWidth: 580,
-      builder: (_) => _AgentSettingsEditor(memberId: memberId),
-    );
-
-class _AgentSettingsEditor extends StatefulWidget {
-  const _AgentSettingsEditor({required this.memberId});
-  final String memberId;
-
-  @override
-  State<_AgentSettingsEditor> createState() => _AgentSettingsEditorState();
-}
-
-class _AgentSettingsEditorState extends State<_AgentSettingsEditor> {
-  AgentSettings? _base;
-  ModelCatalog? _catalog;
-  AgentOptions? _options;
-  bool _loadingOptions = false;
-  bool _refreshing = false;
-  bool _busy = false;
-  String? _error;
-
-  String? _model;
-  String? _effort;
-  String _access = 'inherit';
-  String? _approval;
-  String? _reviewer;
-  String? _agyMode;
-  bool _agyTurbo = false;
-  String _planGate = 'off';
-  String _isolation = 'shared';
-  final _agentNameCtrl = TextEditingController();
-
-  AppController get app => AppScope.read(context);
-
-  @override
-  void initState() {
-    super.initState();
-    _agentNameCtrl.addListener(_onFieldChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
-  }
-
-  void _onFieldChanged() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _agentNameCtrl.removeListener(_onFieldChanged);
-    _agentNameCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final s = await app.loadAgentSettings(widget.memberId);
-      if (!mounted) return;
-      setState(() {
-        _base = s;
-        _model = s.model;
-        _effort = s.reasoningEffort;
-        _access = s.accessMode;
-        _approval = s.approvalPolicy;
-        _reviewer = s.approvalsReviewer;
-        _agyMode = s.agyMode;
-        _agyTurbo = s.agyTurbo;
-        _planGate = s.planGate;
-        _isolation = s.isolation;
-        _agentNameCtrl.text = s.agentName ?? '';
-      });
-      await Future.wait([_loadCatalog(), _loadOptions(s.model)]);
-    } on Object catch (e) {
-      if (mounted) setState(() => _error = describeMemberError(e));
-    }
-  }
-
-  Future<void> _loadCatalog({bool refresh = false}) async {
-    final s = _base;
-    if (s == null) return;
-    setState(() => _refreshing = refresh);
-    try {
-      final cat = await app.modelCatalog(s.vendor, refresh: refresh);
-      if (mounted) setState(() => _catalog = cat);
-    } on Object catch (e) {
-      if (mounted) setState(() => _error = describeMemberError(e));
-    } finally {
-      if (mounted) setState(() => _refreshing = false);
-    }
-  }
-
-  Future<void> _loadOptions(String model, {bool refresh = false}) async {
-    final s = _base;
-    if (s == null) return;
-    setState(() => _loadingOptions = true);
-    try {
-      final o = await app.agentOptions(s.vendor, model, refresh: refresh);
-      if (!mounted || model != _model) return;
-      setState(() {
-        _options = o;
-        // 换模型后不再支持的选项回到默认。
-        if (_effort != null && !o.reasoningEfforts.contains(_effort)) _effort = null;
-        if (_approval != null && o.approvalPolicies.isNotEmpty && !o.approvalPolicies.contains(_approval)) _approval = null;
-        if (_agyMode != null && o.agyModes.isNotEmpty && !o.agyModes.contains(_agyMode)) _agyMode = null;
-      });
-    } on Object catch (e) {
-      if (mounted) setState(() => _error = describeMemberError(e));
-    } finally {
-      if (mounted) setState(() => _loadingOptions = false);
-    }
-  }
-
-  Json get _patch {
-    final s = _base;
-    if (s == null) return const {};
-    final nextAgentName = _agentNameCtrl.text.trim();
-    final baseAgentName = (s.agentName ?? '').trim();
-    return {
-      if (_model != s.model) 'model': _model,
-      if (_effort != s.reasoningEffort) 'reasoningEffort': _effort,
-      if (_access != s.accessMode) 'accessMode': _access,
-      if (s.vendor == Vendor.openai && _approval != s.approvalPolicy) 'approvalPolicy': _approval,
-      if (s.vendor == Vendor.openai && _reviewer != s.approvalsReviewer) 'approvalsReviewer': _reviewer,
-      if (s.vendor == Vendor.google && _agyMode != s.agyMode) 'agyMode': _agyMode,
-      if (s.vendor == Vendor.google && _agyTurbo != s.agyTurbo) 'agyTurbo': _agyTurbo,
-      if (s.vendor == Vendor.google && nextAgentName != baseAgentName)
-        'agentName': nextAgentName.isEmpty ? null : nextAgentName,
-      if (_planGate != s.planGate) 'planGate': _planGate,
-      if (_isolation != s.isolation) 'isolation': _isolation,
-    };
-  }
-
-  Future<void> _apply() async {
-    final patch = _patch;
-    if (patch.isEmpty || _busy) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    final name = app.nameOf(widget.memberId);
-    try {
-      await app.updateAgentSettings(widget.memberId, patch);
-      if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      Navigator.of(context).maybePop();
-      messenger?.showSnackBar(SnackBar(content: Text('$name 的运行设置已应用，下一轮按新设置运行')));
-    } on BackendException catch (e) {
-      if (!mounted) return;
-      if (e.conflict) {
-        final fresh = app.agentSettingsOf(app.roomId ?? '', widget.memberId);
-        if (fresh != null) setState(() => _base = fresh);
-      }
-      final message = switch (e.code) {
-        'unsupported_setting' => '当前模型不支持这个选项${e.details['field'] == null ? '' : '（${e.details['field']}）'}。',
-        'unsupported_model' => '这个模型不在运行时目录里，刷新目录后再选。',
-        'invalid_agent_name' => 'Antigravity Agent 名称格式不正确（仅允许字母、数字及 _ . -）。',
-        _ => describeMemberError(e),
-      };
-      setState(() {
-        _busy = false;
-        _error = message;
-      });
-    } on Object catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = describeMemberError(e);
-        });
-      }
-    }
-  }
-
-  String _agyModeHint(AgentOptions o, String? mode) {
-    final key = mode ?? o.defaultAgyMode ?? 'default';
-    final detail = o.modeDetailOf(key);
-    final local = agyModeDescriptions[key];
-    if (local != null) return local;
-    if (detail?.description != null && detail!.description!.isNotEmpty) return detail.description!;
-    return '使用运行时默认权限模式';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final s = _base;
-    final o = _options;
-    final name = app.nameOf(widget.memberId);
-    final isScribe = widget.memberId == scribeId;
-    final isReadOnly = isScribe || _access == 'read-only';
-    final models = {
-      ...?_catalog?.models,
-      if (s != null) s.model,
-    }.toList();
-    final appliedSummary = s?.applied == null
-        ? null
-        : [
-            if (s!.applied!['model'] != null) '${s.applied!['model']}',
-            if (s.applied!['reasoningEffort'] != null) '思考 ${s.applied!['reasoningEffort']}',
-            if (s.applied!['agyMode'] != null) '模式 ${agyModeLabels[s.applied!['agyMode']] ?? s.applied!['agyMode']}',
-            if (s.applied!['agyTurbo'] == true) 'Turbo 开启',
-          ].join(' · ');
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SheetHeader(
-          title: '$name 的运行设置',
-          subtitle: s == null ? null : '「${app.room?.name ?? ''}」 · ${s.vendor.runtime} · 第 ${s.revision} 版',
-          leading: MemberAvatar(memberId: widget.memberId, size: 34, ring: false),
-        ),
-        Flexible(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-            child: s == null
-                ? (_error != null
-                    ? ErrorNote(_error!)
-                    : const Padding(padding: EdgeInsets.symmetric(vertical: 40), child: Center(child: _Spinner())))
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (appliedSummary != null && appliedSummary.isNotEmpty) ...[
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-                          decoration: BoxDecoration(
-                            color: c.success.withValues(alpha: c.isDark ? 0.12 : 0.08),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: c.success.withValues(alpha: 0.28)),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.check_circle_outline_rounded, size: 15, color: c.success),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '运行中实例已应用：$appliedSummary',
-                                  style: monoStyle(context, size: 11.5, color: c.text),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      _FieldLabel('模型', trailing: _catalog == null ? null : (_catalog!.native ? '运行时目录' : '只列出已配置的型号')),
-                      _Well(
-                        padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                        child: Column(
-                          children: [
-                            for (final m in models)
-                              _OptionRow(
-                                label: _catalog?.displayNameOf(m) ?? (m == o?.model ? o?.modelName : null) ?? m,
-                                subtitle: (_catalog?.displayNameOf(m) != null || (m == o?.model && o?.modelName != null && o?.modelName != m))
-                                    ? m
-                                    : null,
-                                mono: _catalog?.displayNameOf(m) == null && !(m == o?.model && o?.modelName != null && o?.modelName != m),
-                                selected: _model == m,
-                                note: m == s.model ? '当前' : null,
-                                onTap: () {
-                                  setState(() => _model = m);
-                                  _loadOptions(m);
-                                },
-                              ),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton.icon(
-                                onPressed: _refreshing
-                                    ? null
-                                    : () async {
-                                        await _loadCatalog(refresh: true);
-                                        if (_model != null) await _loadOptions(_model!, refresh: true);
-                                      },
-                                icon: _refreshing ? const _Spinner() : const Icon(Icons.refresh_rounded, size: 16),
-                                label: const Text('向运行时刷新模型与能力'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      if (_loadingOptions && o == null)
-                        const Padding(padding: EdgeInsets.all(12), child: Center(child: _Spinner()))
-                      else if (o != null) ...[
-                        if (o.reasoningEfforts.isNotEmpty) ...[
-                          _FieldLabel('思考强度', trailing: o.defaultReasoningEffort == null ? null : '默认 ${o.defaultReasoningEffort}'),
-                          _Choices(
-                            values: [null, ...o.reasoningEfforts],
-                            selected: _effort,
-                            label: (v) => v ?? '默认',
-                            onChanged: (v) => setState(() => _effort = v),
-                          ),
-                          const SizedBox(height: 14),
-                        ],
-                        _FieldLabel(
-                          '权限',
-                          trailing: app.sharedWrites
-                              ? '实际生效：${accessLabel(s.effective['accessMode'] as String? ?? 'workspace-write', sharedWrites: true)}'
-                              : (s.writeLockHeld ? '持有写锁' : '未持有写锁时按只读运行'),
-                        ),
-                        _Choices(
-                          values: o.accessModes,
-                          selected: _access,
-                          label: (v) => accessLabel(v!, sharedWrites: app.sharedWrites),
-                          onChanged: (v) => setState(() {
-                            _access = v ?? 'inherit';
-                            if (_access == 'read-only') _agyTurbo = false;
-                          }),
-                        ),
-                        if (_access == 'danger-full-access') ...[
-                          const SizedBox(height: 8),
-                          const ErrorNote('完全访问不受工作区限制，可以读写项目以外的文件并联网，只在确实需要时开启。', warning: true),
-                        ],
-                        const SizedBox(height: 14),
-                        if (!isScribe && (app.capabilities.plansGate || app.isDemo)) ...[
-                          const _FieldLabel('计划先审（Plan Gate）', trailing: '写前只读先出方案'),
-                          _Choices(
-                            values: const ['off', 'onWrite', 'always'],
-                            selected: _planGate,
-                            label: (v) => switch (v) {
-                              'onWrite' => '写操作前先审',
-                              'always' => '每轮先审',
-                              _ => '关闭',
-                            },
-                            onChanged: (v) => setState(() => _planGate = v ?? 'off'),
-                          ),
-                          const SizedBox(height: 14),
-                        ],
-                        if (!isScribe && (app.capabilities.workspacesWorktree || app.isDemo)) ...[
-                          const _FieldLabel('工作目录隔离', trailing: 'Git Worktree'),
-                          _Choices(
-                            values: const ['shared', 'worktree'],
-                            selected: _isolation,
-                            label: (v) => v == 'worktree' ? '独立 Worktree 分支' : '共享主工作区',
-                            onChanged: (v) => setState(() => _isolation = v ?? 'shared'),
-                          ),
-                          if (_isolation == 'worktree') ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              '开启后该席位将在独立 Git 分支与隔离目录中修改文件，完成后可在成员详情页预检并合并回主工作区。',
-                              style: TextStyle(fontSize: 11, color: c.textTertiary, height: 1.4),
-                            ),
-                          ],
-                          const SizedBox(height: 14),
-                        ],
-                        if (s.vendor == Vendor.openai && o.approvalPolicies.isNotEmpty) ...[
-                          const _FieldLabel('命令审批'),
-                          _Choices(
-                            values: [null, ...o.approvalPolicies],
-                            selected: _approval,
-                            label: (v) => v == null ? '默认' : approvalLabels[v] ?? v,
-                            onChanged: (v) => setState(() => _approval = v),
-                          ),
-                          if (o.approvalsReviewers.isNotEmpty) ...[
-                            const SizedBox(height: 10),
-                            _Choices(
-                              values: [null, ...o.approvalsReviewers],
-                              selected: _reviewer,
-                              label: (v) => v == null ? '审批人：默认' : reviewerLabels[v] ?? v,
-                              onChanged: (v) => setState(() => _reviewer = v),
-                            ),
-                          ],
-                          const SizedBox(height: 14),
-                        ],
-                        if (s.vendor == Vendor.google) ...[
-                          if (o.agyModes.isNotEmpty) ...[
-                            _FieldLabel(
-                              'Agy 执行模式',
-                              trailing: o.defaultAgyMode == null
-                                  ? null
-                                  : '运行时默认 ${agyModeLabels[o.defaultAgyMode] ?? o.defaultAgyMode}',
-                            ),
-                            _Choices(
-                              values: [null, ...o.agyModes],
-                              selected: _agyMode,
-                              label: (v) => v == null
-                                  ? '跟随默认'
-                                  : (agyModeLabels[v] ?? o.modeDetailOf(v)?.name ?? v),
-                              onChanged: (v) => setState(() => _agyMode = v),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(2, 6, 2, 0),
-                              child: Text(
-                                _agyModeHint(o, _agyMode),
-                                style: TextStyle(fontSize: 11.5, color: c.textTertiary, height: 1.4),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                          ],
-                          if (o.supportsTurbo || app.capabilities.agyTurbo) ...[
-                            const _FieldLabel('Turbo 极速模式', trailing: '--dangerously-skip-permissions'),
-                            AnimatedContainer(
-                              duration: Motion.fast,
-                              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-                              decoration: BoxDecoration(
-                                color: _agyTurbo && !isReadOnly
-                                    ? c.warning.withValues(alpha: c.isDark ? 0.14 : 0.09)
-                                    : c.card,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: _agyTurbo && !isReadOnly
-                                      ? c.warning.withValues(alpha: 0.45)
-                                      : c.paneBorder,
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 30,
-                                    height: 30,
-                                    decoration: BoxDecoration(
-                                      color: (_agyTurbo && !isReadOnly ? c.warning : c.accent).withValues(alpha: 0.15),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Icon(
-                                      Icons.bolt_rounded,
-                                      size: 17,
-                                      color: _agyTurbo && !isReadOnly ? c.warning : c.accent,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Text(
-                                              '自动放行全部工具与命令权限',
-                                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text),
-                                            ),
-                                            if (_agyTurbo && !isReadOnly) ...[
-                                              const SizedBox(width: 6),
-                                              Tag('已启用', color: c.warning),
-                                            ],
-                                          ],
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          isScribe
-                                              ? '轻量书记员保持只读，不支持开启 Turbo'
-                                              : isReadOnly
-                                                  ? '当前为只读权限，切换到可写工作区后可启用 Turbo'
-                                                  : '启动 Agy 时启用 --dangerously-skip-permissions，减少中途弹窗打断',
-                                          style: TextStyle(fontSize: 11, color: c.textTertiary, height: 1.35),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Switch(
-                                    value: _agyTurbo && !isReadOnly,
-                                    onChanged: isReadOnly ? null : (v) => setState(() => _agyTurbo = v),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (_agyTurbo && !isReadOnly) ...[
-                              const SizedBox(height: 8),
-                              const ErrorNote(
-                                'Turbo 模式会自动批准该成员发起的所有文件修改与终端命令请求，请在可信项目目录中开启。',
-                                warning: true,
-                              ),
-                            ],
-                            const SizedBox(height: 14),
-                          ],
-                          if (o.supportsAgentName) ...[
-                            const _FieldLabel('指定 Antigravity Agent（可选）', trailing: '--agent'),
-                            _TextWell(
-                              controller: _agentNameCtrl,
-                              hint: '留空使用默认 Agy Agent，例如 code-reviewer',
-                              mono: true,
-                            ),
-                            const SizedBox(height: 14),
-                          ],
-                          if (o.extraConfigOptions.isNotEmpty) ...[
-                            const _FieldLabel('运行时附加能力'),
-                            _Well(
-                              padding: const EdgeInsets.all(10),
-                              child: Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: [
-                                  for (final ex in o.extraConfigOptions)
-                                    Tag(
-                                      '${ex.name}: ${ex.currentValue ?? '默认'}',
-                                      color: c.textSecondary,
-                                    ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                          ],
-                        ],
-                      ],
-                      if (!app.sharedWrites && s.restrictedByWriteLock)
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 10),
-                          child: ErrorNote('要求可写，但成员没有持有项目写锁：实际按只读运行。需要写入时先在会议桌申请写锁。', warning: true),
-                        ),
-                      Text(
-                        '应用后，宿主会重启这位成员的实例并保留原生会话，下一轮按新设置运行；换模型后需要一轮完整作答来验证。',
-                        style: TextStyle(fontSize: 11.5, height: 1.5, color: c.textTertiary),
-                      ),
-                      if (_error != null) ...[const SizedBox(height: 10), ErrorNote(_error!)],
-                    ],
-                  ),
-          ),
-        ),
-        _SheetFooter(
-          children: [
-            TextButton(onPressed: () => Navigator.of(context).maybePop(), child: const Text('取消')),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: s != null && _patch.isNotEmpty && !_busy && !_loadingOptions ? _apply : null,
-              child: _busy ? _Spinner(color: c.textTertiary) : const Text('应用'),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _OptionRow extends StatelessWidget {
-  const _OptionRow({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.subtitle,
-    this.note,
-    this.mono = false,
-  });
-  final String label;
-  final String? subtitle;
-  final bool selected;
-  final VoidCallback onTap;
-  final String? note;
-  final bool mono;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Pressable(
-      onTap: onTap,
-      pressScale: 0.995,
-      builder: (context, hi, _) => AnimatedContainer(
-        duration: Motion.fast,
-        constraints: BoxConstraints(minHeight: subtitle == null ? 34 : 42),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? c.accent.withValues(alpha: c.isDark ? 0.14 : 0.09) : (hi ? c.hover : Colors.transparent),
-          borderRadius: BorderRadius.circular(9),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
-              size: 16,
-              color: selected ? c.accent : c.textTertiary,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mono
-                        ? monoStyle(context, size: 12.5, color: c.text)
-                        : TextStyle(fontSize: 13, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: c.text),
-                  ),
-                  if (subtitle != null)
-                    Text(
-                      subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: monoStyle(context, size: 10.5, color: c.textTertiary),
-                    ),
-                ],
-              ),
-            ),
-            if (note != null) Tag(note!, color: c.textTertiary),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 一组互斥选项（可包含 null 表示“默认”）。
-class _Choices extends StatelessWidget {
-  const _Choices({required this.values, required this.selected, required this.label, required this.onChanged});
-  final List<String?> values;
-  final String? selected;
-  final String Function(String? v) label;
-  final ValueChanged<String?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (final v in values)
-          Pressable(
-            onTap: () => onChanged(v),
-            pressScale: 0.95,
-            builder: (context, hi, _) {
-              final on = v == selected;
-              return AnimatedContainer(
-                duration: Motion.fast,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: on
-                      ? c.accent
-                      : (hi ? c.hover : (c.isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04))),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Text(
-                  label(v),
-                  style: TextStyle(fontSize: 12.5, fontWeight: on ? FontWeight.w600 : FontWeight.w400, color: on ? Colors.white : c.text),
-                ),
-              );
-            },
-          ),
-      ],
-    );
-  }
-}
+Future<void> showAgentSettingsSheet(BuildContext context, String memberId) =>
+    showAgentPage(context, memberId, initialTab: AgentPageTab.permission);

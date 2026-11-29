@@ -93,7 +93,12 @@ class SheetRow extends StatelessWidget {
       child: Row(
         children: [
           if (icon != null) ...[Icon(icon, size: 16, color: c.textTertiary), const SizedBox(width: 10)],
-          SizedBox(width: 96, child: Text(label, style: TextStyle(fontSize: 12.5, color: c.textSecondary))),
+          // 标签列至少 96px 保持对齐，较长的标签（如「关闭时退至系统托盘」）可放宽到 168px 再换行。
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 96, maxWidth: 168),
+            child: Text(label, style: TextStyle(fontSize: 12.5, color: c.textSecondary)),
+          ),
+          const SizedBox(width: 12),
           Expanded(child: Align(alignment: Alignment.centerRight, child: child)),
         ],
       ),

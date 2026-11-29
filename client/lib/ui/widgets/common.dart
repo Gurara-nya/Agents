@@ -621,3 +621,43 @@ class AnimatedNumber extends StatelessWidget {
     );
   }
 }
+
+/// 空状态提示。
+class EmptyHint extends StatelessWidget {
+  const EmptyHint({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 32, color: c.textTertiary),
+            const SizedBox(height: 10),
+            Text(title, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.textSecondary)),
+            if (subtitle != null && subtitle!.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                subtitle!,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: c.textTertiary, height: 1.45),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

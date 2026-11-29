@@ -116,6 +116,38 @@ void main() {
     };
     final r3 = FlowEdgeRouter.route(fromId: 'root', toId: 'bottom', rects: stacked, canvasWidth: 700, hGap: 60, vGap: 50);
     assertNoObstacleHit(r3, stacked, 'root', 'bottom');
+
+    // 4. 多端口自动分槽：扇出 3 条边按对端从左到右严格错开端口，无重叠且起止切线严格垂直。
+    final fanRects = {
+      'root': const Rect.fromLTWH(200, 20, 320, 90),
+      'left': const Rect.fromLTWH(20, 180, 220, 100),
+      'mid': const Rect.fromLTWH(260, 180, 220, 100),
+      'right': const Rect.fromLTWH(500, 180, 220, 100),
+    };
+    const fanEdges = [
+      FlowEdge('root', 'right'),
+      FlowEdge('root', 'left'),
+      FlowEdge('root', 'mid'),
+    ];
+    final ports = FlowEdgeRouter.allocatePorts(edges: fanEdges, rects: fanRects, hGap: 20);
+    expect(ports[1]!.startAnchor.dx, lessThan(ports[2]!.startAnchor.dx));
+    expect(ports[2]!.startAnchor.dx, lessThan(ports[0]!.startAnchor.dx));
+    for (var i = 0; i < fanEdges.length; i++) {
+      final routed = FlowEdgeRouter.route(
+        fromId: fanEdges[i].from,
+        toId: fanEdges[i].to,
+        rects: fanRects,
+        canvasWidth: 760,
+        hGap: 20,
+        vGap: 44,
+        port: ports[i],
+      );
+      expect(routed.segments, isNotEmpty);
+      // 起点控制点沿 startNormal（垂直向下），终点控制点沿 -endNormal（垂直向上），保证箭头严格垂直入卡。
+      expect((routed.segments.first.c1.dx - routed.segments.first.p0.dx).abs(), lessThan(0.01));
+      expect((routed.segments.last.c2.dx - routed.segments.last.p3.dx).abs(), lessThan(0.01));
+      assertNoObstacleHit(routed, fanRects, fanEdges[i].from, fanEdges[i].to);
+    }
   });
 
   testWidgets('FlowGraph 节点新增与尺寸变化时平滑过渡并干净收敛', (tester) async {
@@ -223,7 +255,7 @@ void main() {
     await _tearDownApp(tester, app);
   });
 
-  testWidgets('Agy 成员运行设置：展示人类可读模型名、4种模式说明与 Turbo 极速开关', (tester) async {
+  testWidgets('Agy 成员单页权限设置：5 档人话选择吸收 Turbo，主界面不暴露 CLI 标志', (tester) async {
     tester.view.physicalSize = const Size(1280, 880);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -248,26 +280,28 @@ void main() {
     await tester.tap(find.text('打开 Agy 设置'));
     await _pumpFor(tester, const Duration(milliseconds: 800));
 
-    expect(find.text('Gemini 4 Carbon'), findsOneWidget);
-    expect(find.text('Agy 执行模式'), findsOneWidget);
-    expect(find.text('自动批准编辑'), findsOneWidget);
-    expect(find.text('自动模式'), findsOneWidget);
-    expect(find.text('Turbo 极速模式'), findsOneWidget);
+    // 主界面展示 5 档人话权限，不暴露原始 CLI 参数
+    expect(find.text('本桌权限档位'), findsOneWidget);
+    expect(find.text('只读'), findsWidgets);
+    expect(find.text('可改项目，先问我'), findsOneWidget);
+    expect(find.text('可改项目，常用命令自动放行'), findsWidgets);
+    expect(find.text('放手做'), findsOneWidget);
+    expect(find.text('完全访问'), findsOneWidget);
+    expect(find.textContaining('--dangerously-skip-permissions'), findsNothing);
 
-    // 切换模式到“自动模式”并开启 Turbo
-    await tester.tap(find.text('自动模式'));
+    // 选择「放手做」（Agy 自动映射 Turbo）并经统一差异确认保存
+    await tester.tap(find.text('放手做'));
     await _pumpFor(tester, const Duration(milliseconds: 300));
-    await tester.ensureVisible(find.byType(Switch));
-    await tester.tap(find.byType(Switch));
-    await _pumpFor(tester, const Duration(milliseconds: 400));
-    expect(find.textContaining('--dangerously-skip-permissions'), findsWidgets);
-    expect(find.textContaining('自动批准该成员发起的所有文件修改'), findsOneWidget);
+    expect(find.text('待保存改动 1 项'), findsOneWidget);
 
-    await tester.tap(find.text('应用'));
+    await tester.tap(find.text('保存'));
+    await _pumpFor(tester, const Duration(milliseconds: 400));
+    expect(find.text('确认保存成员配置'), findsOneWidget);
+    await tester.tap(find.text('确认保存'));
     await _pumpFor(tester, const Duration(milliseconds: 800));
 
     final saved = app.agentSettingsOf(app.roomId!, 'carbon');
-    expect(saved?.agyMode, 'auto');
+    expect(saved?.effectivePermissionPreset, 'handsOff');
     expect(saved?.agyTurbo, isTrue);
     expect(saved?.effectiveAgyTurbo, isTrue);
 

@@ -48,6 +48,21 @@ class RoomController extends ChangeNotifier {
   List<CodeReview> reviews = const [];
   List<MemoryProposal> memoryProposals = const [];
 
+  /// 0.9 圆桌指挥者：本圆桌运行摘要列表、完整运行详情与审计日志缓存。
+  List<RunSummary> runs = const [];
+  String? runsNextBefore;
+  bool loadingMoreRuns = false;
+  final Map<String, OrchestratorRun> runDetails = {};
+  final Map<String, List<RunLogEntry>> runLogs = {};
+  final Map<String, int?> runLogsNextBefore = {};
+  final selectedRunId = ValueNotifier<String?>(null);
+
+  List<RunSummary> get activeRuns => runs.where((r) => r.state.isLive).toList();
+  OrchestratorRun? get selectedRun => selectedRunId.value == null ? null : runDetails[selectedRunId.value!];
+  RunSummary? get selectedRunSummary =>
+      selectedRunId.value == null ? null : runs.where((r) => r.id == selectedRunId.value).firstOrNull;
+  int get pendingOrchestratorItems => runs.fold(0, (a, b) => a + b.pendingUserItemCount);
+
   String? minutesCursor;
   int? artifactsNextOffset;
   String? pendingApprovalsCursor;
@@ -268,6 +283,8 @@ class RoomController extends ChangeNotifier {
   /// 0 表示最新一条（聊天列表倒序排布）。
   ValueNotifier<Message> newest(int index) => _messages[_order[_order.length - 1 - index]]!;
   ValueNotifier<Message>? byId(String id) => _messages[id];
+  ValueNotifier<Message>? byTurnKey(String turnKey) =>
+      _messages[turnKey] ?? _messages.values.where((n) => n.value.processRef?.turnKey == turnKey).firstOrNull;
   int newestIndexOf(String id) {
     final i = _order.indexOf(id);
     return i < 0 ? -1 : _order.length - 1 - i;
@@ -378,6 +395,11 @@ class RoomController extends ChangeNotifier {
       artifactsNextOffset = snap.artifactsNextOffset;
       pendingApprovalsCursor = snap.pendingApprovalsCursor;
       resolvedApprovalsCursor = snap.resolvedApprovalsCursor;
+      runs = snap.activeRuns;
+      runsNextBefore = snap.runsNextBefore;
+      if (runs.isNotEmpty) {
+        selectedRunId.value ??= (activeRuns.firstOrNull ?? runs.first).id;
+      }
       selectedArtifact.value ??= artifacts.isEmpty ? null : artifacts.first.id;
       _nextBefore = _order.isEmpty ? null : _order.first;
       hasMoreHistory = capabilities.messagesRounds && snap.messages.length >= 80;
@@ -391,6 +413,7 @@ class RoomController extends ChangeNotifier {
       if (capabilities.plansGate) unawaited(_loadPlans(generation));
       if (capabilities.reviews) unawaited(_loadReviews(generation));
       if (capabilities.roomsMemory) unawaited(_loadMemoryProposals(generation));
+      if (capabilities.orchestratorV1 || backend.isDemo) unawaited(_loadRuns(generation));
       if (selectedArtifact.value != null) unawaited(ensureArtifactDiff(selectedArtifact.value!));
     } on Object catch (e) {
       if (_disposed) return;
@@ -475,6 +498,231 @@ class RoomController extends ChangeNotifier {
   Future<void> refreshPlans() => _loadPlans(_loadGeneration);
   Future<void> refreshReviews() => _loadReviews(_loadGeneration);
   Future<void> refreshMemoryProposals() => _loadMemoryProposals(_loadGeneration);
+
+  Future<void> _loadRuns(int generation) async {
+    try {
+      final page = await backend.listRuns(roomId, limit: 30);
+      if (_disposed || generation != _loadGeneration) return;
+      runs = page.runs;
+      runsNextBefore = page.nextBefore;
+      final preferred = selectedRunId.value != null && runs.any((r) => r.id == selectedRunId.value)
+          ? selectedRunId.value
+          : (activeRuns.firstOrNull ?? runs.firstOrNull)?.id;
+      selectedRunId.value = preferred;
+      _notify();
+      if (preferred != null) {
+        await Future.wait([refreshRun(preferred), refreshRunLogs(preferred)]);
+      }
+      // 预加载活跃草案安排卡，便于时间线直接渲染安排卡。
+      for (final r in runs.where((e) => e.state == RunState.draft || e.state == RunState.running).take(3)) {
+        if (!runDetails.containsKey(r.id)) {
+          unawaited(refreshRun(r.id));
+        }
+      }
+    } on Object catch (e) {
+      DiagLog.record('room.listRuns', e);
+    }
+  }
+
+  Future<void> refreshRuns() => _loadRuns(_loadGeneration);
+
+  Future<void> loadMoreRuns() async {
+    if (_disposed || loadingMoreRuns || runsNextBefore == null) return;
+    loadingMoreRuns = true;
+    _notify();
+    try {
+      final page = await backend.listRuns(roomId, before: runsNextBefore, limit: 30);
+      if (_disposed) return;
+      runsNextBefore = page.nextBefore;
+      final seen = {for (final r in runs) r.id};
+      runs = [...runs, for (final r in page.runs) if (!seen.contains(r.id)) r];
+    } on Object catch (e) {
+      DiagLog.record('room.loadMoreRuns', e);
+    } finally {
+      loadingMoreRuns = false;
+      _notify();
+    }
+  }
+
+  Future<void> selectRun(String runId) async {
+    selectedRunId.value = runId;
+    _notify();
+    await Future.wait([refreshRun(runId), refreshRunLogs(runId)]);
+  }
+
+  Future<OrchestratorRun?> refreshRun(String runId) async {
+    try {
+      final full = await backend.getRun(roomId, runId);
+      if (_disposed) return full;
+      _storeRun(full);
+      return full;
+    } on Object catch (e) {
+      DiagLog.record('room.getRun:$runId', e);
+      return null;
+    }
+  }
+
+  Future<void> refreshRunLogs(String runId, {int? beforeSeq, String? kind}) async {
+    try {
+      final page = await backend.listRunLogs(roomId, runId, beforeSeq: beforeSeq, kind: kind, limit: 100);
+      if (_disposed) return;
+      if (beforeSeq == null) {
+        runLogs[runId] = page.logs;
+      } else {
+        final existing = {for (final e in runLogs[runId] ?? const <RunLogEntry>[]) e.seq};
+        runLogs[runId] = [
+          for (final e in page.logs) if (!existing.contains(e.seq)) e,
+          ...?runLogs[runId],
+        ];
+      }
+      runLogsNextBefore[runId] = page.nextBeforeSeq;
+      _notify();
+    } on Object catch (e) {
+      DiagLog.record('room.listRunLogs:$runId', e);
+    }
+  }
+
+  void _storeRun(OrchestratorRun full) {
+    runDetails[full.id] = full;
+    final sum = full.toSummary();
+    final idx = runs.indexWhere((r) => r.id == full.id);
+    if (idx >= 0) {
+      runs = [for (var i = 0; i < runs.length; i++) i == idx ? sum : runs[i]];
+    } else {
+      runs = [sum, ...runs];
+    }
+    selectedRunId.value ??= full.id;
+    _notify();
+  }
+
+  Future<OrchestratorRun> confirmRun(
+    String runId, {
+    Map<String, String>? answers,
+    List<String>? checkIds,
+    List<Json>? approvedCheckGrants,
+    WorktreeMode? worktreeMode,
+  }) async {
+    final cur = runDetails[runId] ?? await backend.getRun(roomId, runId);
+    final updated = await backend.confirmRun(
+      roomId,
+      runId,
+      etag: cur.planEtag.isNotEmpty ? cur.planEtag : cur.etag,
+      answers: answers,
+      checkIds: checkIds,
+      approvedCheckGrants: approvedCheckGrants,
+      worktreeMode: worktreeMode,
+    );
+    if (!_disposed) _storeRun(updated);
+    return updated;
+  }
+
+  Future<OrchestratorRun> pauseRun(String runId, {String? reason}) async {
+    final cur = runDetails[runId] ?? await backend.getRun(roomId, runId);
+    final updated = await backend.pauseRun(roomId, runId, etag: cur.etag, reason: reason);
+    if (!_disposed) _storeRun(updated);
+    return updated;
+  }
+
+  Future<OrchestratorRun> resumeRun(String runId) async {
+    final cur = runDetails[runId] ?? await backend.getRun(roomId, runId);
+    final updated = await backend.resumeRun(roomId, runId, etag: cur.etag);
+    if (!_disposed) _storeRun(updated);
+    return updated;
+  }
+
+  Future<OrchestratorRun> stopRun(String runId, {String? reason}) async {
+    final cur = runDetails[runId] ?? await backend.getRun(roomId, runId);
+    final updated = await backend.stopRun(roomId, runId, etag: cur.etag, reason: reason);
+    if (!_disposed) _storeRun(updated);
+    return updated;
+  }
+
+  Future<OrchestratorRun> patchRunPlan(String runId, List<PlanPatchOp> ops, {String? note}) async {
+    final cur = runDetails[runId] ?? await backend.getRun(roomId, runId);
+    final updated = await backend.patchRunPlan(roomId, runId, planEtag: cur.planEtag, ops: ops, note: note);
+    if (!_disposed) _storeRun(updated);
+    return updated;
+  }
+
+  Future<OrchestratorRun> runTaskAction(
+    String runId,
+    String taskId, {
+    required String action,
+    required int iteration,
+    int? attempt,
+    String? ownerId,
+    String? instruction,
+    String? reason,
+  }) async {
+    final cur = runDetails[runId] ?? await backend.getRun(roomId, runId);
+    final res = await backend.runTaskAction(
+      roomId,
+      runId,
+      taskId,
+      etag: cur.etag,
+      action: action,
+      iteration: iteration,
+      attempt: attempt,
+      ownerId: ownerId,
+      instruction: instruction,
+      reason: reason,
+    );
+    if (!_disposed) _storeRun(res.run);
+    return res.run;
+  }
+
+  Future<OrchestratorRun> answerRunUserItem(
+    String runId, {
+    required String userItemId,
+    String? text,
+    String? option,
+    bool? approve,
+    int? extendTurns,
+    int? extendMinutes,
+    int? extendIterations,
+  }) async {
+    final cur = runDetails[runId] ?? await backend.getRun(roomId, runId);
+    final res = await backend.answerRunUserItem(
+      roomId,
+      runId,
+      etag: cur.etag,
+      userItemId: userItemId,
+      text: text,
+      option: option,
+      approve: approve,
+      extendTurns: extendTurns,
+      extendMinutes: extendMinutes,
+      extendIterations: extendIterations,
+    );
+    if (!_disposed) _storeRun(res.run);
+    return res.run;
+  }
+
+  Future<RunWorktreeMergeReceipt> mergeRunWorktrees(
+    String runId, {
+    String action = 'preview',
+    String target = 'integration',
+    String? memberId,
+  }) async {
+    final cur = runDetails[runId] ?? await backend.getRun(roomId, runId);
+    final receipt = await backend.mergeRunWorktrees(
+      roomId,
+      runId,
+      etag: cur.etag,
+      action: action,
+      target: target,
+      memberId: memberId,
+    );
+    if (!_disposed) _storeRun(receipt.run);
+    return receipt;
+  }
+
+  Future<OrchestratorRun> syncRunToMemory(String runId, {String mode = 'propose', String? markdown}) async {
+    final cur = runDetails[runId] ?? await backend.getRun(roomId, runId);
+    final updated = await backend.syncRunToMemory(roomId, runId, etag: cur.etag, mode: mode, markdown: markdown);
+    if (!_disposed) _storeRun(updated);
+    return updated;
+  }
 
   /// 0.8 Snapshot v2：按游标续读更早纪要。
   Future<void> loadMoreMinutes() async {
@@ -917,6 +1165,33 @@ class RoomController extends ChangeNotifier {
       case HostHealthUpdated():
       case HostSettingsUpdated():
       case AcpProfileUpdated():
+        break;
+      case RunCreatedEvent(:final run):
+        final idx = runs.indexWhere((r) => r.id == run.id);
+        runs = idx >= 0
+            ? [for (var i = 0; i < runs.length; i++) i == idx ? run : runs[i]]
+            : [run, ...runs];
+        selectedRunId.value = run.id;
+        unawaited(refreshRun(run.id));
+        unawaited(refreshRunLogs(run.id));
+        _notify();
+      case RunUpdatedEvent(:final runId):
+      case RunPlanUpdatedEvent(:final runId):
+      case RunTaskUpdatedEvent(:final runId):
+      case RunChannelUpdatedEvent(:final runId):
+      case RunCheckRecordedEvent(:final runId):
+      case RunWorktreeConflictEvent(:final runId):
+      case RunUserItemUpdatedEvent(:final runId):
+        unawaited(refreshRun(runId));
+      case RunLogAppendedEvent(:final runId, :final entry):
+        final list = runLogs[runId] ?? const <RunLogEntry>[];
+        if (!list.any((e) => e.seq == entry.seq)) {
+          runLogs[runId] = [...list, entry];
+          _notify();
+        }
+      case OrchestratorHabitsUpdatedEvent():
+      case OrchestratorTemplateUpdatedEvent():
+      case OrchestratorSettingsUpdatedEvent():
       case AutomationUpdated():
       case ProactiveUpdated():
       case UsageUpdated():
@@ -1074,6 +1349,7 @@ class RoomController extends ChangeNotifier {
     String? doneWhen,
     List<String> attachmentIds = const [],
     Json? board,
+    Json? orchestrate,
   }) async {
     final req = SendMessageRequest(
       clientMessageId: newId('msg'),
@@ -1086,8 +1362,9 @@ class RoomController extends ChangeNotifier {
       doneWhen: doneWhen,
       attachmentIds: attachmentIds,
       board: board,
+      orchestrate: orchestrate,
     );
-    final wakes = mode != SendMode.group;
+    final wakes = mode != SendMode.group && mode != SendMode.orchestrate;
     final firstHop = mode.usesBudget ? recipients.take(1).toList() : recipients;
     _apply(MessageCreated(Message(
       id: req.clientMessageId,
@@ -1106,6 +1383,16 @@ class RoomController extends ChangeNotifier {
     try {
       await backend.sendMessage(req);
     } on BackendException catch (e) {
+      if (e.code == 'run_limit') {
+        final removed = _messages.remove(req.clientMessageId);
+        if (removed != null) {
+          _order.remove(req.clientMessageId);
+          removed.dispose();
+          _rebuildRounds();
+          _notify();
+        }
+        rethrow;
+      }
       final record = _messages[req.clientMessageId];
       if (record != null) {
         record.value = record.value.copyWith(state: e.status == null ? MessageState.uncertain : MessageState.failed);
@@ -1170,6 +1457,7 @@ class RoomController extends ChangeNotifier {
     replyTo.dispose();
     highlight.dispose();
     selectedArtifact.dispose();
+    selectedRunId.dispose();
     authorFilter.dispose();
     showEvents.dispose();
     foldTick.dispose();

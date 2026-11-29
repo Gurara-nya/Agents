@@ -4,7 +4,7 @@ part of 'mock_backend.dart';
 ///
 /// * 档案与工作区都带 ETag，过期的 If-Match 返回 412 revision_conflict；
 /// * 已有原生会话的成员换目录必须显式 newSession，否则 409 session_rebind_required；
-/// * 成员忙碌或持有项目写锁时，不能换目录或移出（member_busy / workspace_locked）；
+/// * 成员忙碌时，不能换目录或移出（member_busy）；
 /// * 目录不存在返回 404 directory_not_found，可先在目录选择器里新建。
 class _MockRoster {
   _MockRoster(this.b);
@@ -38,6 +38,10 @@ class _MockRoster {
       'sol': ('测试与落地：补测试、跑命令、整理结果', '每次提交都附上可复现的命令与实际输出，没跑过的不写“通过”。'),
       'carbon': ('异常路径复核：断网、并发、重复投递', '优先找边界条件；结论要有模拟或测试结果支撑。'),
     };
+    const aliasesById = {
+      'sol': ['小索'],
+      'astra': ['架构师'],
+    };
     for (final m in b._members.values.toList()) {
       final role = roles[m.id];
       profiles[m.id] = MemberProfile(
@@ -46,6 +50,7 @@ class _MockRoster {
         vendor: m.vendor,
         model: m.model,
         description: role?.$1 ?? '',
+        aliases: aliasesById[m.id] ?? const [],
         instructions: role?.$2 ?? '',
         builtin: true,
         etag: '"profile-1"',
@@ -258,11 +263,38 @@ class _MockRoster {
     }
   }
 
+  void _checkAliases(String? selfId, String name, List<String> aliases) {
+    final normSelf = <String, String>{};
+    for (final raw in [name, ...aliases]) {
+      final k = raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (k.isEmpty) continue;
+      normSelf[k] = raw.trim();
+    }
+    for (final other in profiles.values) {
+      if (other.id == selfId || other.archived) continue;
+      final taken = <String>{
+        other.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
+        for (final a in other.aliases) a.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
+      };
+      for (final entry in normSelf.entries) {
+        if (taken.contains(entry.key)) {
+          throw BackendException(
+            '别名「${entry.value}」与 ${other.name} 的名字冲突',
+            status: 409,
+            code: 'alias_conflict',
+            details: {'alias': entry.value, 'memberId': other.id, 'memberName': other.name},
+          );
+        }
+      }
+    }
+  }
+
   MemberProfile create(ProfileDraft d) {
     final body = d.toCreateJson();
     _validate(body);
+    _checkAliases(null, d.name, d.aliases);
     final id = (d.id == null || d.id!.isEmpty) ? newId('member').toLowerCase().replaceAll(RegExp('[^a-z0-9_-]'), '') : d.id!;
-    if (!_idPattern.hasMatch(id) || const {'user', 'system', 'all', 'host', 'scribe'}.contains(id)) {
+    if (!_idPattern.hasMatch(id) || const {'user', 'system', 'all', 'host', 'scribe', 'orchestrator'}.contains(id)) {
       throw const BackendException('成员 ID 应为小写字母开头的稳定标识', status: 400, code: 'invalid_member_id');
     }
     if (profiles.containsKey(id)) throw const BackendException('该成员 ID 已存在', status: 409, code: 'member_exists');
@@ -272,6 +304,7 @@ class _MockRoster {
       vendor: d.vendor,
       model: d.model.trim(),
       description: d.description.trim(),
+      aliases: [for (final a in d.aliases) if (a.trim().isNotEmpty) a.trim()],
       instructions: d.instructions.trim(),
       color: d.color,
       etag: '"profile-1"',
@@ -304,10 +337,18 @@ class _MockRoster {
         throw BackendException('先将成员从使用中的圆桌移除', status: 409, code: 'member_in_use', details: {'roomIds': rooms});
       }
     }
+    final nextAliases = patch.containsKey('aliases') && patch['aliases'] is List
+        ? [for (final a in patch['aliases'] as List) if ('$a'.trim().isNotEmpty) '$a'.trim()]
+        : p.aliases;
+    final nextName = (patch['name'] as String?)?.trim() ?? p.name;
+    if (patch['archived'] != true) {
+      _checkAliases(id, nextName, nextAliases);
+    }
     final next = p.copyWith(
-      name: (patch['name'] as String?)?.trim(),
+      name: nextName,
       model: (patch['model'] as String?)?.trim(),
       description: (patch['description'] as String?)?.trim(),
+      aliases: nextAliases,
       instructions: patch.containsKey('instructions') ? (patch['instructions'] as String).trim() : p.instructions,
       color: patch.containsKey('color') ? patch['color'] : p.color,
       archived: patch['archived'] as bool?,
@@ -315,6 +356,7 @@ class _MockRoster {
     final changed = next.name != p.name ||
         next.model != p.model ||
         next.description != p.description ||
+        next.aliases.join('\u0000') != p.aliases.join('\u0000') ||
         next.instructions != p.instructions ||
         next.color != p.color ||
         next.archived != p.archived;
@@ -323,6 +365,17 @@ class _MockRoster {
     profiles[id] = saved;
     final m = b._members[id];
     if (m != null) b._members[id] = m.withProfile(saved);
+    // 角色默认模型更新后，推进所有跟随默认的席位 revision。
+    if (next.model != p.model) {
+      for (final roomId in b._rooms.keys) {
+        final key = '$roomId/$id';
+        final cur = _settings[key];
+        if (cur == null || !cur.$2.containsKey('_seatModel')) {
+          final rev = (cur?.$1 ?? 1) + 1;
+          _settings[key] = (rev, cur?.$2 ?? Map<String, Object?>.from(MockBackend._settingsFor(id)));
+        }
+      }
+    }
     b._emit(MemberProfileChanged(memberId: id, revision: saved.revision, archived: saved.archived, profile: saved.copyWith(instructions: null)));
     return saved;
   }
@@ -539,7 +592,7 @@ class _MockRoster {
     if (!known.contains(model)) {
       throw const BackendException('模型不在运行时目录中', status: 400, code: 'unsupported_model');
     }
-    return v == Vendor.openai
+    final base = v == Vendor.openai
         ? AgentOptions(
             vendor: v,
             model: model,
@@ -568,17 +621,41 @@ class _MockRoster {
             supportsAgentName: true,
             supportsTurbo: true,
           );
+    return AgentOptions(
+      vendor: base.vendor,
+      model: base.model,
+      modelName: base.modelName,
+      reasoningEfforts: base.reasoningEfforts,
+      defaultReasoningEffort: base.defaultReasoningEffort,
+      agyModes: base.agyModes,
+      defaultAgyMode: base.defaultAgyMode,
+      agyModeDetails: base.agyModeDetails,
+      accessModes: base.accessModes,
+      approvalPolicies: base.approvalPolicies,
+      approvalsReviewers: base.approvalsReviewers,
+      supportsAgentName: base.supportsAgentName,
+      supportsTurbo: base.supportsTurbo,
+      permissionPresets: PermissionPresetOption.fallbackFor(base),
+    );
   }
 
   AgentSettings settings(String roomId, String mid) {
     _room(roomId);
     final m = b._members[mid];
-    final vendor = profiles[mid]?.vendor ?? m?.vendor ?? Vendor.openai;
-    final (rev, overrides) = _settings['$roomId/$mid'] ?? (1, MockBackend._settingsFor(mid));
-    final model = m?.model ?? profiles[mid]?.model ?? '';
+    final profile = profiles[mid];
+    final vendor = profile?.vendor ?? m?.vendor ?? Vendor.openai;
+    final (rev, rawOverrides) = _settings['$roomId/$mid'] ?? (1, Map<String, Object?>.from(MockBackend._settingsFor(mid)));
+    final seatModel = rawOverrides['_seatModel'] as String?;
+    final profileModel = profile?.model ?? m?.model ?? '';
+    final effectiveModel = (seatModel != null && seatModel.isNotEmpty) ? seatModel : profileModel;
+    final modelSource = (seatModel != null && seatModel.isNotEmpty) ? 'seat' : 'profile';
     final writable = mid != scribeId;
+    final cleanOverrides = {
+      for (final e in rawOverrides.entries)
+        if (!e.key.startsWith('_')) e.key: e.value,
+    };
     final requested = <String, Object?>{
-      'model': model,
+      'model': effectiveModel,
       'reasoningEffort': null,
       'accessMode': 'inherit',
       'approvalPolicy': null,
@@ -586,13 +663,72 @@ class _MockRoster {
       'agyMode': null,
       'agyTurbo': false,
       'agentName': null,
-      ...overrides,
+      ...cleanOverrides,
     };
-    var access = requested['accessMode'] as String;
+    var access = requested['accessMode'] as String? ?? 'inherit';
     access = writable ? (access == 'inherit' ? 'workspace-write' : access) : 'read-only';
     final canWrite = access != 'read-only';
     final effectiveTurbo = vendor == Vendor.google && canWrite && requested['agyTurbo'] == true;
     final effectiveAgyMode = canWrite ? (requested['agyMode'] ?? 'default') : 'plan';
+    final effectiveMap = <String, Object?>{
+      'model': effectiveModel,
+      'reasoningEffort': requested['reasoningEffort'],
+      'accessMode': access,
+      'planGate': requested['planGate'] ?? 'off',
+      'isolation': requested['isolation'] ?? 'shared',
+      if (vendor == Vendor.openai) 'approvalPolicy': canWrite ? (requested['approvalPolicy'] ?? 'untrusted') : 'never',
+      if (vendor == Vendor.openai) 'approvalsReviewer': requested['approvalsReviewer'] ?? 'user',
+      if (vendor == Vendor.google) ...{
+        'agyMode': effectiveAgyMode,
+        'agyTurbo': effectiveTurbo,
+        'agentName': requested['agentName'],
+      },
+    };
+    final preset = (requested['permissionPreset'] as String?) ??
+        AgentSettings(
+          roomId: roomId,
+          memberId: mid,
+          vendor: vendor,
+          requested: requested,
+          effective: effectiveMap,
+        ).inferPermissionPreset();
+
+    final ws = workspace(roomId, mid);
+    final scopeText = switch (access) {
+      'read-only' => '只读：${ws.relativePath.isEmpty ? ws.projectName : ws.relativePath}',
+      'danger-full-access' => '完全访问：可访问工作区及系统环境',
+      _ => '可改：${ws.relativePath.isEmpty ? ws.projectName : ws.relativePath}',
+    };
+    final policyText = switch (preset) {
+      'readOnly' => '只读模式，不能修改文件或执行写命令',
+      'askFirst' => '触发宿主审批的命令和改动都会先询问你',
+      'handsOff' => '目录内自动执行，不逐项弹出审批询问',
+      'fullAccess' => '高风险完全访问模式，重要动作会先询问',
+      _ => '命令和改动触发审批时按宿主规则处理，未命中时询问你',
+    };
+    final restrictions = <PermissionRestriction>[
+      const PermissionRestriction(source: 'hostGuard', text: '进入宿主审批的操作须通过路径与 Git 安全守卫'),
+      if (mid == scribeId) const PermissionRestriction(source: 'scribe', text: '书记员固定只读，仅维护双轨纪要'),
+      if ((effectiveMap['planGate'] as String? ?? 'off') != 'off')
+        const PermissionRestriction(source: 'planGate', text: '已开启计划先审，动工前需先经你批准'),
+    ];
+    for (final run in b._orch.runsByRoom[roomId] ?? const <OrchestratorRun>[]) {
+      if (!run.state.isLive) continue;
+      final activeReadOnly = run.observeOnly ||
+          (run.plan?.tasks.any((t) =>
+                  t.owner == mid &&
+                  t.access == 'read-only' &&
+                  run.tasks.any((tr) => tr.taskId == t.id && (tr.state == OrchTaskState.working || tr.state == OrchTaskState.planned))) ??
+              false);
+      if (activeReadOnly) {
+        restrictions.add(PermissionRestriction(
+          source: 'orchestratorTask',
+          text: '当前任务由指挥运行「${run.title}」限制为只读',
+        ));
+        break;
+      }
+    }
+
     return AgentSettings(
       roomId: roomId,
       memberId: mid,
@@ -600,28 +736,33 @@ class _MockRoster {
       revision: rev,
       etag: '"settings-$rev"',
       requested: requested,
-      effective: {
-        'model': model,
-        'reasoningEffort': requested['reasoningEffort'],
-        'accessMode': access,
-        'planGate': requested['planGate'] ?? 'off',
-        'isolation': requested['isolation'] ?? 'shared',
-        if (vendor == Vendor.openai) 'approvalPolicy': canWrite ? (requested['approvalPolicy'] ?? 'untrusted') : 'never',
-        if (vendor == Vendor.google) ...{
-          'agyMode': effectiveAgyMode,
-          'agyTurbo': effectiveTurbo,
-          'agentName': requested['agentName'],
-        },
-      },
+      effective: effectiveMap,
       applied: vendor == Vendor.google
           ? {
-              'model': model,
+              'model': effectiveModel,
               'reasoningEffort': requested['reasoningEffort'] ?? 'medium',
               'agyMode': effectiveAgyMode,
               'agyTurbo': effectiveTurbo,
               'skipPermissionsFlag': effectiveTurbo,
             }
-          : null,
+          : {
+              'model': effectiveModel,
+              'reasoningEffort': requested['reasoningEffort'] ?? 'medium',
+              'accessMode': access,
+              'approvalPolicy': effectiveMap['approvalPolicy'],
+            },
+      modelInfo: SeatModelInfo(
+        value: effectiveModel,
+        source: modelSource,
+        profileDefault: profileModel,
+        verified: m?.modelVerified ?? false,
+      ),
+      permission: PermissionInfo(
+        preset: preset,
+        summary: [scopeText, policyText],
+        effective: effectiveMap,
+        restrictions: restrictions,
+      ),
       writeLockHeld: false,
       restrictedByWriteLock: false,
     );
@@ -636,6 +777,7 @@ class _MockRoster {
     final allowed = {
       'model',
       'reasoningEffort',
+      'permissionPreset',
       'accessMode',
       'planGate',
       'isolation',
@@ -646,16 +788,59 @@ class _MockRoster {
     if (patch.isEmpty || patch.keys.any((k) => !allowed.contains(k))) {
       throw const BackendException('设置字段不适用于此运行时', status: 400, code: 'unsupported_setting');
     }
-    final requested = {...cur.requested, ...patch};
-    if (requested['agyTurbo'] != null && requested['agyTurbo'] is! bool) {
+    if (patch.containsKey('permissionPreset') &&
+        patch.keys.any((k) => const {'accessMode', 'approvalPolicy', 'agyMode', 'agyTurbo'}.contains(k))) {
+      throw const BackendException('permissionPreset 不可与旧原生权限字段混用', status: 400, code: 'unsupported_setting');
+    }
+
+    final (_, prevRaw) = _settings['$roomId/$mid'] ?? (1, Map<String, Object?>.from(MockBackend._settingsFor(mid)));
+    final nextRaw = Map<String, Object?>.from(prevRaw);
+
+    String nextModel = cur.model;
+    if (patch.containsKey('model')) {
+      final mv = patch['model'];
+      if (mv == null) {
+        nextRaw.remove('_seatModel');
+        nextModel = profiles[mid]?.model ?? cur.profileDefaultModel;
+      } else if (mv is String && mv.trim().isNotEmpty) {
+        nextRaw['_seatModel'] = mv.trim();
+        nextModel = mv.trim();
+      } else {
+        throw const BackendException('模型值无效', status: 400, code: 'unsupported_setting');
+      }
+    }
+
+    if (patch.containsKey('permissionPreset')) {
+      final preset = patch['permissionPreset'] as String? ?? '';
+      if (!const {'readOnly', 'askFirst', 'autoRules', 'handsOff', 'fullAccess'}.contains(preset)) {
+        throw const BackendException('未知的权限档位', status: 400, code: 'unsupported_setting');
+      }
+      if (mid == scribeId && preset != 'readOnly') {
+        throw const BackendException('书记员使用只读工作目录', status: 400, code: 'scribe_read_only');
+      }
+      nextRaw['permissionPreset'] = preset;
+      nextRaw.addAll(AgentSettings.legacyPatchForPreset(preset, cur.vendor));
+    }
+
+    for (final entry in patch.entries) {
+      if (entry.key == 'model' || entry.key == 'permissionPreset') continue;
+      if (entry.value == null) {
+        nextRaw.remove(entry.key);
+      } else {
+        nextRaw[entry.key] = entry.value;
+      }
+    }
+
+    if (nextRaw['agyTurbo'] != null && nextRaw['agyTurbo'] is! bool) {
       throw const BackendException('agyTurbo 必须为布尔值', status: 400, code: 'unsupported_setting');
     }
-    if (mid == scribeId && requested['agyTurbo'] == true) {
+    if (mid == scribeId && nextRaw['agyTurbo'] == true) {
       throw const BackendException('书记员使用只读工作目录', status: 400, code: 'scribe_read_only');
     }
-    final model = requested['model'] as String? ?? cur.model;
-    if (model != cur.model && !patch.containsKey('reasoningEffort')) requested['reasoningEffort'] = null;
-    final opt = options(cur.vendor, model);
+    if (nextModel != cur.model && !patch.containsKey('reasoningEffort')) {
+      nextRaw.remove('reasoningEffort');
+    }
+    final opt = options(cur.vendor, nextModel);
     for (final (field, choices) in [
       ('reasoningEffort', opt.reasoningEfforts),
       ('accessMode', opt.accessModes),
@@ -663,19 +848,15 @@ class _MockRoster {
       ('approvalsReviewer', opt.approvalsReviewers),
       ('agyMode', opt.agyModes),
     ]) {
-      final v = requested[field];
-      if ((field == 'accessMode' || v != null) && !choices.contains(v)) {
+      final v = nextRaw[field];
+      if (v != null && !choices.contains(v)) {
         throw BackendException('当前模型不支持此选项', status: 400, code: 'unsupported_setting', details: {'field': field, 'choices': choices});
       }
     }
-    final overrides = {
-      for (final e in requested.entries)
-        if (e.key != 'model' && e.value != null) e.key: e.value,
-    };
-    _settings['$roomId/$mid'] = (cur.revision + 1, overrides);
+    _settings['$roomId/$mid'] = (cur.revision + 1, nextRaw);
     final m = b._members[mid];
-    if (m != null && model != m.model) {
-      b._members[mid] = m.copyWith(model: model, modelVerified: false);
+    if (m != null && nextModel != m.model) {
+      b._members[mid] = m.copyWith(model: nextModel, modelVerified: false);
       b._emit(MemberChanged(b._members[mid]!));
     }
     final next = settings(roomId, mid);

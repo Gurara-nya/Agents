@@ -142,6 +142,7 @@ class AttentionCounts {
     this.plans = 0,
     this.reviews = 0,
     this.memoryProposals = 0,
+    this.orchestrator = 0,
   });
 
   final int total;
@@ -151,6 +152,7 @@ class AttentionCounts {
   final int plans;
   final int reviews;
   final int memoryProposals;
+  final int orchestrator;
 
   factory AttentionCounts.fromJson(Json j) => AttentionCounts(
         total: (j['total'] as num?)?.toInt() ?? 0,
@@ -160,6 +162,7 @@ class AttentionCounts {
         plans: (j['plans'] as num?)?.toInt() ?? 0,
         reviews: (j['reviews'] as num?)?.toInt() ?? 0,
         memoryProposals: (j['memoryProposals'] as num?)?.toInt() ?? 0,
+        orchestrator: (j['orchestrator'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -177,12 +180,15 @@ class AttentionItem {
     this.questionId,
     this.sourceId,
     this.source,
+    this.runId,
+    this.userItemId,
+    this.blocking = false,
     this.createdAt,
   });
 
   final String id;
 
-  /// approval / question / plan / review / memoryProposal / blocker / failed / uncertain / gate / scribe ...
+  /// approval / question / plan / review / memoryProposal / blocker / failed / uncertain / gate / scribe / orchestrator ...
   final String kind;
   final String roomId;
   final String title;
@@ -193,10 +199,14 @@ class AttentionItem {
   final String? questionId;
   final String? sourceId;
   final String? source;
+  final String? runId;
+  final String? userItemId;
+  final bool blocking;
   final DateTime? createdAt;
 
-  /// 审批、提问、计划、记忆提案必须明确决策，不能直接 ack。
+  /// 审批、提问、计划、记忆提案或 blocking=true 的指挥裁决项必须明确决策，不能直接 ack。
   bool get requiresDecision =>
+      blocking ||
       kind == 'approval' ||
       kind == 'question' ||
       kind == 'plan' ||
@@ -216,6 +226,9 @@ class AttentionItem {
         questionId: j['questionId'] as String?,
         sourceId: j['sourceId'] as String?,
         source: j['source'] as String?,
+        runId: j['runId'] as String?,
+        userItemId: j['userItemId'] as String?,
+        blocking: j['blocking'] as bool? ?? false,
         createdAt: _optTime(j['createdAt']),
       );
 }
@@ -748,6 +761,7 @@ class HostSettingsDoc {
     this.scribeBatchSeconds = 12,
     this.retentionDays = 0,
     this.retentionTurns = 0,
+    this.orchestrator,
     this.revision = 1,
     this.etag = '',
   });
@@ -760,6 +774,7 @@ class HostSettingsDoc {
   final int scribeBatchSeconds;
   final int retentionDays;
   final int retentionTurns;
+  final OrchestratorConfig? orchestrator;
   final int revision;
   final String etag;
 
@@ -772,6 +787,9 @@ class HostSettingsDoc {
         scribeBatchSeconds: (j['scribeBatchSeconds'] as num?)?.toInt() ?? 12,
         retentionDays: (j['retentionDays'] as num?)?.toInt() ?? 0,
         retentionTurns: (j['retentionTurns'] as num?)?.toInt() ?? 0,
+        orchestrator: j['orchestrator'] is Map
+            ? OrchestratorConfig.fromJson((j['orchestrator'] as Map).cast<String, Object?>())
+            : null,
         revision: (j['revision'] as num?)?.toInt() ?? 1,
         etag: j['etag'] as String? ?? '',
       );
@@ -849,12 +867,14 @@ class UsageGroup {
 class UsageReport {
   const UsageReport({
     this.groups = const [],
+    this.byRun = const [],
     this.limitsStatus = 'unavailable',
     this.rateLimits,
     this.checkedAt,
   });
 
   final List<UsageGroup> groups;
+  final List<Json> byRun;
   final String limitsStatus;
   final Json? rateLimits;
   final DateTime? checkedAt;
@@ -865,6 +885,7 @@ class UsageReport {
 
   factory UsageReport.fromJson(Json j) => UsageReport(
         groups: _mapList(j['groups']).map(UsageGroup.fromJson).toList(),
+        byRun: _mapList(j['byRun']),
         limitsStatus: j['limitsStatus'] as String? ?? 'unavailable',
         rateLimits: (j['rateLimits'] as Map?)?.cast<String, Object?>(),
         checkedAt: _optTime(j['checkedAt']),

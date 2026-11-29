@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:agents_client/core/theme.dart';
+import 'package:agents_client/core/version.dart';
 import 'package:agents_client/data/backend.dart';
 import 'package:agents_client/data/events.dart';
 import 'package:agents_client/data/mock_backend.dart';
@@ -291,7 +292,7 @@ void main() {
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 80));
       }
-      expect(find.text('Agents 0.3.0'), findsOneWidget);
+      expect(find.text('Agents $kClientVersion'), findsOneWidget);
       expect(find.text('主机健康与后台队列'), findsOneWidget);
       expect(find.text('用量'), findsOneWidget);
       expect(find.text('ACP/自动'), findsOneWidget);

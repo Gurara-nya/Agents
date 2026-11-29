@@ -1,8 +1,11 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/motion.dart';
 import '../../core/theme.dart';
+import '../../core/version.dart';
 import '../../state/app_controller.dart';
 import '../../state/settings.dart';
 import '../widgets/common.dart';
@@ -71,7 +74,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
               Text('设置', style: context.textStyles.titleLarge),
               const SizedBox(width: 12),
               Text(
-                'Agents 0.3.0',
+                'Agents $kClientVersion',
                 style: monoStyle(context, size: 11, color: c.textTertiary),
               ),
               const Spacer(),
@@ -154,16 +157,17 @@ class _GeneralTab extends StatelessWidget {
           ),
         ),
         SheetRow(
-          label: '聊天视图',
+          label: '默认视图',
           icon: Icons.account_tree_outlined,
           child: SizedBox(
-            width: 220,
+            width: 260,
             child: SegmentedPill<ChatLayout>(
-              values: const [ChatLayout.timeline, ChatLayout.flow],
+              values: const [ChatLayout.timeline, ChatLayout.flow, ChatLayout.orchestrator],
               selected: s.chatLayout,
               label: (l) => switch (l) {
-                ChatLayout.timeline => '对话视图',
-                ChatLayout.flow => '流程视图',
+                ChatLayout.timeline => '时间线',
+                ChatLayout.flow => '回合流程',
+                ChatLayout.orchestrator => '指挥台',
               },
               onChanged: (l) => s.update((x) => x.chatLayout = l),
               height: 32,
@@ -196,6 +200,48 @@ class _GeneralTab extends StatelessWidget {
             onChanged: (v) => s.update((x) => x.autocompleteAnimations = v),
           ),
         ),
+        if (Platform.isWindows) ...[
+          const SizedBox(height: 12),
+          const SectionLabel('窗口与系统托盘'),
+          SheetRow(
+            label: '关闭时退至系统托盘',
+            icon: Icons.move_to_inbox_outlined,
+            child: Switch(
+              value: s.closeToTray,
+              onChanged: (v) => s.update((x) => x.closeToTray = v),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              '开启后点击右上角关闭按钮会最小化到 Windows 系统托盘并保持后台连接；左键托盘图标恢复窗口，右键可完全退出。',
+              style: TextStyle(fontSize: 11.5, color: context.colors.textTertiary, height: 1.45),
+            ),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.of(context).maybePop();
+                  const MethodChannel('agents/window').invokeMethod<void>('hideToTray').catchError((Object _) {});
+                },
+                icon: const Icon(Icons.picture_in_picture_alt_outlined, size: 15),
+                label: const Text('立即隐藏到托盘'),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: context.colors.danger),
+                onPressed: () async {
+                  await s.flush();
+                  const MethodChannel('agents/window').invokeMethod<void>('quitApp').catchError((Object _) {});
+                },
+                icon: const Icon(Icons.power_settings_new_rounded, size: 16),
+                label: const Text('完全退出 Agents'),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 12),
         const ShortcutEditorSection(),
       ],
@@ -314,7 +360,7 @@ class _ConnectionTab extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         Text(
-          'Agents 0.3.0 · 独立 Windows 客户端（支持 Windows 宿主 0.8 协作平台）',
+          'Agents $kClientVersion · 独立 Windows 客户端（系统托盘驻留、分层编排图、成员单页与重排后的指挥台）',
           style: TextStyle(fontSize: 11.5, color: c.textTertiary),
         ),
       ],

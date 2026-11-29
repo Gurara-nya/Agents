@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'core/motion.dart';
 import 'core/theme.dart';
+import 'core/version.dart';
 import 'data/mock_backend.dart';
 import 'data/models.dart';
 import 'state/app_controller.dart';
@@ -134,7 +135,7 @@ class _Root extends StatelessWidget {
   }
 }
 
-/// 让系统窗口外框与主题一致：Windows 标题栏配色、安卓状态栏 / 导航栏透明。
+/// 让系统窗口外框与主题一致：Windows 标题栏配色与系统托盘配置同步、安卓状态栏 / 导航栏透明。
 class _WindowChrome extends StatefulWidget {
   const _WindowChrome({required this.child});
   final Widget child;
@@ -146,6 +147,9 @@ class _WindowChrome extends StatefulWidget {
 class _WindowChromeState extends State<_WindowChrome> {
   static const _channel = MethodChannel('agents/window');
   Color? _applied;
+  AppController? _app;
+  bool? _lastCloseToTray;
+  String? _lastTooltip;
 
   @override
   void didChangeDependencies() {
@@ -156,6 +160,52 @@ class _WindowChromeState extends State<_WindowChrome> {
       // Windows（windows/runner/flutter_window.cpp）与 Linux（linux/runner/my_application.cc）实现；没有实现时静默忽略。
       _channel.invokeMethod<void>('setCaption', {'dark': c.isDark, 'color': c.bg.toARGB32()}).catchError((Object _) {});
     }
+    final app = AppScope.read(context);
+    if (!identical(app, _app)) {
+      _detachApp();
+      _app = app;
+      app.addListener(_syncTray);
+      app.settings.addListener(_syncTray);
+      app.pendingApprovals.addListener(_syncTray);
+      app.pendingQuestions.addListener(_syncTray);
+      app.serverAttention.addListener(_syncTray);
+      _syncTray();
+    }
+  }
+
+  void _detachApp() {
+    final app = _app;
+    if (app == null) return;
+    app.removeListener(_syncTray);
+    app.settings.removeListener(_syncTray);
+    app.pendingApprovals.removeListener(_syncTray);
+    app.pendingQuestions.removeListener(_syncTray);
+    app.serverAttention.removeListener(_syncTray);
+    _app = null;
+  }
+
+  void _syncTray() {
+    if (!Platform.isWindows) return;
+    final app = _app;
+    if (app == null) return;
+    final closeToTray = app.settings.closeToTray;
+    final pending = app.attentionCount;
+    final tooltip = pending > 0
+        ? 'Agents $kClientVersion · $pending 项待处理'
+        : (app.connected ? 'Agents $kClientVersion · 已连接' : 'Agents $kClientVersion · 圆桌工作台');
+    if (_lastCloseToTray == closeToTray && _lastTooltip == tooltip) return;
+    _lastCloseToTray = closeToTray;
+    _lastTooltip = tooltip;
+    _channel.invokeMethod<void>('setTrayConfig', {
+      'closeToTray': closeToTray,
+      'tooltip': tooltip,
+    }).catchError((Object _) {});
+  }
+
+  @override
+  void dispose() {
+    _detachApp();
+    super.dispose();
   }
 
   @override

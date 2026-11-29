@@ -11,6 +11,7 @@ import '../../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
+import 'user_action_card.dart';
 
 /// F11 / B10：模型向用户发起的结构化提问卡（文本 / 密码 / 布尔 / 数字 / 单选选项 / 自定义其他项 / HTTPS URL 确认）。
 class QuestionCard extends StatefulWidget {
@@ -142,93 +143,56 @@ class _QuestionCardState extends State<QuestionCard> {
     final roomName = app.roomById(q.roomId)?.name ?? q.roomId;
     final countdown = _countdownLabel();
 
-    return Container(
-      padding: EdgeInsets.all(widget.dense ? 12 : 14),
-      decoration: BoxDecoration(
-        color: c.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: c.info.withValues(alpha: 0.45)),
-        boxShadow: [BoxShadow(color: c.info.withValues(alpha: 0.09), blurRadius: 20)],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              MemberAvatar(memberId: q.memberId, size: 30, ring: q.isPending),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${app.nameOf(q.memberId)} 向你提问确认',
-                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.text),
-                    ),
-                    Text(
-                      '$roomName · ${relativeLabel(q.createdAt)}',
-                      style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                    ),
-                  ],
-                ),
-              ),
-              if (countdown != null) ...[
-                Tag(countdown, color: c.textSecondary, mono: true),
-                const SizedBox(width: 6),
-              ],
-              Tag(
-                q.isPending ? '待回答' : (q.state == 'cancelled' ? '已取消' : '已回答'),
-                color: q.isPending ? c.info : c.success,
-                filled: true,
-                icon: q.isPending ? Icons.help_outline_rounded : Icons.check_circle_outline_rounded,
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Builder(builder: (context) {
-            final fieldsCol = Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < q.questions.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 10),
-                  _buildField(context, q.questions[i]),
-                ],
-              ],
-            );
-            if (widget.maxBodyHeight == null) return fieldsCol;
-            return ConstrainedBox(
+    final fieldsCol = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < q.questions.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          _buildField(context, q.questions[i]),
+        ],
+      ],
+    );
+
+    return UserActionCard(
+      dense: widget.dense,
+      tone: q.isPending ? UserActionTone.info : UserActionTone.success,
+      highlightBorder: q.isPending,
+      leading: MemberAvatar(memberId: q.memberId, size: widget.dense ? 26 : 30, ring: q.isPending),
+      title: '${app.nameOf(q.memberId)} 向你提问确认',
+      subtitle: '$roomName · ${relativeLabel(q.createdAt)}',
+      headerTrailing: countdown != null ? Tag(countdown, color: c.textSecondary, mono: true) : null,
+      badgeLabel: q.isPending ? '待回答' : (q.state == 'cancelled' ? '已取消' : '已回答'),
+      badgeIcon: q.isPending ? Icons.help_outline_rounded : Icons.check_circle_outline_rounded,
+      body: widget.maxBodyHeight == null
+          ? fieldsCol
+          : ConstrainedBox(
               constraints: BoxConstraints(maxHeight: widget.maxBodyHeight!),
               child: SingleChildScrollView(child: fieldsCol),
-            );
-          }),
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(_error!, style: TextStyle(fontSize: 12, color: c.danger)),
-          ],
-          if (q.isPending) ...[
-            const SizedBox(height: 10),
-            Row(
+            ),
+      error: _error,
+      actions: q.isPending
+          ? Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                TextButton(
-                  onPressed: _submitting ? null : () => unawaited(_submit(cancel: true)),
-                  child: const Text('跳过 / 取消'),
+                UserActionButton(
+                  label: '跳过 / 取消',
+                  kind: UserActionButtonKind.subtle,
+                  disabled: _submitting,
+                  onTap: () => unawaited(_submit(cancel: true)),
                 ),
                 const SizedBox(width: 8),
-                FilledButton.icon(
-                  onPressed: _submitting ? null : () => unawaited(_submit()),
-                  icon: _submitting
-                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.white))
-                      : const Icon(Icons.send_rounded, size: 15),
-                  label: const Text('提交回答'),
+                UserActionButton(
+                  label: '提交回答',
+                  kind: UserActionButtonKind.primary,
+                  icon: Icons.send_rounded,
+                  busy: _submitting,
+                  disabled: _submitting,
+                  onTap: () => unawaited(_submit()),
                 ),
               ],
-            ),
-          ],
-        ],
-      ),
+            )
+          : null,
     );
   }
 

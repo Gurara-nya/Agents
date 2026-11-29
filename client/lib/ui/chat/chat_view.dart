@@ -11,6 +11,9 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../../state/settings.dart';
+import '../members/agent_page.dart';
+import '../orchestrator/orchestrator_console.dart';
+import '../orchestrator/orchestrator_sheets.dart';
 import '../sheets/attention_sheet.dart';
 import '../sheets/member_sheet.dart';
 import '../sheets/memory_sheet.dart';
@@ -46,6 +49,7 @@ class _ChatViewState extends State<ChatView> {
   final _scroll = ScrollController();
   final Map<String, GlobalKey> _keys = {};
   final _bottomInset = ValueNotifier<double>(150);
+  final _composerIntent = ValueNotifier<ComposerIntent?>(null);
   bool _showJump = false;
 
   double get _headerHeight => widget.compact ? 58 : 68;
@@ -62,6 +66,7 @@ class _ChatViewState extends State<ChatView> {
     widget.room.highlight.removeListener(_onHighlight);
     _scroll.dispose();
     _bottomInset.dispose();
+    _composerIntent.dispose();
     super.dispose();
   }
 
@@ -164,141 +169,167 @@ class _ChatViewState extends State<ChatView> {
     final compact = widget.compact;
     final hPad = compact ? 10.0 : 24.0;
     final header = _headerHeight;
-    final flow = AppScope.of(context).settings.chatLayout == ChatLayout.flow;
-    return Stack(
-      children: [
-        // 消息：铺满整个中栏，顶部在标题栏下方淡出。
-        Positioned.fill(
-          child: LayoutBuilder(
-            builder: (context, cons) {
-              final fadeTo = (header / math.max(cons.maxHeight, 1)).clamp(0.0, 0.4);
-              return ShaderMask(
-                blendMode: BlendMode.dstIn,
-                shaderCallback: (rect) => LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: const [Colors.transparent, Colors.black],
-                  stops: [fadeTo * 0.88, fadeTo * 1.5],
-                ).createShader(rect),
+    final app = AppScope.of(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.layoutTick, app.settings]),
+      builder: (context, _) {
+        final layout = app.layoutForRoom(widget.room.roomId);
+        final flow = layout == ChatLayout.flow;
+        final isOrchestrator = layout == ChatLayout.orchestrator;
+        return Stack(
+          children: [
+            if (isOrchestrator)
+              Positioned.fill(
                 child: ValueListenableBuilder<double>(
                   valueListenable: _bottomInset,
-                  builder: (context, bottom, _) => ListenableBuilder(
-                    listenable: Listenable.merge([
-                      widget.room,
-                      widget.room.authorFilter,
-                      widget.room.showEvents,
-                      widget.room.foldTick,
-                    ]),
-                    builder: (context, _) => _buildList(context, hPad, header + 4, bottom + 14, flow: flow),
+                  builder: (context, bottom, _) => OrchestratorConsole(
+                    room: widget.room,
+                    compact: compact,
+                    topInset: header,
+                    bottomInset: bottom,
+                    onPrefillComposer: (text) => _composerIntent.value = ComposerIntent(prefillText: text),
+                    onRequestNewRun: () => _composerIntent.value = const ComposerIntent(startNewRun: true),
+                    onTapOrchestrator: () => showAgentPage(context, orchestratorId),
                   ),
                 ),
-              );
-            },
-          ),
-        ),
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: _ChatHeader(
-            room: widget.room,
-            compact: compact,
-            height: header,
-            onBack: widget.onBack,
-            onToggleContext: widget.onToggleContext,
-          ),
-        ),
-        // 浮动的接力状态条与输入区。
-        Positioned(
-          left: compact ? 8 : hPad - 6,
-          right: compact ? 8 : hPad - 6,
-          bottom: compact ? 8 : 14,
-          child: SizeReporter(
-            onSize: (s) {
-              if ((s.height - _bottomInset.value).abs() > 0.5) _bottomInset.value = s.height;
-            },
-            child: Composer(
-              room: widget.room,
-              compact: compact,
-              header: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ListenableBuilder(
-                    listenable: widget.room,
-                    builder: (context, _) {
-                      final qs = widget.room.pendingQuestions;
-                      if (qs.isEmpty) return const SizedBox.shrink();
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: QuestionCard(question: qs.first, dense: true, maxBodyHeight: 190),
-                      );
-                    },
-                  ),
-                  RelayBar(room: widget.room, compact: compact),
-                ],
-              ),
-            ),
-          ),
-        ),
-        // 窄屏显示独立「回到最新」按钮；宽屏由右侧导航条底部内置「回到最新」承担，避免遮挡内容。
-        if (compact)
-          ValueListenableBuilder<double>(
-            valueListenable: _bottomInset,
-            builder: (context, bottom, child) => Positioned(
-              right: hPad,
-              bottom: bottom + 16,
-              child: child!,
-            ),
-            child: IgnorePointer(
-              ignoring: !_showJump,
-              child: SpringBuilder(
-                value: _showJump ? 1 : 0,
-                spring: AppSprings.bouncy,
-                builder: (context, t, child) => Transform.scale(
-                  scale: 0.6 + 0.4 * t.clamp(0.0, 1.2),
-                  child: Visibility(visible: t > 0.02, child: child!),
-                ),
-                child: GlassButton(
-                  tooltip: '回到最新',
-                  height: 36,
-                  padding: const EdgeInsets.symmetric(horizontal: 9),
-                  onTap: _jumpToBottom,
-                  child: Icon(Icons.arrow_downward_rounded, size: 18, color: context.colors.text),
-                ),
-              ),
-            ),
-          ),
-        // 聊天页面右侧浮动轮次导航条（悬停 / 固定弹簧展开，支持对话与流程双视图）。
-        if (!compact)
-          ValueListenableBuilder<double>(
-            valueListenable: _bottomInset,
-            builder: (context, bottom, _) => Positioned(
-              top: header + 14,
-              bottom: bottom + 22,
-              right: 10,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: ListenableBuilder(
-                  listenable: Listenable.merge([widget.room, widget.room.authorFilter, widget.room.foldTick]),
-                  builder: (context, _) {
-                    final rounds = [for (final r in widget.room.rounds) if (_roundVisible(widget.room, r)) r];
-                    if (rounds.isEmpty || widget.room.loading) return const SizedBox.shrink();
-                    return ChatNavRail(
-                      room: widget.room,
-                      rounds: rounds,
-                      scrollController: _scroll,
-                      keyFor: (id) => _keys[id],
-                      onJumpRound: _jumpToRound,
-                      onJumpTop: _jumpToTop,
-                      onJumpBottom: _jumpToBottom,
+              )
+            else
+              // 消息：铺满整个中栏，顶部在标题栏下方淡出。
+              Positioned.fill(
+                child: LayoutBuilder(
+                  builder: (context, cons) {
+                    final fadeTo = (header / math.max(cons.maxHeight, 1)).clamp(0.0, 0.4);
+                    return ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (rect) => LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: const [Colors.transparent, Colors.black],
+                        stops: [fadeTo * 0.88, fadeTo * 1.5],
+                      ).createShader(rect),
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: _bottomInset,
+                        builder: (context, bottom, _) => ListenableBuilder(
+                          listenable: Listenable.merge([
+                            widget.room,
+                            widget.room.authorFilter,
+                            widget.room.showEvents,
+                            widget.room.foldTick,
+                          ]),
+                          builder: (context, _) => _buildList(context, hPad, header + 4, bottom + 14, flow: flow),
+                        ),
+                      ),
                     );
                   },
                 ),
               ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: _ChatHeader(
+                room: widget.room,
+                compact: compact,
+                height: header,
+                onBack: widget.onBack,
+                onToggleContext: widget.onToggleContext,
+              ),
             ),
-          ),
-      ],
+            // 全应用唯一的底部 Composer（时间线 / 回合流程 / 指挥台三视图统一复用）。
+            Positioned(
+              left: compact ? 8 : hPad - 6,
+              right: compact ? 8 : hPad - 6,
+              bottom: compact ? 8 : 14,
+              child: SizeReporter(
+                onSize: (s) {
+                  if ((s.height - _bottomInset.value).abs() > 0.5) _bottomInset.value = s.height;
+                },
+                child: Composer(
+                  room: widget.room,
+                  compact: compact,
+                  inOrchestrator: isOrchestrator,
+                  intentNotifier: _composerIntent,
+                  header: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ListenableBuilder(
+                        listenable: widget.room,
+                        builder: (context, _) {
+                          final qs = widget.room.pendingQuestions;
+                          if (qs.isEmpty) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: QuestionCard(question: qs.first, dense: true, maxBodyHeight: 190),
+                          );
+                        },
+                      ),
+                      if (!isOrchestrator) RelayBar(room: widget.room, compact: compact),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            // 窄屏显示独立「回到最新」按钮；宽屏由右侧导航条底部内置「回到最新」承担，避免遮挡内容。
+            if (compact && !isOrchestrator)
+              ValueListenableBuilder<double>(
+                valueListenable: _bottomInset,
+                builder: (context, bottom, child) => Positioned(
+                  right: hPad,
+                  bottom: bottom + 16,
+                  child: child!,
+                ),
+                child: IgnorePointer(
+                  ignoring: !_showJump,
+                  child: SpringBuilder(
+                    value: _showJump ? 1 : 0,
+                    spring: AppSprings.bouncy,
+                    builder: (context, t, child) => Transform.scale(
+                      scale: 0.6 + 0.4 * t.clamp(0.0, 1.2),
+                      child: Visibility(visible: t > 0.02, child: child!),
+                    ),
+                    child: GlassButton(
+                      tooltip: '回到最新',
+                      height: 36,
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      onTap: _jumpToBottom,
+                      child: Icon(Icons.arrow_downward_rounded, size: 18, color: context.colors.text),
+                    ),
+                  ),
+                ),
+              ),
+            // 聊天页面右侧浮动轮次导航条（悬停 / 固定弹簧展开，支持时间线与回合流程双视图）。
+            if (!compact && !isOrchestrator)
+              ValueListenableBuilder<double>(
+                valueListenable: _bottomInset,
+                builder: (context, bottom, _) => Positioned(
+                  top: header + 14,
+                  bottom: bottom + 22,
+                  right: 10,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([widget.room, widget.room.authorFilter, widget.room.foldTick]),
+                      builder: (context, _) {
+                        final rounds = [for (final r in widget.room.rounds) if (_roundVisible(widget.room, r)) r];
+                        if (rounds.isEmpty || widget.room.loading) return const SizedBox.shrink();
+                        return ChatNavRail(
+                          room: widget.room,
+                          rounds: rounds,
+                          scrollController: _scroll,
+                          keyFor: (id) => _keys[id],
+                          onJumpRound: _jumpToRound,
+                          onJumpTop: _jumpToTop,
+                          onJumpBottom: _jumpToBottom,
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -400,13 +431,47 @@ class _ChatHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final c = context.colors;
     final r = app.roomById(room.roomId);
     final project = app.project;
     if (r == null) return SizedBox(height: height);
+
+    return SizedBox(
+      height: height,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(compact ? 4 : 24, compact ? 4 : 10, compact ? 8 : 18, 4),
+        child: LayoutBuilder(
+          builder: (context, cons) {
+            // 顶栏按可用宽度逐级收纳，保证圆桌名与副标题可读（标题列至少留 130px）：
+            // 先省掉副标题里的分支名（侧栏顶部已有），再把成员头像筛选条收进「视图选项」菜单，最后才隐藏「指挥台」三个字。
+            const minTitle = 130.0, branchTitle = 280.0, restWithLabel = 372.0, restNoLabel = 332.0;
+            final w = cons.maxWidth;
+            final filterW = 56.0 + (r.memberIds.length + 1) * 29;
+            var inlineFilter = !compact;
+            var showLabel = true;
+            double titleSpace() => w - (inlineFilter ? filterW : 0) - (showLabel ? restWithLabel : restNoLabel);
+            if (inlineFilter && titleSpace() < minTitle) inlineFilter = false;
+            if (titleSpace() < minTitle) showLabel = false;
+            final showBranch = !compact && titleSpace() >= branchTitle;
+            return _row(context, app, r, project, inlineFilter: inlineFilter, showLabel: showLabel, showBranch: showBranch);
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _row(
+    BuildContext context,
+    AppController app,
+    Room r,
+    Project? project, {
+    required bool inlineFilter,
+    required bool showLabel,
+    required bool showBranch,
+  }) {
+    final c = context.colors;
     final subtitle = [
       if (project != null) project.name,
-      if (project != null && !compact) project.git.branch,
+      if (project != null && showBranch) project.git.branch,
       '${r.memberIds.length} 位成员',
     ].join(' · ');
     Widget sub(Set<String> f) {
@@ -437,11 +502,7 @@ class _ChatHeader extends StatelessWidget {
       );
     }
 
-    return SizedBox(
-      height: height,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(compact ? 4 : 24, compact ? 4 : 10, compact ? 8 : 18, 4),
-        child: Row(
+    return Row(
           children: [
             if (onBack != null) ...[
               GlassButton(
@@ -477,7 +538,7 @@ class _ChatHeader extends StatelessWidget {
                 ],
               ),
             ),
-            if (!compact) ...[
+            if (inlineFilter) ...[
               _MemberFilter(room: room, memberIds: r.memberIds),
               const SizedBox(width: 6),
             ],
@@ -502,22 +563,20 @@ class _ChatHeader extends StatelessWidget {
             if (app.capabilities.roomsSearch || app.isDemo) ...[
               IconAction(
                 icon: Icons.search_rounded,
-                size: 34,
+                size: compact ? 30 : 34,
                 iconSize: 18,
                 tooltip: '搜索本圆桌（Ctrl+K）',
                 onTap: () => showRoomSearchSheet(context, room),
               ),
-              const SizedBox(width: 4),
+              SizedBox(width: compact ? 2 : 4),
             ],
-            const _LayoutToggle(),
-            const SizedBox(width: 4),
-            _ViewMenu(room: room, memberIds: r.memberIds, compact: compact),
-            const SizedBox(width: 8),
+            _LayoutToggle(room: room, compact: compact, showLabel: showLabel),
+            SizedBox(width: compact ? 2 : 4),
+            _ViewMenu(room: room, memberIds: r.memberIds, filterInMenu: !inlineFilter),
+            SizedBox(width: compact ? 4 : 8),
             if (onToggleContext != null) _Toolbar(room: room, compact: compact, onToggleContext: onToggleContext!),
           ],
-        ),
-      ),
-    );
+        );
   }
 }
 
@@ -856,12 +915,12 @@ class _FilterAvatar extends StatelessWidget {
   }
 }
 
-/// 视图选项：轮次折叠、系统事件，以及窄屏下的成员筛选。
+/// 视图选项：轮次折叠、系统事件，以及顶栏放不下头像筛选条时的成员筛选。
 class _ViewMenu extends StatelessWidget {
-  const _ViewMenu({required this.room, required this.memberIds, required this.compact});
+  const _ViewMenu({required this.room, required this.memberIds, required this.filterInMenu});
   final RoomController room;
   final List<String> memberIds;
-  final bool compact;
+  final bool filterInMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -888,6 +947,19 @@ class _ViewMenu extends StatelessWidget {
             onPressed: () => room.setShowEvents(!room.showEvents.value),
             child: const Text('显示交接与系统事件'),
           ),
+          if (app.capabilities.orchestratorV1 || app.isDemo) ...[
+            const Divider(height: 9),
+            MenuItemButton(
+              leadingIcon: const Icon(Icons.auto_awesome_outlined, size: 16),
+              onPressed: () => showOrchestratorHabitsSheet(context, roomId: room.roomId),
+              child: const Text('指挥者分工习惯…'),
+            ),
+            MenuItemButton(
+              leadingIcon: const Icon(Icons.bookmarks_outlined, size: 16),
+              onPressed: () => showOrchestratorTemplatesSheet(context, roomId: room.roomId, saveFromRun: room.selectedRun),
+              child: const Text('常用安排模板库…'),
+            ),
+          ],
           if (app.capabilities.roomsMemory || app.capabilities.roomsWarm || app.isDemo) const Divider(height: 9),
           if (app.capabilities.roomsMemory || app.isDemo)
             MenuItemButton(
@@ -914,7 +986,7 @@ class _ViewMenu extends StatelessWidget {
               },
               child: const Text('预热本桌成员进程'),
             ),
-          if (compact) ...[
+          if (filterInMenu) ...[
             const Divider(height: 9),
             MenuItemButton(
               leadingIcon: Icon(room.filtering ? Icons.remove_rounded : Icons.check_rounded, size: 16),
@@ -1037,49 +1109,114 @@ class _FilterEmpty extends StatelessWidget {
   }
 }
 
-/// 对话 / 流程 两种显示方式的切换。
+/// 时间线 / 回合流程 / 指挥台 三视图切换（当前圆桌会话内状态，不改持久化默认视图）。
 class _LayoutToggle extends StatelessWidget {
-  const _LayoutToggle();
+  const _LayoutToggle({required this.room, this.compact = false, this.showLabel = true});
+  final RoomController room;
+  final bool compact;
+
+  /// 顶栏宽度紧张时只保留图标与待办角标，省掉「指挥台」三个字。
+  final bool showLabel;
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final c = context.colors;
-    final current = app.settings.chatLayout;
-    Widget seg(IconData icon, String tip, ChatLayout v) {
-      final selected = current == v;
-      return Pressable(
-        onTap: selected ? null : () => app.settings.update((s) => s.chatLayout = v),
-        tooltip: tip,
-        pressScale: 0.92,
-        builder: (context, hi, _) => AnimatedContainer(
-          duration: Motion.fast,
-          width: 32,
-          height: 28,
-          decoration: BoxDecoration(
-            color: selected ? (c.isDark ? Colors.white.withValues(alpha: 0.12) : Colors.white) : (hi ? c.hover : Colors.transparent),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Icon(icon, size: 16, color: selected ? c.text : c.textSecondary),
-        ),
-      );
-    }
+    final showOrch = app.capabilities.orchestratorV1 || app.isDemo;
+    return ListenableBuilder(
+      listenable: Listenable.merge([room, app.layoutTick, app.settings]),
+      builder: (context, _) {
+        final current = app.layoutForRoom(room.roomId);
+        final hasLiveRun = room.activeRuns.isNotEmpty;
+        final pendingItems = room.pendingOrchestratorItems;
+        Widget seg(IconData icon, String tip, ChatLayout v, {bool pulse = false, int badge = 0}) {
+          final selected = current == v;
+          return Pressable(
+            onTap: selected ? null : () => app.setRoomLayout(room.roomId, v),
+            tooltip: tip,
+            pressScale: 0.92,
+            builder: (context, hi, _) => AnimatedContainer(
+              duration: Motion.fast,
+              height: 28,
+              padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 8),
+              decoration: BoxDecoration(
+                color: selected ? (c.isDark ? Colors.white.withValues(alpha: 0.14) : Colors.white) : (hi ? c.hover : Colors.transparent),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(icon, size: 16, color: selected ? c.text : (pulse ? c.accent : c.textSecondary)),
+                      if (pulse && !selected)
+                        Positioned(
+                          right: -2,
+                          top: -2,
+                          child: Container(
+                            width: 6,
+                            height: 6,
+                            decoration: const BoxDecoration(color: Color(0xFF3BE6C4), shape: BoxShape.circle),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (v == ChatLayout.orchestrator && !compact && showLabel) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      '指挥台',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected ? c.text : c.textSecondary,
+                      ),
+                    ),
+                  ],
+                  if (badge > 0 && !compact) ...[
+                    const SizedBox(width: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 0.5),
+                      decoration: BoxDecoration(color: c.warning, borderRadius: BorderRadius.circular(99)),
+                      child: Text(
+                        '$badge',
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.black),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }
 
-    return Container(
-      height: 34,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: c.isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04),
-        borderRadius: BorderRadius.circular(17),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          seg(Icons.forum_outlined, '对话视图', ChatLayout.timeline),
-          const SizedBox(width: 2),
-          seg(Icons.account_tree_outlined, '流程视图：你的发言是节点，成员回复是卡片', ChatLayout.flow),
-        ],
-      ),
+        return Container(
+          height: 34,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: c.isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04),
+            borderRadius: BorderRadius.circular(17),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              seg(Icons.forum_outlined, '时间线', ChatLayout.timeline),
+              const SizedBox(width: 2),
+              seg(Icons.account_tree_outlined, '回合流程：你的发言是节点，成员回复是卡片', ChatLayout.flow),
+              if (showOrch) ...[
+                const SizedBox(width: 2),
+                seg(
+                  Icons.hub_outlined,
+                  '指挥台：实时任务编排与一键干预',
+                  ChatLayout.orchestrator,
+                  pulse: hasLiveRun,
+                  badge: pendingItems,
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }

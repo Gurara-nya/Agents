@@ -184,6 +184,86 @@ sealed class BackendEvent {
         );
       case 'usage.updated':
         return const UsageUpdated();
+      case 'run.created':
+        return RunCreatedEvent(
+          roomId: data['roomId'] as String? ?? '',
+          run: RunSummary.fromJson((data['run'] as Map? ?? data).cast<String, Object?>()),
+        );
+      case 'run.updated':
+        return RunUpdatedEvent(
+          roomId: data['roomId'] as String? ?? '',
+          runId: data['runId'] as String? ?? '',
+          revision: (data['revision'] as num?)?.toInt() ?? 0,
+          patch: (data['patch'] as Map?)?.cast<String, Object?>() ?? const {},
+        );
+      case 'run.plan.updated':
+        return RunPlanUpdatedEvent(
+          roomId: data['roomId'] as String? ?? '',
+          runId: data['runId'] as String? ?? '',
+          revision: (data['revision'] as num?)?.toInt() ?? 0,
+          planVersion: (data['planVersion'] as num?)?.toInt() ?? 1,
+          planEtag: data['planEtag'] as String? ?? '"plan-${(data['planVersion'] as num?)?.toInt() ?? 1}"',
+          plan: data['plan'] is Map ? OrchestratorPlan.fromJson((data['plan'] as Map).cast<String, Object?>()) : null,
+          actor: data['actor'] as String? ?? 'conductor',
+          note: data['note'] as String? ?? '',
+        );
+      case 'run.task.updated':
+        return RunTaskUpdatedEvent(
+          roomId: data['roomId'] as String? ?? '',
+          runId: data['runId'] as String? ?? '',
+          revision: (data['revision'] as num?)?.toInt() ?? 0,
+          task: OrchestratorTaskRun.fromJson((data['task'] as Map? ?? const {}).cast<String, Object?>()),
+        );
+      case 'run.channel.updated':
+        return RunChannelUpdatedEvent(
+          roomId: data['roomId'] as String? ?? '',
+          runId: data['runId'] as String? ?? '',
+          revision: (data['revision'] as num?)?.toInt() ?? 0,
+          channel: OrchestratorChannelState.fromJson((data['channel'] as Map? ?? const {}).cast<String, Object?>()),
+        );
+      case 'run.check.recorded':
+        return RunCheckRecordedEvent(
+          roomId: data['roomId'] as String? ?? '',
+          runId: data['runId'] as String? ?? '',
+          revision: (data['revision'] as num?)?.toInt() ?? 0,
+          check: OrchestratorCheckResult.fromJson((data['check'] as Map? ?? const {}).cast<String, Object?>()),
+        );
+      case 'run.worktree.conflict':
+        return RunWorktreeConflictEvent(
+          roomId: data['roomId'] as String? ?? '',
+          runId: data['runId'] as String? ?? '',
+          revision: (data['revision'] as num?)?.toInt() ?? 0,
+          memberId: data['memberId'] as String? ?? '',
+          branch: data['branch'] as String? ?? '',
+          conflicts: (data['conflicts'] as List? ?? const []).map((e) => e.toString()).toList(),
+          userItem: data['userItem'] is Map ? RunUserItem.fromJson((data['userItem'] as Map).cast<String, Object?>()) : null,
+        );
+      case 'run.user_item.updated':
+        return RunUserItemUpdatedEvent(
+          roomId: data['roomId'] as String? ?? '',
+          runId: data['runId'] as String? ?? '',
+          revision: (data['revision'] as num?)?.toInt() ?? 0,
+          item: RunUserItem.fromJson((data['item'] as Map? ?? const {}).cast<String, Object?>()),
+        );
+      case 'run.log':
+        return RunLogAppendedEvent(
+          roomId: data['roomId'] as String? ?? '',
+          runId: data['runId'] as String? ?? '',
+          entry: RunLogEntry.fromJson((data['entry'] as Map? ?? data).cast<String, Object?>()),
+        );
+      case 'orchestrator.habits.updated':
+        return OrchestratorHabitsUpdatedEvent(
+          roomId: data['roomId'] as String?,
+          habits: data['habits'] is Map ? OrchestratorHabits.fromJson((data['habits'] as Map).cast<String, Object?>()) : null,
+        );
+      case 'orchestrator.template.updated':
+        return OrchestratorTemplateUpdatedEvent(
+          roomId: data['roomId'] as String?,
+          templateId: (data['id'] ?? (data['template'] is Map ? (data['template'] as Map)['id'] : null)) as String?,
+          deleted: data['deleted'] as bool? ?? false,
+        );
+      case 'orchestrator.settings.updated':
+        return OrchestratorSettingsUpdatedEvent(roomId: data['roomId'] as String?);
     }
     return null;
   }
@@ -525,4 +605,160 @@ final class BoardActivityEvent extends BackendEvent {
 /// 0.8 用量更新（usage.updated）。
 final class UsageUpdated extends BackendEvent {
   const UsageUpdated();
+}
+
+// ---------------------------------------------------------------------------
+// 0.9 圆桌指挥者实时事件（run.* / orchestrator.*）
+// ---------------------------------------------------------------------------
+
+final class RunCreatedEvent extends BackendEvent {
+  const RunCreatedEvent({required this.roomId, required this.run});
+  @override
+  final String roomId;
+  final RunSummary run;
+}
+
+final class RunUpdatedEvent extends BackendEvent {
+  const RunUpdatedEvent({
+    required this.roomId,
+    required this.runId,
+    required this.revision,
+    this.patch = const {},
+  });
+  @override
+  final String roomId;
+  final String runId;
+  final int revision;
+  final Json patch;
+}
+
+final class RunPlanUpdatedEvent extends BackendEvent {
+  const RunPlanUpdatedEvent({
+    required this.roomId,
+    required this.runId,
+    required this.revision,
+    required this.planVersion,
+    required this.planEtag,
+    this.plan,
+    this.actor = 'conductor',
+    this.note = '',
+  });
+  @override
+  final String roomId;
+  final String runId;
+  final int revision;
+  final int planVersion;
+  final String planEtag;
+  final OrchestratorPlan? plan;
+  final String actor;
+  final String note;
+}
+
+final class RunTaskUpdatedEvent extends BackendEvent {
+  const RunTaskUpdatedEvent({
+    required this.roomId,
+    required this.runId,
+    required this.revision,
+    required this.task,
+  });
+  @override
+  final String roomId;
+  final String runId;
+  final int revision;
+  final OrchestratorTaskRun task;
+}
+
+final class RunChannelUpdatedEvent extends BackendEvent {
+  const RunChannelUpdatedEvent({
+    required this.roomId,
+    required this.runId,
+    required this.revision,
+    required this.channel,
+  });
+  @override
+  final String roomId;
+  final String runId;
+  final int revision;
+  final OrchestratorChannelState channel;
+}
+
+final class RunCheckRecordedEvent extends BackendEvent {
+  const RunCheckRecordedEvent({
+    required this.roomId,
+    required this.runId,
+    required this.revision,
+    required this.check,
+  });
+  @override
+  final String roomId;
+  final String runId;
+  final int revision;
+  final OrchestratorCheckResult check;
+}
+
+final class RunWorktreeConflictEvent extends BackendEvent {
+  const RunWorktreeConflictEvent({
+    required this.roomId,
+    required this.runId,
+    required this.revision,
+    required this.memberId,
+    required this.branch,
+    this.conflicts = const [],
+    this.userItem,
+  });
+  @override
+  final String roomId;
+  final String runId;
+  final int revision;
+  final String memberId;
+  final String branch;
+  final List<String> conflicts;
+  final RunUserItem? userItem;
+}
+
+final class RunUserItemUpdatedEvent extends BackendEvent {
+  const RunUserItemUpdatedEvent({
+    required this.roomId,
+    required this.runId,
+    required this.revision,
+    required this.item,
+  });
+  @override
+  final String roomId;
+  final String runId;
+  final int revision;
+  final RunUserItem item;
+}
+
+final class RunLogAppendedEvent extends BackendEvent {
+  const RunLogAppendedEvent({
+    required this.roomId,
+    required this.runId,
+    required this.entry,
+  });
+  @override
+  final String roomId;
+  final String runId;
+  final RunLogEntry entry;
+}
+
+final class OrchestratorHabitsUpdatedEvent extends BackendEvent {
+  const OrchestratorHabitsUpdatedEvent({this.roomId, this.habits});
+  @override
+  final String? roomId;
+  final OrchestratorHabits? habits;
+}
+
+final class OrchestratorTemplateUpdatedEvent extends BackendEvent {
+  const OrchestratorTemplateUpdatedEvent({this.roomId, this.templateId, this.deleted = false});
+  @override
+  final String? roomId;
+  final String? templateId;
+  final bool deleted;
+}
+
+final class OrchestratorSettingsUpdatedEvent extends BackendEvent {
+  const OrchestratorSettingsUpdatedEvent({this.roomId});
+  @override
+  final String? roomId;
 }

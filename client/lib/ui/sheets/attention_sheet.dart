@@ -13,6 +13,7 @@ import '../context/plan_card.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/question_card.dart';
+import '../widgets/user_action_card.dart';
 import 'memory_sheet.dart';
 import 'sheet.dart';
 
@@ -131,7 +132,9 @@ class _AttentionBodyState extends State<_AttentionBody> {
       unawaited(app.roomController?.jumpTo(item.message!.id));
     } else if (item.serverItem != null) {
       final s = item.serverItem!;
-      if (s.kind == 'review') {
+      if (s.runId != null && s.runId!.isNotEmpty) {
+        app.openOrchestratorConsole(targetRoomId: s.roomId, runId: s.runId);
+      } else if (s.kind == 'review') {
         app.showContext(ContextTab.artifacts);
       } else if (s.kind == 'plan' || s.kind == 'approval') {
         app.showContext(ContextTab.approvals);
@@ -441,53 +444,51 @@ class _MemoryProposalInboxCardState extends State<_MemoryProposalInboxCard> {
     final app = AppScope.of(context);
     final c = context.colors;
     final p = widget.proposal;
-    return Container(
-      padding: const EdgeInsets.all(11),
-      decoration: BoxDecoration(
-        color: c.card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: c.info.withValues(alpha: 0.35)),
+    return UserActionCard(
+      dense: true,
+      tone: UserActionTone.info,
+      leading: Container(
+        width: 28,
+        height: 28,
+        decoration: BoxDecoration(color: c.info.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8)),
+        child: Icon(Icons.auto_stories_outlined, size: 15, color: c.info),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.auto_stories_outlined, size: 16, color: c.info),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(p.title, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text)),
-              ),
-              Tag('记忆提案', color: c.info, filled: true),
-            ],
-          ),
-          if (p.summary.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(p.summary, style: TextStyle(fontSize: 11.5, color: c.textSecondary)),
-          ],
-          if (p.diff.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: c.codeBg, borderRadius: BorderRadius.circular(8)),
-              child: Text(p.diff, maxLines: 5, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 11)),
+      title: p.title,
+      badgeLabel: '记忆提案',
+      badgeIcon: Icons.auto_stories_outlined,
+      body: (p.summary.isEmpty && p.diff.isEmpty)
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (p.summary.isNotEmpty) Text(p.summary, style: TextStyle(fontSize: 12, color: c.textSecondary)),
+                if (p.diff.isNotEmpty) ...[
+                  if (p.summary.isNotEmpty) const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(color: c.codeBg, borderRadius: BorderRadius.circular(8)),
+                    child: Text(p.diff, maxLines: 5, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 11)),
+                  ),
+                ],
+              ],
             ),
-          ],
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(
-                onPressed: _busy ? null : () => _decide(app, 'reject'),
-                style: TextButton.styleFrom(foregroundColor: c.danger),
-                child: const Text('拒绝'),
-              ),
-              const SizedBox(width: 6),
-              FilledButton(
-                onPressed: _busy ? null : () => _decide(app, 'approve'),
-                child: const Text('批准写入记忆'),
-              ),
-            ],
+      actions: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          UserActionButton(
+            label: '拒绝',
+            kind: UserActionButtonKind.danger,
+            disabled: _busy,
+            onTap: () => _decide(app, 'reject'),
+          ),
+          const SizedBox(width: 8),
+          UserActionButton(
+            label: '批准写入记忆',
+            kind: UserActionButtonKind.primary,
+            icon: Icons.check_rounded,
+            busy: _busy,
+            disabled: _busy,
+            onTap: () => _decide(app, 'approve'),
           ),
         ],
       ),
@@ -504,59 +505,43 @@ class _ServerAttentionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final c = context.colors;
-    final (String label, Color tint, IconData icon) = switch (item.kind) {
-      'review' => ('审阅完成', c.success, Icons.rate_review_outlined),
-      'plan' => ('待审计划', c.accent, Icons.playlist_add_check_rounded),
-      'memoryProposal' => ('记忆提案', c.info, Icons.auto_stories_outlined),
-      'blocker' => ('阻塞', c.danger, Icons.block_rounded),
-      'uncertain' => ('待核对', c.warning, Icons.help_outline_rounded),
-      _ => ('待处理', c.warning, Icons.notification_important_outlined),
+    final (String label, UserActionTone tone, IconData icon) = switch (item.kind) {
+      'orchestrator' => ('指挥者待办', item.blocking ? UserActionTone.warning : UserActionTone.accent, Icons.hub_outlined),
+      'review' => ('审阅完成', UserActionTone.success, Icons.rate_review_outlined),
+      'plan' => ('待审计划', UserActionTone.accent, Icons.playlist_add_check_rounded),
+      'memoryProposal' => ('记忆提案', UserActionTone.info, Icons.auto_stories_outlined),
+      'blocker' => ('阻塞', UserActionTone.danger, Icons.block_rounded),
+      'uncertain' => ('待核对', UserActionTone.warning, Icons.help_outline_rounded),
+      _ => ('待处理', UserActionTone.warning, Icons.notification_important_outlined),
     };
+    final tint = UserActionCard.toneColor(c, tone);
     final roomName = app.roomById(item.roomId)?.name ?? item.roomId;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-      decoration: BoxDecoration(
-        color: c.card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tint.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(color: tint.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8)),
-            child: Icon(icon, size: 16, color: tint),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Tag(label, color: tint, filled: true),
-                    const SizedBox(width: 6),
-                    Text(roomName, style: TextStyle(fontSize: 11, color: c.textTertiary)),
-                    const Spacer(),
-                    if (item.createdAt != null)
-                      Text(relativeLabel(item.createdAt!), style: TextStyle(fontSize: 11, color: c.textTertiary)),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: c.text)),
-              ],
+    final sub = [
+      roomName,
+      if (item.createdAt != null) relativeLabel(item.createdAt!),
+    ].join(' · ');
+    return UserActionCard(
+      dense: true,
+      tone: tone,
+      leading: item.kind == 'orchestrator'
+          ? MemberAvatar(memberId: orchestratorId, size: 28, ring: item.blocking)
+          : Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(color: tint.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8)),
+              child: Icon(icon, size: 15, color: tint),
             ),
-          ),
-          if (onAck != null)
-            TextButton(
-              onPressed: onAck,
-              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-              child: const Text('已知晓'),
-            ),
-          Icon(Icons.arrow_forward_ios_rounded, size: 13, color: c.textTertiary),
-        ],
-      ),
+      title: item.title,
+      subtitle: sub,
+      badgeLabel: label,
+      badgeIcon: icon,
+      headerTrailing: onAck != null
+          ? UserActionButton(
+              label: '已知晓',
+              kind: UserActionButtonKind.subtle,
+              onTap: onAck,
+            )
+          : Icon(Icons.arrow_forward_ios_rounded, size: 13, color: c.textTertiary),
     );
   }
 }

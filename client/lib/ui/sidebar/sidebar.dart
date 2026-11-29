@@ -6,6 +6,7 @@ import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
+import '../members/agent_page.dart';
 import '../sheets/attention_sheet.dart';
 import '../sheets/host_management.dart';
 import '../sheets/member_admin.dart';
@@ -82,6 +83,10 @@ class Sidebar extends StatelessWidget {
                 memberIds: app.room?.memberIds ?? [for (final n in app.members) n.value.id],
                 rowHeight: rowHeight + 2,
               ),
+              const SizedBox(height: 14),
+              const _Header('系统席位'),
+              if (app.capabilities.orchestratorV1 || app.isDemo)
+                _OrchestratorRow(height: rowHeight + 2),
               _ScribeRow(height: rowHeight + 2),
             ],
           ),
@@ -667,6 +672,56 @@ class _MemberRow extends StatelessWidget {
   }
 }
 
+class _OrchestratorRow extends StatelessWidget {
+  const _OrchestratorRow({required this.height});
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    final room = app.roomController;
+    return ListenableBuilder(
+      listenable: Listenable.merge([?room, app.roomsTick]),
+      builder: (context, _) {
+        final activeCount = room?.activeRuns.length ?? 0;
+        final busy = activeCount > 0;
+        final tint = memberStyle(orchestratorId).ink(c.isDark);
+        return Pressable(
+          onTap: () => showAgentPage(context, orchestratorId),
+          tooltip: '圆桌指挥者 · 点击查看概况与模型设置',
+          pressScale: 0.98,
+          builder: (context, hi, _) => AnimatedContainer(
+            duration: Motion.fast,
+            height: height,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: hi ? c.hover : Colors.transparent,
+              borderRadius: BorderRadius.circular(Radii.row),
+            ),
+            child: Row(
+              children: [
+                MemberAvatar(memberId: orchestratorId, size: 24, ring: busy, status: busy ? MemberStatus.thinking : null),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    '指挥者',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text, height: 1.2),
+                  ),
+                ),
+                if (busy)
+                  Text('$activeCount 运行中', style: TextStyle(fontSize: 11.5, color: tint, fontWeight: FontWeight.w500)),
+                const SizedBox(width: 7),
+                _StatusDot(color: busy ? tint : c.success, pulse: busy),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _ScribeRow extends StatelessWidget {
   const _ScribeRow({required this.height});
   final double height;
@@ -683,8 +738,8 @@ class _ScribeRow extends StatelessWidget {
         final tint = memberStyle(scribeId).ink(c.isDark);
         final label = failed ? '纪要失败' : (busy ? '整理纪要…' : (s.pending > 0 ? '待整理 ${s.pending}' : null));
         return Pressable(
-          onTap: () => app.showContext(ContextTab.minutes),
-          tooltip: '${s.name} · ${s.model}\n点击查看双轨纪要',
+          onTap: () => showAgentPage(context, scribeId),
+          tooltip: '${s.name} · ${s.model}\n点击查看书记员概况与模型',
           pressScale: 0.98,
           builder: (context, hi, _) => AnimatedContainer(
             duration: Motion.fast,

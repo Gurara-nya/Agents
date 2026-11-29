@@ -6,6 +6,7 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
+import '../members/agent_page.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
@@ -116,7 +117,10 @@ class _RoundScribeCardState extends State<RoundScribeCard> {
             children: [
               Row(
                 children: [
-                  const MemberAvatar(memberId: scribeId, size: 20, ring: false),
+                  GestureDetector(
+                    onTap: () => showAgentPage(context, scribeId),
+                    child: const MemberAvatar(memberId: scribeId, size: 20, ring: false),
+                  ),
                   const SizedBox(width: 6),
                   Text(
                     '书记记录',

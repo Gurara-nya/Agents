@@ -7,8 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import '../data/autocomplete_models.dart';
 import 'prefs_store.dart';
 
-/// 聊天区域的显示方式：对话时间线 / 流程视图。
-enum ChatLayout { timeline, flow }
+/// 聊天区域的显示方式：对话时间线 / 流程视图 / 指挥台（0.9 核心全画布工作台）。
+enum ChatLayout { timeline, flow, orchestrator }
 
 /// 本机前端偏好（纯 UI 外观、动效、快捷键与最近主机；后端服务配置由后端托管）。
 /// F4：通过 [PrefsStore] 原子持久化到本机用户目录，重启后自动恢复。
@@ -37,6 +37,9 @@ class AppSettings extends ChangeNotifier {
   /// 行内灰字淡入与采纳确认动效（当 reduceMotion=true 时自动降级）。
   bool autocompleteAnimations = true;
 
+  /// Windows 桌面端点击关闭按钮时最小化到系统托盘，保持后台连接（右键托盘图标可完全退出）。
+  bool closeToTray = true;
+
   /// 前端 Tab 输入补全快捷键组合。
   AutocompleteShortcuts autocompleteShortcuts = const AutocompleteShortcuts();
 
@@ -62,6 +65,9 @@ class AppSettings extends ChangeNotifier {
     }
     if (data['autocompleteAnimations'] is bool) {
       autocompleteAnimations = data['autocompleteAnimations'] as bool;
+    }
+    if (data['closeToTray'] is bool) {
+      closeToTray = data['closeToTray'] as bool;
     }
     if (data['autocompleteShortcuts'] is Map) {
       final sc = (data['autocompleteShortcuts'] as Map).cast<String, Object?>();
@@ -95,6 +101,7 @@ class AppSettings extends ChangeNotifier {
         'glass': glass,
         'adaptiveGlassOnStream': adaptiveGlassOnStream,
         'autocompleteAnimations': autocompleteAnimations,
+        'closeToTray': closeToTray,
         'autocompleteShortcuts': {
           'acceptAll': autocompleteShortcuts.acceptAll.wire,
           'acceptWord': autocompleteShortcuts.acceptWord.wire,

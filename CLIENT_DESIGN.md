@@ -243,24 +243,80 @@ Windows 0.2.0 的连接、全机目录、会话移交、持久化与真实模型
 - 自定义角色用名称首字和档案颜色生成头像渐变。
 - 内置成员保留原配色，档案里指定了颜色时才覆盖。
 
+## 成员单页、指挥者交互收敛与系统托盘（v0.4.0 – v0.5.1 · 2026-11-29）
+
+配合宿主 0.9.0（[orchestrator/CONTRACT.md](orchestrator/CONTRACT.md)、[server/handoff/AGENT_PAGE.md](server/handoff/AGENT_PAGE.md)）完成成员单页（F1）、指挥者交互收敛（F2）、Windows 原生系统托盘驻留（v0.5.0）与 S 形贝塞尔编排流程图统一（v0.5.1）：
+
+### 回合流程 × 指挥台编排图视觉与连线引擎统一（v0.5.1）
+
+- **公共 `FlowGraph` S 形贝塞尔引擎（[flow_graph.dart](client/lib/ui/widgets/flow_graph.dart)）**：回合流程与指挥台任务编排图共用全新的多端口分槽 S 形三次贝塞尔路由器。同一节点的多条出/入边按对端位置自动排序并均匀分槽，消除头尾重叠；尾端绘制精致端口圆点，头端以严格垂直/水平法线切入燕尾箭头，跨层或同层遇卡片遮挡时自动选取无障碍走廊平滑绕行。
+- **回合流程指挥台化（[flow_view.dart](client/lib/ui/chat/flow_view.dart)）**：每轮封装为独立浅底边框 DAG 画布（含模式徽章、耗时统计、折叠按钮），内部改为真正的拓扑分层（`packed: false`）与统一 ~276px 指挥台风紧凑状态卡片（点击查看完整过程与回复）；轻量书记员纪要独立置于每轮画布底部总结栏，不再拉偏发起节点连线中心。
+
+### Windows 系统托盘与关闭到托盘（v0.5.0 · `client/windows/runner/`）
+
+- 零第三方依赖，直接在 `flutter_window.cpp` 通过 Win32 `Shell_NotifyIconW` 注册系统托盘图标并监听 `TaskbarCreated`（资源管理器重启自动恢复）。
+- 默认开启「关闭时退至系统托盘」（`AppSettings.closeToTray = true`，持久化至 `prefs.json`，可在设置页「常规」开关）：点击主窗口关闭按钮（`WM_CLOSE`）时隐藏窗口至系统托盘并保持 WebSocket 后台连接，首次最小化时弹出一次性提示；左键/双击托盘图标恢复并置顶窗口，右键托盘弹出原生菜单（「显示 Agents / 最小化到托盘 / 退出 Agents」）。
+- 非 `--demo` 模式下通过命名互斥量（`Local\AgentsDesktopClient_SingleInstance_v1`）实现单实例唤醒：隐藏到托盘后再次双击 `agents_client.exe` 会直接把已有窗口拉回前台。
+
+### 成员单页（F1 · `client/lib/ui/members/`）
+
+原来的“成员详情 / 编辑角色 / 运行设置 / 审批规则”四个分散界面收口为统一的宽弹层单页（`showAgentPage`，最大宽 740 px）：
+
+- **四页签结构**：
+  - **概况**（`overview_tab.dart`）：运行状态、当前回合插话/取消、排队、原生会话、本桌工作目录与历史会话恢复；以两行可点击的人话摘要展示「模型」与「权限」；若成员正处于指挥运行只读任务，顶部展示明确限制横幅。
+  - **角色**（`role_tab.dart`）：标注「所有圆桌共用」，编辑名称、颜色、职责说明、每轮指令与别名（提示强调别名只作称呼，能力写在职责说明里；支持 `409 alias_conflict` 行内报错）；归档操作收入底部危险区。
+  - **模型**（`model_tab.dart`）：全页唯一可编辑的 `ModelEffortPicker`（同时复用于邀请/新建成员），顶部通过「仅本桌 / 作为默认（所有圆桌）」切换作用范围，展示继承来源（`本桌跟随默认` / `本桌单独指定`）与「恢复跟随默认」（发送 `model: null`）以及模型验证状态。
+  - **权限**（`permission_tab.dart` + `rules_section.dart`）：顶部展示宿主返回的 `permission.summary` 与 `permission.restrictions`；主体为 5 档人话单选卡（只读 / 可改项目，先问我 / 可改项目，常用命令自动放行 / 放手做 / 完全访问），选「完全访问」触发二次高风险确认；下方直接内嵌审批规则增删与只读固定守卫（`guards`），并附生效优先级链条（宿主守卫 → 指挥运行限制 → 本桌档位 → 规则 → 原生审批弹窗）；计划先审、Worktree 隔离、Agy Agent 名称、审批复核人及含原生 CLI 参数的诊断信息默认收进底部折叠「高级选项与诊断」。
+- **统一保存与并发冲突**：跨页签保留草稿并在页签标题打 `●` 标记；底部固定唯一「保存」按钮，点击后弹出改动摘要确认框（`旧值 → 新值` + `需重启实例 / 下一轮生效`）。遇到 `412 revision_conflict` 时完整保留用户草稿，拉取远端最新快照做并排对比（你的草稿 vs 远端最新）后再确认保存或采纳远端值。
+- **系统席位与旧宿主兜底**：侧栏底部新增「系统席位（指挥者 / 书记员）」分组，与时间线/安排卡/纪要中的系统头像统一打开 2 页签单页（概况 + 模型，权限固定只读，指挥者模型链接至主机设置）。全仓清除已废弃的写锁代码与文案；宿主未声明 `members.agentPage` 时自动按旧字段推断并回退写回旧字段。
+
+### 指挥者交互收敛（F2）
+
+- **单一输入栏与发言方式记忆**：移除指挥台顶部/底部的重复输入框，时间线、回合流程、指挥台三视图共用同一个底部 `Composer`。按圆桌在内存记住上次发言方式（首次默认「对话」），切到「指挥台」时自动切至「指挥」模式；输入框上方展示单行 Run 快捷条（「对「Run 名」说话 · 切换」，指挥台内右侧仅保留「暂停 / 继续 / 停止」），「只读观察 / 直接开始 / 隔离策略 / 模板 / 分工习惯」统一收敛进「指挥选项」菜单。
+- **默认单 Run 与 `409 run_limit`**：主机设置默认每圆桌并发上限为 1（可在主机设置调整 1–3）。已有进行中 Run 时，「指挥」发言自动带 `orchestrate.runId` 落到当前 Run；强行发起新 Run 触发 `409 run_limit` 时自动回滚乐观消息并显示内联提示（「查看当前 Run」+「主机设置」）。
+- **视图切换为纯导航状态**：时间线 / 回合流程 / 指挥台切换按圆桌保存在内存，不改写持久化偏好 `settings.chatLayout`。
+- **安排卡与指挥台减噪**：
+  - 安排卡编译态显示「指挥者正在拟定安排…」与「取消」；展示 `estimate` 预计回合数；验证命令来自 `run.checkCandidates`，默认全不勾选，不可授权项禁用并写明原因，确认时仅回传 `checkIds`（旧宿主缺失 `orchestrator.checkIds` 时提示「宿主升级后可在此授权」）；并行写隔离仅在检测到同目录重叠写时才按需展示「自动隔离 / 排队执行」；用户锁定项在节点上以小锁图标悬停提示。
+  - 指挥台单 Run 时仅展示标题栏与「历史」下拉，并发多 Run 时才出现胶囊切换栏；右侧抽屉精简为「概览 / 记录 / 成本」三页签；Worktree 合并/发布操作收为仅在存在隔离任务时出现的横幅；全界面消除原始英文枚举值；待办/审批/提问/计划/指挥裁决卡片统一基于 `UserActionCard`（`client/lib/ui/widgets/user_action_card.dart`）。
+
+## 编排图布局、指挥台重排与界面打磨（v0.6.0 · 2026-11-29）
+
+### 回合流程与编排图
+
+- **编排图分层布局重写（[flow_graph.dart](client/lib/ui/widgets/flow_graph.dart)）**：同一层永远排成一行，不再拆行（拆行曾让连线从卡片缝隙穿过、绕外侧走廊，看起来像上一行卡片连向下一行）；层内按父节点重心重排消除交叉，回复落在被回复卡片正下方（横坐标为保序加权最小二乘 PAVA 迭代求解）；整张图统一卡宽，放不下先整体收窄到 `minNodeWidth`，仍放不下才在画布内横向滚动并居中到发起节点；跨层长边在中间层预留竖向通道；源卡片比同层矮时先竖直落到层底再在层间空隙拐弯。回合流程的连线改为与指挥台一致的中性色（进行中的一条用强调色），交接 / 互评序号以小字贴在箭杆旁，不再压在连线中间；发起节点接力时与卡片同宽，多人并行时按参与人数展开。规则见 `client/test/flow_layout_test.dart`。
+
+### 指挥台重排（[orchestrator_console.dart](client/lib/ui/orchestrator/orchestrator_console.dart)）
+
+- **一行标题栏**：Run 标题 + 状态，右侧是迭代轮次、回合预算、时长预算（迷你进度条，用到 80% 变橙）与 Token 成本，再接「历史」下拉、「更多」菜单（同步到圆桌记忆、指挥者设置）与抽屉开关；宽度不够时指标排到第二行。没有底部输入框时，暂停 / 继续 / 停止以图标按钮出现在标题栏。
+- **编排图是主角**：画布自上而下依次是安排卡 / 收尾总结、「需要你决定」、隔离分支横幅、任务编排图；原来的迭代切换、指标胶囊、交流渠道区块合并进编排图标题行（任务完成数 · 迭代分段切换 · 迭代上限 · 交流渠道胶囊）。
+- **「需要你决定」可折叠**：宽屏默认展开为紧凑裁决卡，窄屏默认收成一行（显示第一项的问题与数量），点一下展开处理，给编排图让出空间。
+- **交互**：悬停任务高亮它的上下游连线；选中任务后其余无直接依赖的任务淡出；再点一次或点画布空白处取消选择。并排抽屉需要画布至少约 600px（容器宽 ≥ 940px），否则概览排在编排图下方，选中任务 / 交流渠道的详情以浮层贴在画布右侧，任何宽度下点节点都能立刻看到详情。
+- **详情面板**：统一的头像 + 标题 + 副标题外框；任务详情先给状态与最新汇报，再给「查看工作过程 / 催办 / 跳过 / 重试」，最后是「调整安排」（只有改了负责人或说明才能「应用改动」，可「还原」）；交流渠道详情显示用量进度条与轮次上限选择。
+- **统一按钮与反馈**：横幅与详情里的操作统一为 30px 高的描边 / 浅强调 / 实心三档按钮；操作结果以底部小提示显示，6 秒后自动消失。
+
+### 其他界面
+
+- **界面细节修正**：聊天顶栏按宽度逐级收纳（先省副标题分支名，再把成员头像筛选收进「视图选项」，最后才隐藏「指挥台」三字），标题列不再被挤成「feat/retry-le…」；工作过程详情里的审批选项恢复为紧凑胶囊按钮（此前 `Container(alignment:)` 在 `Wrap` 中撑满整行）；成员页「取消当前回合」改为浅色危险样式；会议桌运行条、选中产物与安排卡选中项改用浅强调底（`withValues(alpha:)` 是替换透明度，曾把 `accentSoft` 变成整块实心蓝）；设置行标签列放宽到 168px 再换行；工作过程摘要不再重复「待审批」；切换圆桌时输入框销毁不再在锁定的元素树里触发通知断言。
+- **版本号集中管理**：`client/lib/core/version.dart` 的 `kClientVersion`（与 `pubspec.yaml` 一致）统一供设置页、托盘提示与诊断报告使用。
+
 ## 代码结构
 
 ```
 client/
   lib/
     core/      主题令牌、动效令牌、格式化
-    data/      models（数据模型）· events（事件）· backend（接口）
-               mock_backend（演示模拟）· mock_process（演示用过程记录）
-               mock_members（演示用档案、席位与目录树）· remote_backend（HTTPS + WSS）
-    state/     AppController（连接、选择、成员、档案、工作目录、跨群审批）
-               RoomController（时间线、轮次、筛选、折叠）· TurnProcess（单个回合的工作过程）
-    ui/        connect · shell · sidebar · chat · context · sheets · widgets
-               chat/round_block（轮次）· chat/process_card（工作过程卡）· widgets/clamped（长回复截断）
-               sheets/member_sheet（成员详情）· sheets/member_admin（邀请、档案、目录选择、目录总览）
+    data/      models（数据模型）· orchestrator_models（指挥编排模型）· events（事件）· backend（接口）
+               mock_backend / mock_process / mock_members / mock_orchestrator（演示模拟）· remote_backend（HTTPS + WSS）
+    state/     AppController（连接、选择、按圆桌记忆视图与发言方式、成员档案、工作目录、跨群审批）
+               RoomController（时间线、轮次、筛选、折叠、指挥运行状态）· TurnProcess（单个回合的工作过程）
+    ui/        connect · shell · sidebar · chat · context · members · orchestrator · sheets · widgets
+               members/agent_page · overview_tab · role_tab · model_tab · permission_tab · rules_section（统一成员单页）
+               orchestrator/orchestrator_console · plan_card · orchestrator_sheets（指挥台、安排卡、习惯与模板）
+               widgets/user_action_card（统一待办/审批/提问/裁决卡）· widgets/clamped（长回复截断）
+               sheets/member_admin（邀请成员与目录总览）· sheets/member_sheet（Worktree 合并与路由兼容）
   docs/API.md               客户端 ↔ 主机接口契约
   docs/BACKEND_REQUESTS.md  需要后端补充的接口
-  test/        冒烟测试（桌面、平板、手机三种宽度）· 时间线测试（筛选、轮次折叠、工作过程卡）
-               成员测试（演示后端的 ETag / 换会话 / 忙碌 / 写锁语义，以及邀请、换目录、移出、新建角色流程）
+  test/        冒烟测试 · 时间线测试 · 流程视图测试 · 成员与目录测试 · 0.9 指挥编排测试 · delivery_1129_test（F1/F2 全量验收）
 ```
 
 后端和接口按“占位”处理：

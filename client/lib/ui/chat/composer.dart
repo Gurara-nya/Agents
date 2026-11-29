@@ -9,11 +9,13 @@ import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/autocomplete_models.dart';
+import '../../data/backend.dart';
 import '../../data/models.dart';
 import '../../data/remote_backend.dart';
 import '../../state/app_controller.dart';
 import '../../state/autocomplete_controller.dart';
 import '../../state/room_controller.dart';
+import '../orchestrator/orchestrator_sheets.dart';
 import '../sheets/file_preview_sheet.dart';
 import '../sheets/settings_sheet.dart';
 import '../widgets/common.dart';
@@ -23,14 +25,36 @@ import 'ghost_text_controller.dart';
 
 final _mentionPattern = RegExp(r'@([\w一-龥]*)$');
 
-/// 输入区：选择发言方式（全群 / 点名 / 各自作答 / 接力）、收件人、引用、@ 提及与接力参数。
+/// 供指挥台向全应用唯一的 Composer 请求预填文案或发起新 Run 的轻量信号。
+class ComposerIntent {
+  const ComposerIntent({this.prefillText, this.startNewRun = false, this.focus = true});
+  final String? prefillText;
+  final bool startNewRun;
+  final bool focus;
+}
+
+/// 输入区：选择发言方式（对话 / 指挥 / 讨论等）、收件人、引用、@ 提及与指挥运行快捷条。
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.room, required this.compact, this.header});
+  const Composer({
+    super.key,
+    required this.room,
+    required this.compact,
+    this.header,
+    this.inOrchestrator = false,
+    this.intentNotifier,
+  });
+
   final RoomController room;
   final bool compact;
 
-  /// 嵌在输入区顶部的状态行（接力进度）。
+  /// 嵌在输入区顶部的状态行（接力进度 / 待回答提问）。
   final Widget? header;
+
+  /// 是否正在指挥台视图底部渲染（自动切至指挥模式，并在 Run 快捷条右侧提供暂停/继续/停止）。
+  final bool inOrchestrator;
+
+  /// 外部意图通知（如在安排卡点击「说要改什么」或在多 Run 时点击「+」）。
+  final ValueNotifier<ComposerIntent?>? intentNotifier;
 
   @override
   State<Composer> createState() => _ComposerState();
@@ -54,9 +78,22 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   AppController? _app;
 
   SendMode _mode = SendMode.direct;
+  SendMode _chatSubMode = SendMode.direct;
+  bool _modeInitialized = false;
+  WorktreeMode _orchWorktreeMode = WorktreeMode.auto;
+  bool _orchObserveOnly = false;
+  bool _orchAutoStart = false;
+  String? _orchTemplateId;
+  String? _orchTemplateName;
+  String? _orchTargetRunId;
+  bool _orchForceNewRun = false;
+  bool _orchControlBusy = false;
+  String? _runLimitNotice;
+  String? _runLimitActiveRunId;
   final List<String> _to = [];
   int _limit = 8;
   String? _mention;
+  bool _hadText = false;
   bool _sending = false;
   bool _suppressDraftTrigger = false;
   final List<_DraftAttachment> _attachments = [];
@@ -79,8 +116,61 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     super.initState();
     _text.addListener(_onText);
     widget.room.replyTo.addListener(_onReply);
+    widget.intentNotifier?.addListener(_onIntent);
     _ghostFade.addListener(_paintGhostOverlay);
     _acceptFlash.addListener(_paintAcceptFlash);
+  }
+
+  @override
+  void didUpdateWidget(covariant Composer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.intentNotifier != widget.intentNotifier) {
+      oldWidget.intentNotifier?.removeListener(_onIntent);
+      widget.intentNotifier?.addListener(_onIntent);
+    }
+    if (oldWidget.room.roomId != widget.room.roomId) {
+      oldWidget.room.replyTo.removeListener(_onReply);
+      widget.room.replyTo.addListener(_onReply);
+      final app = _app;
+      _orchTargetRunId = null;
+      _orchForceNewRun = false;
+      _runLimitNotice = null;
+      _runLimitActiveRunId = null;
+      if (app != null) {
+        final saved = widget.inOrchestrator && (app.capabilities.orchestratorV1 || app.isDemo)
+            ? SendMode.orchestrate
+            : app.sendModeForRoom(widget.room.roomId);
+        _mode = saved;
+        if (saved.isChatMode) _chatSubMode = saved;
+      }
+    } else if (!oldWidget.inOrchestrator && widget.inOrchestrator) {
+      final app = _app;
+      if (app != null && (app.capabilities.orchestratorV1 || app.isDemo)) {
+        _mode = SendMode.orchestrate;
+        app.rememberRoomSendMode(widget.room.roomId, SendMode.orchestrate);
+      }
+    }
+  }
+
+  void _onIntent() {
+    final intent = widget.intentNotifier?.value;
+    if (intent == null || !mounted) return;
+    widget.intentNotifier?.value = null;
+    setState(() {
+      _mode = SendMode.orchestrate;
+      _app?.rememberRoomSendMode(widget.room.roomId, SendMode.orchestrate);
+      if (intent.startNewRun) {
+        _orchForceNewRun = true;
+        _orchTargetRunId = null;
+      } else {
+        _orchForceNewRun = false;
+      }
+      if (intent.prefillText != null) {
+        _text.text = intent.prefillText!;
+        _text.selection = TextSelection.collapsed(offset: _text.text.length);
+      }
+    });
+    if (intent.focus) _focus.requestFocus();
   }
 
   @override
@@ -96,14 +186,29 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       final members = _members;
       if (members.isNotEmpty) _to.add(members.first);
     }
+    if (!_modeInitialized) {
+      _modeInitialized = true;
+      final hasOrch = app.capabilities.orchestratorV1 || app.isDemo;
+      if (widget.inOrchestrator && hasOrch) {
+        _mode = SendMode.orchestrate;
+      } else {
+        final saved = app.sendModeForRoom(widget.room.roomId);
+        _mode = (saved == SendMode.orchestrate && !hasOrch) ? SendMode.direct : saved;
+        if (_mode.isChatMode) _chatSubMode = _mode;
+      }
+    }
     _paintGhostOverlay();
   }
 
   @override
   void dispose() {
-    _app?.autocomplete.removeListener(_onAutocompleteChanged);
-    _app?.autocomplete.clearSuggestion();
+    final autocomplete = _app?.autocomplete;
+    autocomplete?.removeListener(_onAutocompleteChanged);
+    // 切换圆桌时新旧输入框在同一帧交替：旧输入框在元素树锁定（finalizeTree）期间销毁，
+    // 此时同步清空会通知新输入框重建而触发断言，因此推迟到本帧结束后再清空。
+    if (autocomplete != null) scheduleMicrotask(autocomplete.clearSuggestion);
     widget.room.replyTo.removeListener(_onReply);
+    widget.intentNotifier?.removeListener(_onIntent);
     _ghostFade.dispose();
     _acceptFlash.dispose();
     _text.dispose();
@@ -219,8 +324,12 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     final cursor = value.selection.baseOffset < 0 ? value.text.length : value.selection.baseOffset;
     final before = value.text.substring(0, cursor.clamp(0, value.text.length));
     final q = _mentionPattern.firstMatch(before)?.group(1);
-    if (q != _mention) {
-      setState(() => _mention = q);
+    final hasText = value.text.trim().isNotEmpty;
+    if (q != _mention || hasText != _hadText) {
+      setState(() {
+        _mention = q;
+        _hadText = hasText;
+      });
     }
     if (!_suppressDraftTrigger) {
       _schedulePredict();
@@ -287,8 +396,11 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     setState(() {
       _mention = null;
       switch (_mode) {
+        case SendMode.orchestrate:
+          break;
         case SendMode.group:
           _mode = SendMode.direct;
+          _chatSubMode = SendMode.direct;
           _to
             ..clear()
             ..add(id);
@@ -298,6 +410,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
               _to.add(id);
             } else {
               _mode = SendMode.fanout;
+              _chatSubMode = SendMode.fanout;
               _to.add(id);
             }
           }
@@ -311,9 +424,12 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   void _toggle(String id) {
     setState(() {
       switch (_mode) {
+        case SendMode.orchestrate:
+          break;
         case SendMode.group:
         case SendMode.direct:
           _mode = SendMode.direct;
+          _chatSubMode = SendMode.direct;
           _to
             ..clear()
             ..add(id);
@@ -330,23 +446,60 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   void _setMode(SendMode m) {
     setState(() {
       _mode = m;
+      _runLimitNotice = null;
+      if (m.isChatMode) _chatSubMode = m;
       if (m == SendMode.discuss && _limit > 6) _limit = 4;
       final members = _members;
       if (m == SendMode.direct && _to.length > 1) _to.removeRange(1, _to.length);
-      if (m != SendMode.group && _to.isEmpty && members.isNotEmpty) _to.add(members.first);
+      if (m != SendMode.group && m != SendMode.orchestrate && _to.isEmpty && members.isNotEmpty) _to.add(members.first);
       if ((m == SendMode.fanout || m == SendMode.discuss || m == SendMode.relay || m == SendMode.board) && _to.length < 2) {
         for (final id in members) {
           if (!_to.contains(id)) _to.add(id);
         }
       }
     });
+    _app?.rememberRoomSendMode(widget.room.roomId, m);
+  }
+
+  RunSummary? _effectiveTargetRun() {
+    if (_orchForceNewRun) return null;
+    final live = widget.room.activeRuns;
+    if (live.isEmpty) return null;
+    if (_orchTargetRunId != null) {
+      final hit = live.where((r) => r.id == _orchTargetRunId).firstOrNull;
+      if (hit != null) return hit;
+    }
+    final sel = widget.room.selectedRun;
+    if (sel != null && sel.state.isLive) {
+      final hit = live.where((r) => r.id == sel.id).firstOrNull;
+      if (hit != null) return hit;
+      return sel.toSummary();
+    }
+    return live.first;
+  }
+
+  Future<void> _controlActiveRun(Future<void> Function() action, String okText) async {
+    if (_orchControlBusy) return;
+    setState(() => _orchControlBusy = true);
+    try {
+      await action();
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(okText)));
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('操作失败：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _orchControlBusy = false);
+    }
   }
 
   bool get _canSend =>
       (_text.text.trim().isNotEmpty || _readyAttachmentIds.isNotEmpty) &&
       !_sending &&
       !_uploadingAttachments &&
-      (_mode == SendMode.group || _to.isNotEmpty);
+      (_mode == SendMode.group || _mode == SendMode.orchestrate || _to.isNotEmpty);
 
   Future<void> _pickFiles() async {
     final app = _app;
@@ -526,22 +679,65 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       }
       boardPayload = {'budget': _limit, 'items': items};
     }
+    Json? orchPayload;
+    final targetRun = _mode == SendMode.orchestrate ? _effectiveTargetRun() : null;
+    if (_mode == SendMode.orchestrate) {
+      orchPayload = targetRun != null
+          ? {'runId': targetRun.id}
+          : {
+              if (_orchTemplateId != null) 'templateId': _orchTemplateId,
+              'autoStart': _orchAutoStart,
+              'observeOnly': _orchObserveOnly,
+              'worktreeMode': _orchWorktreeMode.name,
+            };
+    }
     try {
       await widget.room.send(
         body: body,
         mode: _mode,
-        recipients: _mode == SendMode.group ? const [] : List.of(_to),
+        recipients: (_mode == SendMode.group || _mode == SendMode.orchestrate) ? const [] : List.of(_to),
         handoffLimit: _mode.usesBudget ? _limit : null,
         doneWhen: _mode.usesBudget ? _doneWhen.text : null,
         attachmentIds: attachmentIds,
         board: boardPayload,
+        orchestrate: orchPayload,
       );
+      _app?.rememberRoomSendMode(widget.room.roomId, _mode);
+      if (_mode == SendMode.orchestrate) {
+        _orchTemplateId = null;
+        _orchTemplateName = null;
+        _orchForceNewRun = false;
+        _runLimitNotice = null;
+        _runLimitActiveRunId = null;
+      }
       if (_mode.usesBudget) _doneWhen.clear();
       if (_mode == SendMode.board) {
         for (final bi in _boardItems) {
           bi.title.clear();
           bi.paths.clear();
           bi.acceptance.clear();
+        }
+      }
+    } on BackendException catch (e) {
+      _text.text = body;
+      if (mounted) {
+        setState(() {
+          _attachments
+            ..clear()
+            ..addAll(backupAttachments);
+          if (e.code == 'run_limit') {
+            String? activeId;
+            final rawActive = e.details['activeRuns'];
+            if (rawActive is List && rawActive.isNotEmpty && rawActive.first is Map) {
+              activeId = (rawActive.first as Map)['id']?.toString();
+            }
+            activeId ??= widget.room.activeRuns.firstOrNull?.id;
+            _runLimitActiveRunId = activeId;
+            _runLimitNotice = '当前圆桌已有进行中的 Run，已达并发上限。请先结束当前 Run，或在主机设置里调高并发上限。';
+          }
+        });
+        if (e.code != 'run_limit') {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('发送失败：${e.message}')));
         }
       }
     } on Object catch (e) {
@@ -635,12 +831,16 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
 
   String _modeHint(AppController app) {
     final names = [for (final id in _to) app.nameOf(id)];
+    final targetRun = _mode == SendMode.orchestrate ? _effectiveTargetRun() : null;
     return switch (_mode) {
+      SendMode.orchestrate => targetRun != null
+          ? '对「${targetRun.title}」的指挥者说（如：进展如何 / 调整分工 / 换人）…'
+          : '交代目标、分工或验收要求，指挥者会先拟定安排给你确认…',
       SendMode.group => '公开发言到圆桌时间线，不唤醒任何成员',
       SendMode.direct => names.isEmpty ? '选择一位成员' : '只唤醒 ${names.first}（圆桌全体可见，其他成员旁听）',
       SendMode.fanout => '${names.join('、')} 各自独立作答，互不触发',
       SendMode.discuss => names.length < 2
-          ? '圆桌互评至少选择两位成员'
+          ? '讨论至少选择两位成员'
           : '${names.join('、')} 公开互相交流意见，最多 $_limit 轮，交接自动写入双轨纪要',
       SendMode.relay => names.length < 2
           ? '接力至少需要两位成员'
@@ -649,6 +849,396 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
           ? '看板协作请选择至少一位参与成员'
           : '下发看板协作任务（预算 $_limit），${names.join('、')} 按依赖自动认领并过验收门禁',
     };
+  }
+
+  Future<void> _pickOrchTemplate() async {
+    final tpl = await showOrchestratorTemplatesSheet(
+      context,
+      roomId: widget.room.roomId,
+      saveFromRun: widget.room.selectedRun,
+    );
+    if (tpl == null || !mounted) return;
+    setState(() {
+      _mode = SendMode.orchestrate;
+      _orchForceNewRun = true;
+      _orchTargetRunId = null;
+      _orchTemplateId = tpl.id;
+      _orchTemplateName = tpl.name;
+      if (_text.text.trim().isEmpty) {
+        _text.text = '按模板「${tpl.name}」执行：';
+      }
+    });
+    _app?.rememberRoomSendMode(widget.room.roomId, SendMode.orchestrate);
+    _focus.requestFocus();
+  }
+
+  int get _activeOrchOptionCount =>
+      (_orchObserveOnly ? 1 : 0) +
+      (_orchAutoStart ? 1 : 0) +
+      (_orchTemplateId != null ? 1 : 0) +
+      (!_orchObserveOnly && _orchWorktreeMode != WorktreeMode.auto ? 1 : 0);
+
+  Widget _buildOrchOptionsMenu(BuildContext context, AppController app) {
+    final c = context.colors;
+    final optCount = _activeOrchOptionCount;
+    return PopupMenuButton<String>(
+      tooltip: '指挥选项（只读观察 / 直接开始 / 隔离 / 模板 / 分工习惯）',
+      onSelected: (value) {
+        switch (value) {
+          case 'observe':
+            setState(() => _orchObserveOnly = !_orchObserveOnly);
+          case 'autoStart':
+            setState(() => _orchAutoStart = !_orchAutoStart);
+          case 'wt_auto':
+            setState(() => _orchWorktreeMode = WorktreeMode.auto);
+          case 'wt_always':
+            setState(() => _orchWorktreeMode = WorktreeMode.always);
+          case 'wt_serialize':
+            setState(() => _orchWorktreeMode = WorktreeMode.serialize);
+          case 'template':
+            unawaited(_pickOrchTemplate());
+          case 'habits':
+            unawaited(showOrchestratorHabitsSheet(context, roomId: widget.room.roomId));
+          case 'console':
+            app.openOrchestratorConsole(targetRoomId: widget.room.roomId);
+        }
+      },
+      itemBuilder: (context) => [
+        CheckedPopupMenuItem<String>(
+          value: 'observe',
+          checked: _orchObserveOnly,
+          child: const Text('只读观察（不修改工作区）'),
+        ),
+        CheckedPopupMenuItem<String>(
+          value: 'autoStart',
+          checked: _orchAutoStart,
+          child: const Text('直接开始（跳过确认）'),
+        ),
+        if (!_orchObserveOnly) ...[
+          const PopupMenuDivider(),
+          CheckedPopupMenuItem<String>(
+            value: 'wt_auto',
+            checked: _orchWorktreeMode == WorktreeMode.auto,
+            child: const Text('隔离策略：智能隔离（推荐）'),
+          ),
+          CheckedPopupMenuItem<String>(
+            value: 'wt_always',
+            checked: _orchWorktreeMode == WorktreeMode.always,
+            child: const Text('隔离策略：始终隔离'),
+          ),
+          CheckedPopupMenuItem<String>(
+            value: 'wt_serialize',
+            checked: _orchWorktreeMode == WorktreeMode.serialize,
+            child: const Text('隔离策略：串行排队'),
+          ),
+        ],
+        const PopupMenuDivider(),
+        PopupMenuItem<String>(
+          value: 'template',
+          child: Row(
+            children: [
+              const Icon(Icons.bookmarks_outlined, size: 16),
+              const SizedBox(width: 8),
+              Text(_orchTemplateName != null ? '模板：$_orchTemplateName' : '从常用模板发起…'),
+            ],
+          ),
+        ),
+        const PopupMenuItem<String>(
+          value: 'habits',
+          child: Row(
+            children: [
+              Icon(Icons.auto_awesome_outlined, size: 16),
+              SizedBox(width: 8),
+              Text('分工习惯与建议…'),
+            ],
+          ),
+        ),
+        if (!widget.inOrchestrator) ...[
+          const PopupMenuDivider(),
+          const PopupMenuItem<String>(
+            value: 'console',
+            child: Row(
+              children: [
+                Icon(Icons.hub_outlined, size: 16),
+                SizedBox(width: 8),
+                Text('打开指挥台视图'),
+              ],
+            ),
+          ),
+        ],
+      ],
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: optCount > 0 ? c.accentSoft : c.cardHigh,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: optCount > 0 ? c.accent : c.paneBorder),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.tune_rounded, size: 14, color: optCount > 0 ? c.accent : c.textSecondary),
+            const SizedBox(width: 5),
+            Text(
+              optCount > 0 ? '指挥选项 ($optCount)' : '指挥选项',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: optCount > 0 ? c.accent : c.textSecondary,
+              ),
+            ),
+            Icon(Icons.arrow_drop_down_rounded, size: 16, color: optCount > 0 ? c.accent : c.textSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOrchestratorRunBar(BuildContext context, AppController app) {
+    final c = context.colors;
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.room, widget.room.selectedRunId, app.hostMaxActiveRunsPerRoom]),
+      builder: (context, _) {
+        final liveRuns = widget.room.activeRuns;
+        final target = _effectiveTargetRun();
+        final limit = app.hostMaxActiveRunsPerRoom.value;
+        final canStartMore = liveRuns.length < limit;
+
+        if (target != null) {
+          final stateColor = switch (target.state) {
+            RunState.running => const Color(0xFF3BE6C4),
+            RunState.draft || RunState.compiling => c.accent,
+            RunState.waitingUser || RunState.paused => c.warning,
+            RunState.done => c.success,
+            RunState.stopped || RunState.failed => c.danger,
+          };
+          return Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: c.cardHigh,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.paneBorder),
+              ),
+              child: Row(
+                children: [
+                  Container(width: 7, height: 7, decoration: BoxDecoration(color: stateColor, shape: BoxShape.circle)),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      '对「${target.title}」说话',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  PopupMenuButton<String>(
+                    tooltip: '切换说话对象或发起新运行',
+                    onSelected: (v) {
+                      if (v == '__new__') {
+                        setState(() {
+                          _orchForceNewRun = true;
+                          _orchTargetRunId = null;
+                        });
+                      } else {
+                        setState(() {
+                          _orchForceNewRun = false;
+                          _orchTargetRunId = v;
+                          _runLimitNotice = null;
+                        });
+                        unawaited(widget.room.selectRun(v));
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      for (final r in liveRuns)
+                        CheckedPopupMenuItem<String>(
+                          value: r.id,
+                          checked: r.id == target.id,
+                          child: Text('${r.title}（${r.state.label}）', maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ),
+                      const PopupMenuDivider(),
+                      PopupMenuItem<String>(
+                        value: '__new__',
+                        child: Text(
+                          canStartMore ? '发起新的指挥运行' : '发起新的指挥运行（需调高并发上限）',
+                          style: TextStyle(color: canStartMore ? c.accent : c.textSecondary),
+                        ),
+                      ),
+                    ],
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: c.codeBg,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: c.paneBorder),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('切换', style: TextStyle(fontSize: 11, color: c.textSecondary, fontWeight: FontWeight.w500)),
+                          Icon(Icons.arrow_drop_down_rounded, size: 14, color: c.textSecondary),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (widget.inOrchestrator) ...[
+                    const SizedBox(width: 8),
+                    if (target.state == RunState.running)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 0),
+                          minimumSize: const Size(0, 28),
+                        ),
+                        onPressed: _orchControlBusy
+                            ? null
+                            : () => _controlActiveRun(() => widget.room.pauseRun(target.id), '已暂停运行'),
+                        icon: const Icon(Icons.pause_rounded, size: 14),
+                        label: const Text('暂停', style: TextStyle(fontSize: 11.5)),
+                      ),
+                    if (target.state == RunState.paused)
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 0),
+                          minimumSize: const Size(0, 28),
+                        ),
+                        onPressed: _orchControlBusy
+                            ? null
+                            : () => _controlActiveRun(() => widget.room.resumeRun(target.id), '已恢复运行'),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 14),
+                        label: const Text('继续', style: TextStyle(fontSize: 11.5)),
+                      ),
+                    if (target.state.isLive) ...[
+                      const SizedBox(width: 6),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: c.danger,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 0),
+                          minimumSize: const Size(0, 28),
+                        ),
+                        onPressed: _orchControlBusy
+                            ? null
+                            : () => _controlActiveRun(() => widget.room.stopRun(target.id), '已停止运行'),
+                        icon: const Icon(Icons.stop_rounded, size: 14),
+                        label: const Text('停止', style: TextStyle(fontSize: 11.5)),
+                      ),
+                    ],
+                  ] else ...[
+                    const SizedBox(width: 6),
+                    Pressable(
+                      onTap: () => app.openOrchestratorConsole(targetRoomId: widget.room.roomId, runId: target.id),
+                      builder: (context, hi, _) => Text(
+                        '打开指挥台',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: hi ? c.text : c.accent),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }
+
+        // 无进行中 Run（或用户显式切到发起新 Run）
+        return Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(
+            children: [
+              Icon(Icons.hub_outlined, size: 14, color: c.accent),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _orchAutoStart ? '已选直接开始：发送后将直接执行' : '指挥者会先拟定安排给你确认',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                ),
+              ),
+              if (_orchObserveOnly) ...[
+                const SizedBox(width: 6),
+                Tag('只读观察', color: c.accent, filled: true),
+              ],
+              if (_orchTemplateName != null) ...[
+                const SizedBox(width: 6),
+                Tag('模板：$_orchTemplateName', color: c.info, filled: true),
+              ],
+              if (liveRuns.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Pressable(
+                  onTap: () => setState(() {
+                    _orchForceNewRun = false;
+                    _orchTargetRunId = liveRuns.first.id;
+                    _runLimitNotice = null;
+                  }),
+                  builder: (context, hi, _) => Text(
+                    '切回当前 Run',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: hi ? c.text : c.accent),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildRunLimitBanner(BuildContext context, AppController app) {
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 7, 6, 7),
+        decoration: BoxDecoration(
+          color: c.warning.withValues(alpha: c.isDark ? 0.14 : 0.1),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: c.warning.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, size: 16, color: c.warning),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _runLimitNotice!,
+                style: TextStyle(fontSize: 12, color: c.text),
+              ),
+            ),
+            if (_runLimitActiveRunId != null)
+              TextButton(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: () {
+                  final id = _runLimitActiveRunId!;
+                  setState(() {
+                    _orchForceNewRun = false;
+                    _orchTargetRunId = id;
+                    _runLimitNotice = null;
+                  });
+                  app.openOrchestratorConsole(targetRoomId: widget.room.roomId, runId: id);
+                },
+                child: const Text('查看当前 Run'),
+              ),
+            TextButton(
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              onPressed: () => showSettingsSheet(context, initialTab: SettingsTab.hostOps),
+              child: const Text('主机设置'),
+            ),
+            IconAction(
+              icon: Icons.close_rounded,
+              size: 22,
+              iconSize: 14,
+              tooltip: '关闭提示',
+              onTap: () => setState(() => _runLimitNotice = null),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -661,49 +1251,143 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     final c = context.colors;
     final members = _members;
     final suggestions = _suggestions();
-    final availableModes = [
-      SendMode.group,
-      SendMode.direct,
-      SendMode.fanout,
-      SendMode.discuss,
-      SendMode.relay,
-      if (app.capabilities.boardCollaboration || app.isDemo) SendMode.board,
-    ];
-    if (!availableModes.contains(_mode)) _mode = SendMode.direct;
+    final hasOrch = app.capabilities.orchestratorV1 || app.isDemo;
 
-    final modePill = SegmentedPill<SendMode>(
-      values: availableModes,
-      selected: _mode,
-      label: (m) => switch (m) {
-        SendMode.fanout => compact ? '各自' : '各自作答',
-        SendMode.discuss => '互评',
-        SendMode.board => '看板',
-        _ => m.label,
-      },
-      onChanged: _setMode,
-      height: 30,
-    );
-
-    final chips = AnimatedOpacity(
-      duration: Motion.medium,
-      opacity: _mode == SendMode.group ? 0.4 : 1,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final id in members) ...[
-              _RecipientChip(
-                memberId: id,
-                selected: _mode != SendMode.group && _to.contains(id),
-                order: _mode == SendMode.relay && _to.contains(id) ? _to.indexOf(id) + 1 : null,
-                onTap: () => _toggle(id),
-              ),
-              const SizedBox(width: 6),
+    // 0.9 收敛三大主模式：对话 | 指挥 | 讨论（默认对话；旧接力/看板协作折叠至更多菜单保留兼容）。
+    final Widget modePill;
+    if (hasOrch) {
+      final primary = _mode == SendMode.orchestrate
+          ? 'orchestrate'
+          : (_mode == SendMode.discuss ? 'discuss' : 'chat');
+      modePill = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: compact ? 210 : 226,
+            child: SegmentedPill<String>(
+              values: const ['chat', 'orchestrate', 'discuss'],
+              selected: primary,
+              label: (k) => switch (k) {
+                'orchestrate' => '指挥',
+                'chat' => '对话',
+                _ => '讨论',
+              },
+              onChanged: (k) {
+                if (k == 'orchestrate') {
+                  _setMode(SendMode.orchestrate);
+                } else if (k == 'discuss') {
+                  _setMode(SendMode.discuss);
+                } else {
+                  _setMode(_chatSubMode);
+                }
+              },
+              height: 30,
+            ),
+          ),
+          const SizedBox(width: 6),
+          PopupMenuButton<SendMode>(
+            tooltip: '更多兼容模式（接力 / 看板协作）',
+            onSelected: _setMode,
+            itemBuilder: (context) => [
+              const PopupMenuItem(value: SendMode.relay, child: Text('接力（旧模式兼容）')),
+              if (app.capabilities.boardCollaboration || app.isDemo)
+                const PopupMenuItem(value: SendMode.board, child: Text('看板协作（旧模式兼容）')),
             ],
-          ],
+            child: Container(
+              height: 28,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                color: (_mode == SendMode.relay || _mode == SendMode.board) ? c.accentSoft : c.cardHigh,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: (_mode == SendMode.relay || _mode == SendMode.board) ? c.accent : c.paneBorder,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _mode == SendMode.relay
+                        ? '接力'
+                        : (_mode == SendMode.board ? '看板' : '更多'),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: (_mode == SendMode.relay || _mode == SendMode.board) ? c.accent : c.textSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  Icon(Icons.arrow_drop_down_rounded, size: 16, color: c.textSecondary),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    } else {
+      final availableModes = [
+        SendMode.group,
+        SendMode.direct,
+        SendMode.fanout,
+        SendMode.discuss,
+        SendMode.relay,
+        if (app.capabilities.boardCollaboration || app.isDemo) SendMode.board,
+      ];
+      if (!availableModes.contains(_mode)) _mode = SendMode.direct;
+      modePill = SizedBox(
+        width: availableModes.length > 5 ? 430 : 380,
+        child: SegmentedPill<SendMode>(
+          values: availableModes,
+          selected: _mode,
+          label: (m) => switch (m) {
+            SendMode.fanout => compact ? '各自' : '各自作答',
+            SendMode.discuss => '讨论',
+            SendMode.board => '看板',
+            _ => m.label,
+          },
+          onChanged: _setMode,
+          height: 30,
         ),
-      ),
-    );
+      );
+    }
+
+    final Widget rightStrip;
+    if (_mode == SendMode.orchestrate) {
+      rightStrip = _buildOrchOptionsMenu(context, app);
+    } else {
+      rightStrip = AnimatedOpacity(
+        duration: Motion.medium,
+        opacity: _mode == SendMode.group ? 0.45 : 1,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              if (hasOrch && _mode.isChatMode) ...[
+                for (final sub in const [SendMode.direct, SendMode.group, SendMode.fanout])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: ChoiceChip(
+                      label: Text(sub == SendMode.fanout ? '各自' : sub.label, style: const TextStyle(fontSize: 11)),
+                      selected: _mode == sub,
+                      onSelected: (_) => _setMode(sub),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                const SizedBox(width: 4),
+              ],
+              for (final id in members) ...[
+                _RecipientChip(
+                  memberId: id,
+                  selected: _mode != SendMode.group && _to.contains(id),
+                  order: _mode == SendMode.relay && _to.contains(id) ? _to.indexOf(id) + 1 : null,
+                  onTap: () => _toggle(id),
+                ),
+                const SizedBox(width: 6),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
 
     final hint = _mobile ? _modeHint(app) : '${_modeHint(app)}  ·  Enter 发送';
     return GlassPanel(
@@ -717,15 +1401,17 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
           if (compact) ...[
             modePill,
             const SizedBox(height: 6),
-            chips,
+            rightStrip,
           ] else
             Row(
               children: [
-                SizedBox(width: availableModes.length > 5 ? 430 : 380, child: modePill),
+                modePill,
                 const SizedBox(width: 10),
-                Expanded(child: Align(alignment: Alignment.centerRight, child: chips)),
+                Expanded(child: Align(alignment: Alignment.centerRight, child: rightStrip)),
               ],
             ),
+          if (_mode == SendMode.orchestrate) _buildOrchestratorRunBar(context, app),
+          if (_runLimitNotice != null) _buildRunLimitBanner(context, app),
           ValueListenableBuilder<Message?>(
             valueListenable: widget.room.replyTo,
             builder: (context, reply, _) => AnimatedSize(
@@ -1390,13 +2076,18 @@ class _SendButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final isOrch = mode == SendMode.orchestrate;
     final isRelay = mode == SendMode.relay;
     final isDiscuss = mode == SendMode.discuss;
     final isBoard = mode == SendMode.board;
-    final label = isBoard ? '下发看板' : (isRelay ? '开始接力' : (isDiscuss ? '发起互评' : '发送'));
-    final icon = isBoard
-        ? Icons.view_kanban_rounded
-        : (isRelay ? Icons.route_rounded : (isDiscuss ? Icons.groups_2_rounded : Icons.arrow_upward_rounded));
+    final label = isOrch
+        ? '发起指挥编排'
+        : (isBoard ? '下发看板' : (isRelay ? '开始接力' : (isDiscuss ? '发起互评' : '发送')));
+    final icon = isOrch
+        ? Icons.hub_rounded
+        : (isBoard
+            ? Icons.view_kanban_rounded
+            : (isRelay ? Icons.route_rounded : (isDiscuss ? Icons.groups_2_rounded : Icons.arrow_upward_rounded)));
     return Pressable(
       onTap: enabled ? onTap : null,
       pressScale: 0.86,

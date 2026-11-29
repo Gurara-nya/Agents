@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
 
 import 'collab_models.dart';
+import 'orchestrator_models.dart';
 
 export 'collab_models.dart';
+export 'orchestrator_models.dart';
 
 /// 客户端与主机服务之间的数据模型。
 ///
@@ -66,6 +68,7 @@ class Member {
     this.unavailableReason,
     this.turnKey,
     this.description = '',
+    this.aliases = const [],
     this.color,
     this.builtin = false,
     this.archived = false,
@@ -105,6 +108,9 @@ class Member {
   /// 档案里的职责说明（成员卡副标题）。
   final String description;
 
+  /// 动态成员别名（用于指挥者自然语言点将匹配，如 6.2 Sol / Neon）。
+  final List<String> aliases;
+
   /// 档案颜色 #RRGGBB；为空时按 ID 取内置配色。
   final String? color;
   final bool builtin;
@@ -126,6 +132,7 @@ class Member {
     Object? unavailableReason = _keep,
     String? name,
     String? description,
+    List<String>? aliases,
     Object? color = _keep,
     bool? archived,
     String? defaultModel,
@@ -146,6 +153,7 @@ class Member {
         unavailableReason:
             identical(unavailableReason, _keep) ? this.unavailableReason : unavailableReason as String?,
         description: description ?? this.description,
+        aliases: aliases ?? this.aliases,
         color: identical(color, _keep) ? this.color : color as String?,
         builtin: builtin,
         archived: archived ?? this.archived,
@@ -158,6 +166,7 @@ class Member {
   Member withProfile(MemberProfile p) => copyWith(
         name: p.name,
         description: p.description,
+        aliases: p.aliases,
         color: p.color,
         archived: p.archived,
         defaultModel: p.model,
@@ -177,6 +186,7 @@ class Member {
         turnKey: j['turnKey'] as String?,
         unavailableReason: j['unavailableReason'] as String?,
         description: j['description'] as String? ?? '',
+        aliases: _strings(j['aliases']),
         color: j['color'] as String?,
         builtin: j['builtin'] as bool? ?? false,
         archived: j['archived'] as bool? ?? false,
@@ -254,7 +264,7 @@ class GitState {
   final int dirtyCount;
   final String lastCommit;
 
-  /// 项目级单写锁：同一时间仅一位成员修改工作副本，该项目下所有专题圆桌实时共享。
+  /// 兼容旧主机保留字段（现代主机默认并行可写）。
   final String? writeLockMemberId;
   final String? writeLockRoomId;
   final DateTime? updatedAt;
@@ -415,6 +425,9 @@ class BoardItem {
     this.paths = const [],
     this.acceptance,
     this.mandate,
+    this.runId,
+    this.orchestratorTaskId,
+    this.iteration,
     this.updatedBy = systemId,
     required this.updatedAt,
     this.version = 1,
@@ -434,6 +447,9 @@ class BoardItem {
   final List<String> paths;
   final AcceptanceSpec? acceptance;
   final Json? mandate;
+  final String? runId;
+  final String? orchestratorTaskId;
+  final int? iteration;
   final String updatedBy;
   final DateTime updatedAt;
   final int version;
@@ -470,6 +486,9 @@ class BoardItem {
         paths: paths ?? this.paths,
         acceptance: identical(acceptance, _keep) ? this.acceptance : acceptance as AcceptanceSpec?,
         mandate: identical(mandate, _keep) ? this.mandate : mandate as Json?,
+        runId: runId,
+        orchestratorTaskId: orchestratorTaskId,
+        iteration: iteration,
         updatedBy: updatedBy ?? this.updatedBy,
         updatedAt: updatedAt ?? this.updatedAt,
         version: version ?? this.version,
@@ -490,6 +509,9 @@ class BoardItem {
         paths: _strings(j['paths']),
         acceptance: AcceptanceSpec.fromWire(j['acceptance']),
         mandate: (j['mandate'] as Map?)?.cast<String, Object?>(),
+        runId: j['runId'] as String?,
+        orchestratorTaskId: j['orchestratorTaskId'] as String?,
+        iteration: (j['iteration'] as num?)?.toInt(),
         updatedBy: j['updatedBy'] as String? ?? systemId,
         updatedAt: _time(j['updatedAt']),
         version: (j['version'] as num?)?.toInt() ?? 1,
@@ -884,21 +906,24 @@ class Message {
 // 任务、圆桌讨论 / 接力与产物
 // ---------------------------------------------------------------------------
 
-/// 发言方式：全群（不唤醒）、点名（1对1全体可见）、各自作答、圆桌互评（多选互聊）、接力、看板协作（0.8+）。
-enum SendMode { group, direct, fanout, discuss, relay, board }
+/// 发言方式：指挥（0.9 核心编排）、全群、点名、各自作答、讨论，以及向后兼容保留的接力与看板协作。
+enum SendMode { orchestrate, group, direct, fanout, discuss, relay, board }
 
 extension SendModeInfo on SendMode {
   String get label => switch (this) {
+        SendMode.orchestrate => '指挥',
         SendMode.group => '全群',
         SendMode.direct => '点名',
         SendMode.fanout => '各自作答',
-        SendMode.discuss => '圆桌互评',
+        SendMode.discuss => '讨论',
         SendMode.relay => '接力',
         SendMode.board => '看板协作',
       };
 
   bool get usesBudget => this == SendMode.relay || this == SendMode.discuss;
   bool get isBoard => this == SendMode.board;
+  bool get isOrchestrate => this == SendMode.orchestrate;
+  bool get isChatMode => this == SendMode.direct || this == SendMode.group || this == SendMode.fanout;
 }
 
 enum RelayStatus { idle, running, paused, awaitingUser, finished, stopped }
@@ -1159,6 +1184,19 @@ class ApprovalRule {
       );
 }
 
+/// 宿主内置固定安全守卫（只读，展示在权限页中，不随规则 PUT 修改）。
+@immutable
+class ApprovalGuard {
+  const ApprovalGuard({required this.id, required this.text});
+  final String id;
+  final String text;
+
+  factory ApprovalGuard.fromJson(Json j) => ApprovalGuard(
+        id: j['id'] as String? ?? '',
+        text: j['text'] as String? ?? '',
+      );
+}
+
 @immutable
 class ApprovalRulesDoc {
   const ApprovalRulesDoc({
@@ -1167,6 +1205,7 @@ class ApprovalRulesDoc {
     this.revision = 1,
     this.etag = '',
     this.rules = const [],
+    this.guards = const [],
   });
 
   final String roomId;
@@ -1174,6 +1213,7 @@ class ApprovalRulesDoc {
   final int revision;
   final String etag;
   final List<ApprovalRule> rules;
+  final List<ApprovalGuard> guards;
 
   factory ApprovalRulesDoc.fromJson(Json j) => ApprovalRulesDoc(
         roomId: j['roomId'] as String? ?? '',
@@ -1181,6 +1221,7 @@ class ApprovalRulesDoc {
         revision: (j['revision'] as num?)?.toInt() ?? 1,
         etag: j['etag'] as String? ?? '',
         rules: _maps(j['rules']).map(ApprovalRule.fromJson).toList(),
+        guards: _maps(j['guards']).map(ApprovalGuard.fromJson).toList(),
       );
 }
 
@@ -1605,6 +1646,8 @@ class RoomSnapshot {
     this.artifactsNextOffset,
     this.pendingApprovalsCursor,
     this.resolvedApprovalsCursor,
+    this.activeRuns = const [],
+    this.runsNextBefore,
   });
 
   final Room room;
@@ -1622,6 +1665,8 @@ class RoomSnapshot {
   final int? artifactsNextOffset;
   final String? pendingApprovalsCursor;
   final String? resolvedApprovalsCursor;
+  final List<RunSummary> activeRuns;
+  final String? runsNextBefore;
 
   factory RoomSnapshot.fromJson(Json j) => RoomSnapshot(
         cursor: (j['cursor'] as num?)?.toInt() ?? 0,
@@ -1639,6 +1684,8 @@ class RoomSnapshot {
         artifactsNextOffset: (j['artifactsNextOffset'] as num?)?.toInt(),
         pendingApprovalsCursor: j['pendingApprovalsCursor'] as String?,
         resolvedApprovalsCursor: j['resolvedApprovalsCursor'] as String?,
+        activeRuns: _maps(j['activeRuns']).map(RunSummary.fromJson).toList(),
+        runsNextBefore: j['runsNextBefore'] as String?,
       );
 }
 
@@ -1655,6 +1702,7 @@ class SendMessageRequest {
     this.doneWhen,
     this.attachmentIds = const [],
     this.board,
+    this.orchestrate,
   });
 
   final String clientMessageId;
@@ -1662,7 +1710,7 @@ class SendMessageRequest {
   final String body;
   final SendMode mode;
 
-  /// 点名：1 位；各自作答/圆桌互评/看板协作：若干位；接力：按顺序，第一位是起点。
+  /// 点名：1 位；各自作答/圆桌互评/看板协作：若干位；接力：按顺序，第一位是起点；指挥可为空。
   final List<String> recipients;
   final String? replyToId;
   final int? handoffLimit;
@@ -1671,6 +1719,9 @@ class SendMessageRequest {
 
   /// mode=board 时的结构化看板定义：{budget, items:[{id,title,dependsOn,paths,acceptance}]}。
   final Json? board;
+
+  /// mode=orchestrate 时的指挥参数：{runId, templateId, autoStart, observeOnly, worktreeMode}。
+  final Json? orchestrate;
 
   Json toJson() => {
         'clientMessageId': clientMessageId,
@@ -1681,6 +1732,7 @@ class SendMessageRequest {
         if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
         if (mode.usesBudget) 'relay': {'handoffLimit': handoffLimit ?? 6, 'doneWhen': doneWhen},
         if (mode.isBoard && board != null) 'board': board,
+        if (mode.isOrchestrate && orchestrate != null) 'orchestrate': orchestrate,
       };
 }
 
@@ -1753,6 +1805,12 @@ class HostCapabilities {
   bool get hostUsage => has('host.usage');
   bool get runtimesAcpProfiles => has('runtimes.acpProfiles');
   bool get hostAutomations => has('host.automations');
+  bool get orchestratorV1 => has('orchestrator.v1');
+  bool get orchestratorControls => has('orchestrator.controls');
+  bool get orchestratorMultiRun => has('orchestrator.multiRun');
+  bool get orchestratorCheckIds => has('orchestrator.checkIds');
+  bool get membersAliases => has('members.aliases');
+  bool get membersAgentPage => has('members.agentPage');
   bool get artifactsPreview => has('artifacts.preview') || has('files.browse');
 
   factory HostCapabilities.fromJson(Json j) => HostCapabilities(
@@ -2633,6 +2691,7 @@ class MemberProfile {
     this.vendorId,
     required this.model,
     this.description = '',
+    this.aliases = const [],
     this.instructions,
     this.color,
     this.builtin = false,
@@ -2651,6 +2710,7 @@ class MemberProfile {
   /// 默认模型：新会话使用；已有会话保持其绑定模型。
   final String model;
   final String description;
+  final List<String> aliases;
 
   /// 每轮指令；列表接口不返回，读取单个档案时才有（为 null 表示未读取）。
   final String? instructions;
@@ -2669,6 +2729,7 @@ class MemberProfile {
         vendorId: j['vendor'] as String?,
         model: (j['defaultModel'] ?? j['model']) as String? ?? '',
         description: j['description'] as String? ?? '',
+        aliases: _strings(j['aliases']),
         instructions: j['instructions'] as String?,
         color: j['color'] as String?,
         builtin: j['builtin'] as bool? ?? false,
@@ -2681,6 +2742,7 @@ class MemberProfile {
     String? name,
     String? model,
     String? description,
+    List<String>? aliases,
     Object? instructions = _keep,
     Object? color = _keep,
     bool? archived,
@@ -2694,6 +2756,7 @@ class MemberProfile {
         vendorId: vendorId,
         model: model ?? this.model,
         description: description ?? this.description,
+        aliases: aliases ?? this.aliases,
         instructions: identical(instructions, _keep) ? this.instructions : instructions as String?,
         color: identical(color, _keep) ? this.color : color as String?,
         builtin: builtin,
@@ -2713,6 +2776,7 @@ class ProfileDraft {
     this.vendorId,
     required this.model,
     this.description = '',
+    this.aliases = const [],
     this.instructions = '',
     this.color,
   });
@@ -2726,6 +2790,7 @@ class ProfileDraft {
   final String? vendorId;
   final String model;
   final String description;
+  final List<String> aliases;
   final String instructions;
   final String? color;
 
@@ -2735,6 +2800,7 @@ class ProfileDraft {
         'vendor': (vendorId != null && vendorId!.isNotEmpty) ? vendorId : vendor.name,
         'model': model.trim(),
         'description': description.trim(),
+        if (aliases.isNotEmpty) 'aliases': aliases,
         'instructions': instructions.trim(),
         'color': color,
       };
@@ -2744,6 +2810,7 @@ class ProfileDraft {
         if (name.trim() != p.name) 'name': name.trim(),
         if (model.trim() != p.model) 'model': model.trim(),
         if (description.trim() != p.description) 'description': description.trim(),
+        if (!listEquals(aliases, p.aliases)) 'aliases': aliases,
         if (p.instructions != null && instructions.trim() != p.instructions) 'instructions': instructions.trim(),
         if (color != p.color) 'color': color,
       };
@@ -2826,7 +2893,7 @@ class MemberWorkspace {
   /// roomProject / assigned / scribePrivate / projectReadOnly。
   final String sourceMode;
 
-  /// 当前是否持有项目写锁。
+  /// 当前席位是否可写。
   final bool writable;
 
   /// 0.8 Worktree 隔离模式：`shared` 或 `worktree`。
@@ -2997,8 +3064,156 @@ class DirListing {
 // 成员运行设置（模型、思考强度、权限、审批策略 / Agy 模式）
 // ---------------------------------------------------------------------------
 
+/// 权限档位可读标签（成员单页 5 档人话抽象）。
+String permissionPresetLabel(String preset) => switch (preset) {
+      'readOnly' => '只读',
+      'askFirst' => '可改项目，先问我',
+      'autoRules' => '可改项目，常用命令自动放行',
+      'handsOff' => '放手做',
+      'fullAccess' => '完全访问',
+      _ => preset,
+    };
+
+/// 席位模型来源与验证状态（Host 0.9 `members.agentPage`）。
+@immutable
+class SeatModelInfo {
+  const SeatModelInfo({
+    required this.value,
+    this.source = 'profile',
+    this.profileDefault = '',
+    this.verified = false,
+  });
+
+  final String value;
+
+  /// `profile`（跟随角色默认）或 `seat`（本桌单独指定）。
+  final String source;
+  final String profileDefault;
+  final bool verified;
+
+  bool get isFollowingDefault => source == 'profile';
+
+  factory SeatModelInfo.fromJson(Json j) => SeatModelInfo(
+        value: j['value'] as String? ?? '',
+        source: j['source'] as String? ?? 'profile',
+        profileDefault: j['profileDefault'] as String? ?? '',
+        verified: j['verified'] as bool? ?? false,
+      );
+}
+
+/// 生效权限上的额外限制条（如宿主守卫、计划先审、指挥运行只读、书记员只读）。
+@immutable
+class PermissionRestriction {
+  const PermissionRestriction({required this.source, required this.text});
+  final String source; // hostGuard | planGate | orchestratorTask | scribe
+  final String text;
+
+  String get sourceLabel => switch (source) {
+        'orchestratorTask' => '指挥运行限制',
+        'planGate' => '计划先审',
+        'scribe' => '书记员只读',
+        'hostGuard' => '宿主守卫',
+        _ => source,
+      };
+
+  factory PermissionRestriction.fromJson(Json j) => PermissionRestriction(
+        source: j['source'] as String? ?? '',
+        text: j['text'] as String? ?? '',
+      );
+}
+
+/// 宿主汇总的席位权限档位、人话摘要与限制来源（Host 0.9 `members.agentPage`）。
+@immutable
+class PermissionInfo {
+  const PermissionInfo({
+    required this.preset,
+    this.summary = const [],
+    this.effective = const {},
+    this.restrictions = const [],
+  });
+
+  final String preset;
+  final List<String> summary;
+  final Json effective;
+  final List<PermissionRestriction> restrictions;
+
+  factory PermissionInfo.fromJson(Json j) => PermissionInfo(
+        preset: j['preset'] as String? ?? 'autoRules',
+        summary: _strings(j['summary']),
+        effective: (j['effective'] as Map?)?.cast<String, Object?>() ?? const {},
+        restrictions: _maps(j['restrictions']).map(PermissionRestriction.fromJson).toList(),
+      );
+}
+
+/// 成员单页展示的权限档位选项（来自 `/options` 的 `permissionPresets`）。
+@immutable
+class PermissionPresetOption {
+  const PermissionPresetOption({
+    required this.id,
+    required this.label,
+    required this.description,
+    this.available = true,
+    this.reason,
+  });
+
+  final String id;
+  final String label;
+  final String description;
+  final bool available;
+  final String? reason;
+
+  factory PermissionPresetOption.fromJson(Json j) => PermissionPresetOption(
+        id: j['id'] as String? ?? '',
+        label: j['label'] as String? ?? '',
+        description: j['description'] as String? ?? '',
+        available: j['available'] as bool? ?? true,
+        reason: j['reason'] as String?,
+      );
+
+  /// 兼容未实现 `members.agentPage` 的旧宿主时，由旧能力位推算的 5 档权限列表。
+  static List<PermissionPresetOption> fallbackFor(AgentOptions opt) {
+    final supportsHandsOff = opt.vendor == Vendor.openai
+        ? opt.approvalPolicies.isEmpty || opt.approvalPolicies.contains('never')
+        : opt.supportsTurbo;
+    final supportsFull = opt.accessModes.contains('danger-full-access');
+    return [
+      const PermissionPresetOption(
+        id: 'readOnly',
+        label: '只读',
+        description: '只能读代码和分析，不能修改文件或执行写命令。',
+      ),
+      const PermissionPresetOption(
+        id: 'askFirst',
+        label: '可改项目，先问我',
+        description: '可修改本桌工作目录，触发宿主审批的操作都会先询问你。',
+      ),
+      const PermissionPresetOption(
+        id: 'autoRules',
+        label: '可改项目，常用命令自动放行',
+        description: '可修改本桌工作目录，已登记的自动放行规则直接通过，其余询问你。',
+      ),
+      PermissionPresetOption(
+        id: 'handsOff',
+        label: '放手做',
+        description: opt.vendor == Vendor.google
+            ? '在本桌目录内自动执行（开启 Agy Turbo），不再逐项询问。'
+            : '在本桌目录内执行，不触发交互式审批弹窗。',
+        available: supportsHandsOff,
+        reason: supportsHandsOff ? null : '此运行时或模型不支持免询问模式',
+      ),
+      PermissionPresetOption(
+        id: 'fullAccess',
+        label: '完全访问',
+        description: '允许越过工作目录边界访问系统环境，风险较高，保存前需二次确认。',
+        available: supportsFull,
+        reason: supportsFull ? null : '此运行时不支持完全访问范围',
+      ),
+    ];
+  }
+}
+
 /// 成员在某张圆桌的运行设置：requested 是你要求的值；effective 是宿主结合权限后实际生效的值；
-/// applied 是正在运行的实例回读到的值。
+/// applied 是正在运行的实例回读到的值；modelInfo/permission 是 Host 0.9 成员单页聚合视图。
 @immutable
 class AgentSettings {
   const AgentSettings({
@@ -3011,6 +3226,8 @@ class AgentSettings {
     this.effective = const {},
     this.applied,
     this.lastApplied,
+    this.modelInfo,
+    this.permission,
     this.writeLockHeld = false,
     this.restrictedByWriteLock = false,
   });
@@ -3024,16 +3241,24 @@ class AgentSettings {
   final Json effective;
   final Json? applied;
   final Json? lastApplied;
+  final SeatModelInfo? modelInfo;
+  final PermissionInfo? permission;
   final bool writeLockHeld;
-
-  /// 要求可写，但没有持有项目写锁：实际按只读运行。
   final bool restrictedByWriteLock;
 
-  String get model => (requested['model'] ?? effective['model']) as String? ?? '';
+  String get model => modelInfo?.value.isNotEmpty == true
+      ? modelInfo!.value
+      : ((requested['model'] ?? effective['model']) as String? ?? '');
+  String get modelSource => modelInfo?.source ?? 'seat';
+  String get profileDefaultModel => modelInfo?.profileDefault.isNotEmpty == true ? modelInfo!.profileDefault : model;
+  bool get modelVerified => modelInfo?.verified ?? false;
+  bool get followsProfileDefault => modelInfo?.isFollowingDefault ?? false;
+
   String? get reasoningEffort => requested['reasoningEffort'] as String?;
   String get accessMode => requested['accessMode'] as String? ?? 'inherit';
   String get effectiveAccess => effective['accessMode'] as String? ?? accessMode;
   String? get approvalPolicy => requested['approvalPolicy'] as String?;
+  String? get effectiveApprovalPolicy => effective['approvalPolicy'] as String? ?? approvalPolicy;
   String? get approvalsReviewer => requested['approvalsReviewer'] as String?;
   String? get agyMode => requested['agyMode'] as String?;
   String? get effectiveAgyMode => effective['agyMode'] as String?;
@@ -3045,6 +3270,68 @@ class AgentSettings {
   String get isolation => requested['isolation'] as String? ?? 'shared';
   String get effectiveIsolation => effective['isolation'] as String? ?? isolation;
 
+  /// 生效权限档位：新宿主直读 `permission.preset`，旧宿主按原生字段推算。
+  String get effectivePermissionPreset => permission?.preset ?? inferPermissionPreset();
+
+  /// 生效权限人话摘要：新宿主直读 `permission.summary`，旧宿主按 `effective` 拼装。
+  List<String> get permissionSummaryLines =>
+      (permission != null && permission!.summary.isNotEmpty) ? permission!.summary : fallbackPermissionSummary();
+
+  List<PermissionRestriction> get permissionRestrictions => permission?.restrictions ?? const [];
+
+  PermissionRestriction? get orchestratorTaskRestriction =>
+      permissionRestrictions.where((r) => r.source == 'orchestratorTask').firstOrNull;
+
+  String inferPermissionPreset() {
+    if (effectiveAccess == 'read-only' || (vendor == Vendor.google && effectiveAgyMode == 'plan')) {
+      return 'readOnly';
+    }
+    if (effectiveAccess == 'danger-full-access') return 'fullAccess';
+    if (vendor == Vendor.openai && effectiveApprovalPolicy == 'never') return 'handsOff';
+    if (vendor == Vendor.google && (effectiveAgyTurbo || effectiveAgyMode == 'auto')) return 'handsOff';
+    final reqPreset = requested['permissionPreset'] as String?;
+    if (reqPreset != null && reqPreset.isNotEmpty) return reqPreset;
+    return 'autoRules';
+  }
+
+  List<String> fallbackPermissionSummary() {
+    final accessText = switch (effectiveAccess) {
+      'read-only' => '仅只读，不可修改文件',
+      'danger-full-access' => '可访问完整系统环境',
+      _ => '可修改本桌工作目录',
+    };
+    final policyText = switch (inferPermissionPreset()) {
+      'readOnly' => '只读模式，不执行写操作',
+      'askFirst' => '所有触发审批的操作先询问你',
+      'handsOff' => '目录内自动执行，不逐项弹窗询问',
+      'fullAccess' => '高风险完全访问模式，重要动作会先询问',
+      _ => '已登记的规则自动放行，其余询问你',
+    };
+    return [accessText, policyText];
+  }
+
+  /// 旧宿主（无 `members.agentPage`）下把 5 档权限映射回旧原生字段。
+  static Json legacyPatchForPreset(String preset, Vendor vendor) {
+    if (vendor == Vendor.google) {
+      return switch (preset) {
+        'readOnly' => {'accessMode': 'read-only', 'agyMode': 'plan', 'agyTurbo': false},
+        'askFirst' => {'accessMode': 'workspace-write', 'agyMode': 'default', 'agyTurbo': false},
+        'autoRules' => {'accessMode': 'workspace-write', 'agyMode': 'default', 'agyTurbo': false},
+        'handsOff' => {'accessMode': 'workspace-write', 'agyMode': 'default', 'agyTurbo': true},
+        'fullAccess' => {'accessMode': 'danger-full-access', 'agyMode': 'default', 'agyTurbo': false},
+        _ => {'accessMode': 'workspace-write', 'agyMode': 'default', 'agyTurbo': false},
+      };
+    }
+    return switch (preset) {
+      'readOnly' => {'accessMode': 'read-only', 'approvalPolicy': 'never', 'approvalsReviewer': 'user'},
+      'askFirst' => {'accessMode': 'workspace-write', 'approvalPolicy': 'untrusted', 'approvalsReviewer': 'user'},
+      'autoRules' => {'accessMode': 'workspace-write', 'approvalPolicy': 'untrusted', 'approvalsReviewer': 'user'},
+      'handsOff' => {'accessMode': 'workspace-write', 'approvalPolicy': 'never', 'approvalsReviewer': 'user'},
+      'fullAccess' => {'accessMode': 'danger-full-access', 'approvalPolicy': 'on-request', 'approvalsReviewer': 'user'},
+      _ => {'accessMode': 'workspace-write', 'approvalPolicy': 'untrusted', 'approvalsReviewer': 'user'},
+    };
+  }
+
   factory AgentSettings.fromJson(Json j) => AgentSettings(
         roomId: j['roomId'] as String? ?? '',
         memberId: j['memberId'] as String? ?? '',
@@ -3055,6 +3342,8 @@ class AgentSettings {
         effective: (j['effective'] as Map?)?.cast<String, Object?>() ?? const {},
         applied: (j['applied'] as Map?)?.cast<String, Object?>(),
         lastApplied: (j['lastApplied'] as Map?)?.cast<String, Object?>(),
+        modelInfo: j['model'] is Map ? SeatModelInfo.fromJson((j['model'] as Map).cast<String, Object?>()) : null,
+        permission: j['permission'] is Map ? PermissionInfo.fromJson((j['permission'] as Map).cast<String, Object?>()) : null,
         writeLockHeld: j['writeLockHeld'] as bool? ?? false,
         restrictedByWriteLock: j['restrictedByWriteLock'] as bool? ?? false,
       );
@@ -3122,6 +3411,7 @@ class AgentOptions {
     this.supportsAgentName = false,
     this.supportsTurbo = false,
     this.extraConfigOptions = const [],
+    this.permissionPresets = const [],
   });
 
   final Vendor vendor;
@@ -3138,6 +3428,10 @@ class AgentOptions {
   final bool supportsAgentName;
   final bool supportsTurbo;
   final List<ExtraConfigOption> extraConfigOptions;
+  final List<PermissionPresetOption> permissionPresets;
+
+  List<PermissionPresetOption> get effectivePermissionPresets =>
+      permissionPresets.isNotEmpty ? permissionPresets : PermissionPresetOption.fallbackFor(this);
 
   AgyModeDetail? modeDetailOf(String value) => agyModeDetails.where((d) => d.value == value).firstOrNull;
 
@@ -3160,6 +3454,7 @@ class AgentOptions {
       supportsAgentName: j['supportsAgentName'] as bool? ?? false,
       supportsTurbo: j['supportsTurbo'] as bool? ?? (vendor == Vendor.google),
       extraConfigOptions: _maps(j['extraConfigOptions']).map(ExtraConfigOption.fromJson).toList(),
+      permissionPresets: _maps(j['permissionPresets']).map(PermissionPresetOption.fromJson).toList(),
     );
   }
 }

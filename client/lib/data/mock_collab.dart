@@ -32,6 +32,7 @@ class _MockCollab {
     scribeBatchSeconds: 10,
     retentionDays: 0,
     retentionTurns: 0,
+    orchestrator: OrchestratorConfig(),
     revision: 1,
     etag: '"host-settings-1"',
   );
@@ -328,6 +329,32 @@ extension MockBackendCollab on MockBackend {
       }
     }
 
+    var orchestratorCount = 0;
+    for (final entry in _orch.runsByRoom.entries) {
+      if (!matchRoom(entry.key)) continue;
+      for (final run in entry.value) {
+        for (final u in run.pendingUserItems) {
+          final attId = 'att-orch-${u.id}';
+          if (!u.blocking && _collab.ackedAttention.contains(attId)) continue;
+          orchestratorCount++;
+          items.add(AttentionItem(
+            id: attId,
+            kind: 'orchestrator',
+            source: u.kind,
+            roomId: run.roomId,
+            title: '【指挥者】${u.title.isNotEmpty ? u.title : u.question}',
+            priority: u.blocking ? 98 : 85,
+            memberId: orchestratorId,
+            sourceId: u.id,
+            runId: run.id,
+            userItemId: u.id,
+            blocking: u.blocking,
+            createdAt: u.createdAt,
+          ));
+        }
+      }
+    }
+
     items.sort((a, b) => b.priority.compareTo(a.priority));
     return AttentionFeed(
       items: items,
@@ -339,6 +366,7 @@ extension MockBackendCollab on MockBackend {
         plans: plansCount,
         reviews: reviewsCount,
         memoryProposals: proposalsCount,
+        orchestrator: orchestratorCount,
       ),
     );
   }
@@ -755,6 +783,12 @@ extension MockBackendCollab on MockBackend {
       scribeBatchSeconds: (patch['scribeBatchSeconds'] as num?)?.toInt() ?? cur.scribeBatchSeconds,
       retentionDays: (patch['retentionDays'] as num?)?.toInt() ?? cur.retentionDays,
       retentionTurns: (patch['retentionTurns'] as num?)?.toInt() ?? cur.retentionTurns,
+      orchestrator: patch['orchestrator'] is Map
+          ? OrchestratorConfig.fromJson({
+              ...(cur.orchestrator ?? const OrchestratorConfig()).toJson(),
+              ...(patch['orchestrator'] as Map).cast<String, Object?>(),
+            })
+          : cur.orchestrator,
       revision: nextRev,
       etag: '"host-settings-$nextRev"',
     );
@@ -776,7 +810,7 @@ extension MockBackendCollab on MockBackend {
     );
   }
 
-  Future<UsageReport> _usageReport({String? roomId, String? from, String? to}) async {
+  Future<UsageReport> _usageReport({String? roomId, String? runId, String? from, String? to}) async {
     await _sleep(45);
     final today = DateTime.now().toIso8601String().substring(0, 10);
     final all = [
@@ -823,8 +857,27 @@ extension MockBackendCollab on MockBackend {
         durationMs: 19400,
       ),
     ];
+    final byRun = <Json>[];
+    for (final entry in _orch.runsByRoom.entries) {
+      if (roomId != null && roomId.isNotEmpty && entry.key != roomId) continue;
+      for (final r in entry.value) {
+        if (runId != null && runId.isNotEmpty && r.id != runId) continue;
+        byRun.add({
+          'runId': r.id,
+          'roomId': r.roomId,
+          'title': r.title,
+          'state': r.state.wire,
+          'turns': r.usage.turns,
+          'conductorTurns': r.usage.conductorTurns,
+          'totalTokens': r.usage.totalTokens,
+          'durationMs': r.usage.durationMs,
+          'estimatedUsd': r.usage.estimatedUsd,
+        });
+      }
+    }
     return UsageReport(
       groups: roomId == null || roomId.isEmpty ? all : all.where((g) => g.roomId == roomId).toList(),
+      byRun: byRun,
       limitsStatus: 'ok',
       rateLimits: const {'primaryWindowPercent': 18, 'secondaryWindowPercent': 9},
       checkedAt: DateTime.now(),

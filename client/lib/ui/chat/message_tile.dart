@@ -10,6 +10,8 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
+import '../members/agent_page.dart';
+import '../orchestrator/plan_card.dart';
 import '../sheets/file_preview_sheet.dart';
 import '../widgets/clamped.dart';
 import '../widgets/common.dart';
@@ -175,6 +177,24 @@ class _AgentCardState extends State<_AgentCard> {
         const SizedBox(height: 10),
         TypingDots(color: style.solid),
       ],
+      if (m.meta['runId'] is String && (m.meta['orchestratorCard'] == true || m.authorId == orchestratorId)) ...[
+        const SizedBox(height: 10),
+        ListenableBuilder(
+          listenable: widget.room,
+          builder: (context, _) {
+            final rid = m.meta['runId'] as String;
+            final run = widget.room.runDetails[rid];
+            if (run == null) return const SizedBox.shrink();
+            return OrchestratorPlanCard(
+              room: widget.room,
+              run: run,
+              compact: widget.compact,
+              onOpenConsole: () => app.openOrchestratorConsole(runId: run.id),
+              onTapOrchestrator: () => showAgentPage(context, orchestratorId),
+            );
+          },
+        ),
+      ],
       if (m.attachmentIds.isNotEmpty) ...[const SizedBox(height: 8), _AttachmentChips(roomId: m.roomId, ids: m.attachmentIds)],
       if (m.artifactIds.isNotEmpty) ...[const SizedBox(height: 10), _ArtifactChips(room: widget.room, ids: m.artifactIds)],
       if (m.state == MessageState.cancelled || m.state == MessageState.failed || m.state == MessageState.uncertain) ...[
@@ -201,11 +221,16 @@ class _AgentCardState extends State<_AgentCard> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  MemberAvatar(
-                    memberId: m.authorId,
-                    size: avatarSize,
-                    status: streaming ? MemberStatus.streaming : MemberStatus.idle,
-                    ring: streaming,
+                  GestureDetector(
+                    onTap: m.authorId == systemId || m.authorId == userId
+                        ? null
+                        : () => showAgentPage(context, m.authorId),
+                    child: MemberAvatar(
+                      memberId: m.authorId,
+                      size: avatarSize,
+                      status: streaming ? MemberStatus.streaming : MemberStatus.idle,
+                      ring: streaming,
+                    ),
                   ),
                   SizedBox(width: widget.compact ? 10 : 12),
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: body)),

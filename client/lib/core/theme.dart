@@ -215,6 +215,7 @@ const _sol = MemberStyle([Color(0xFFFFC069), Color(0xFFFF7D4D)], 'S', lightInk: 
 const _carbon = MemberStyle([Color(0xFF4FE3C8), Color(0xFF26A0F0)], 'C', lightInk: Color(0xFF0B8577));
 const _user = MemberStyle([Color(0xFFE8EBF2), Color(0xFFA3ACBF)], '你', lightInk: Color(0xFF3A4556));
 const _scribe = MemberStyle([Color(0xFF8FD3FF), Color(0xFF5B8DEF)], '记', lightInk: Color(0xFF2F68C9));
+const _orchestrator = MemberStyle([Color(0xFF7B9DFF), Color(0xFF3BE6C4)], '指', lightInk: Color(0xFF2B63D9));
 const _system = MemberStyle([Color(0xFF8A93A8), Color(0xFF5B6377)], '·', lightInk: Color(0xFF5B6377));
 const _extra = [
   MemberStyle([Color(0xFFFF8FB1), Color(0xFFE5486F)], ''),
@@ -277,6 +278,8 @@ MemberStyle memberStyle(String id, {String? name}) {
       return _user;
     case 'scribe':
       return _scribe;
+    case 'orchestrator':
+      return _orchestrator;
     case 'system':
       return _system;
   }

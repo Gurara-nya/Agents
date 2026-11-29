@@ -635,11 +635,11 @@ class ApprovalActions extends StatelessWidget {
       return Pressable(
         onTap: () => AppScope.read(context).resolveApproval(a, o.id),
         pressScale: 0.94,
+        // 注意不要给 Container 设 alignment：在 Wrap 里那会让每个按钮撑满整行，变成三条通栏大按钮。
         builder: (context, hi, _) => AnimatedContainer(
           duration: Motion.fast,
           height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 11),
-          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
             color: primary
                 ? Color.lerp(c.accent, Colors.white, hi ? 0.12 : 0)
@@ -649,12 +649,15 @@ class ApprovalActions extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             border: accentSubtle ? Border.all(color: c.accent.withValues(alpha: 0.4)) : null,
           ),
-          child: Text(
-            o.label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: primary ? Colors.white : (accentSubtle ? c.accent : c.text),
+          child: Align(
+            widthFactor: 1,
+            child: Text(
+              o.label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
+                color: primary ? Colors.white : (accentSubtle ? c.accent : c.text),
+              ),
             ),
           ),
         ),

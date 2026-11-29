@@ -55,6 +55,47 @@ class ContextPanel extends StatelessWidget {
             ],
           ),
         ),
+        ListenableBuilder(
+          listenable: room,
+          builder: (context, _) {
+            final live = room.activeRuns;
+            if (live.isEmpty) return const SizedBox.shrink();
+            final top = live.first;
+            final c = context.colors;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => app.openOrchestratorConsole(runId: top.id),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  // 浅色强调底（withValues 是替换透明度而非相乘，直接在 accentSoft 上设 0.65 会变成整块实心蓝，「打开指挥台」蓝字就看不清了）。
+                  decoration: BoxDecoration(
+                    color: c.accent.withValues(alpha: c.isDark ? 0.14 : 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: c.accent.withValues(alpha: 0.35)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.hub_rounded, size: 15, color: c.accent),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          '${top.title} · ${top.state.label}${live.length > 1 ? ' (+${live.length - 1})' : ''}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text('打开指挥台 →', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.accent)),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: ListenableBuilder(
@@ -365,7 +406,7 @@ class _CompactArtifactCard extends StatelessWidget {
           duration: Motion.medium,
           padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
           decoration: BoxDecoration(
-            color: selected ? c.accentSoft.withValues(alpha: c.isDark ? 0.25 : 0.45) : (hi ? c.selection : c.card),
+            color: selected ? c.accent.withValues(alpha: c.isDark ? 0.16 : 0.09) : (hi ? c.selection : c.card),
             borderRadius: BorderRadius.circular(12),
             border: selected ? Border.all(color: c.accent.withValues(alpha: 0.45)) : null,
           ),

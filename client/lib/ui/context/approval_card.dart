@@ -2,13 +2,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
-import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
-import '../sheets/approval_rules_sheet.dart';
+import '../members/agent_page.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/user_action_card.dart';
 
 /// 审批长文本自动折叠盒：超过 [maxCollapsedLines] 行或 [collapseChars] 字符时默认收起，支持展开查看与复制。
 class CollapsibleApprovalText extends StatefulWidget {
@@ -217,71 +217,40 @@ class _ApprovalCardState extends State<ApprovalCard> {
     final a = widget.approval;
     final roomName = app.roomById(a.roomId)?.name ?? a.roomId;
     final hasPrefixOpt = a.options.any((o) => o.kind == PermissionKind.allowPrefix);
-    final borderTone = a.isHighRisk ? c.danger : c.warning;
-    return Container(
-      padding: EdgeInsets.all(widget.dense ? 12 : 14),
-      decoration: BoxDecoration(
-        color: c.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: borderTone.withValues(alpha: 0.48)),
-        boxShadow: [BoxShadow(color: borderTone.withValues(alpha: 0.1), blurRadius: 22)],
-      ),
-      child: Column(
+    return UserActionCard(
+      dense: widget.dense,
+      tone: a.isHighRisk ? UserActionTone.danger : UserActionTone.warning,
+      leading: MemberAvatar(memberId: a.memberId, size: widget.dense ? 28 : 32, status: MemberStatus.awaitingApproval),
+      title: '${app.nameOf(a.memberId)} 请求${a.action}',
+      subtitle: '$roomName · ${relativeLabel(a.createdAt)}',
+      badgeLabel: a.isHighRisk ? '高风险待审批' : '待审批',
+      badgeIcon: Icons.front_hand_rounded,
+      headerTrailing: (app.capabilities.approvalsRules || app.isDemo)
+          ? IconAction(
+              icon: Icons.rule_rounded,
+              size: 28,
+              iconSize: 15,
+              tooltip: '管理 ${app.nameOf(a.memberId)} 的审批规则',
+              onTap: () => showAgentPage(context, a.memberId, initialTab: AgentPageTab.permission),
+            )
+          : null,
+      tags: [
+        for (final r in a.risk)
+          Tag(
+            _riskLabel(r),
+            color: const {'blocked', 'force_push', 'protected_write', 'protected_git'}.contains(r)
+                ? c.danger
+                : c.warning,
+            filled: true,
+            icon: const {'blocked', 'force_push', 'protected_write', 'protected_git'}.contains(r)
+                ? Icons.gpp_bad_outlined
+                : Icons.shield_outlined,
+          ),
+      ],
+      body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              MemberAvatar(memberId: a.memberId, size: 32, status: MemberStatus.awaitingApproval),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${app.nameOf(a.memberId)} 请求${a.action}',
-                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text),
-                    ),
-                    Text(
-                      '$roomName · ${relativeLabel(a.createdAt)}',
-                      style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                    ),
-                  ],
-                ),
-              ),
-              if (app.capabilities.approvalsRules || app.isDemo)
-                IconAction(
-                  icon: Icons.rule_rounded,
-                  size: 28,
-                  iconSize: 15,
-                  tooltip: '管理 ${app.nameOf(a.memberId)} 的审批规则',
-                  onTap: () => showApprovalRulesSheet(context, roomId: a.roomId, memberId: a.memberId),
-                ),
-              const SizedBox(width: 2),
-              Tag(a.isHighRisk ? '高风险待审批' : '待审批', color: borderTone, filled: true, icon: Icons.front_hand_rounded),
-            ],
-          ),
-          if (a.risk.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                for (final r in a.risk)
-                  Tag(
-                    _riskLabel(r),
-                    color: const {'blocked', 'force_push', 'protected_write', 'protected_git'}.contains(r)
-                        ? c.danger
-                        : c.warning,
-                    filled: true,
-                    icon: const {'blocked', 'force_push', 'protected_write', 'protected_git'}.contains(r)
-                        ? Icons.gpp_bad_outlined
-                        : Icons.shield_outlined,
-                  ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 10),
           CollapsibleApprovalText(text: a.detail, prefix: r'$ '),
           if (a.cwd != null) ...[
             const SizedBox(height: 6),
@@ -349,20 +318,29 @@ class _ApprovalCardState extends State<ApprovalCard> {
               ),
             ],
           ],
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final o in a.options)
-                _OptionButton(
-                  option: o,
-                  busy: _busy == o.id,
-                  disabled: _busy != null,
-                  onTap: () => _resolve(o),
-                ),
-            ],
-          ),
+        ],
+      ),
+      actions: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final o in a.options)
+            UserActionButton(
+              label: o.label,
+              kind: o.kind == PermissionKind.allowOnce
+                  ? UserActionButtonKind.primary
+                  : (!o.kind.isAllow ? UserActionButtonKind.danger : UserActionButtonKind.outlined),
+              icon: switch (o.kind) {
+                PermissionKind.allowOnce => Icons.check_rounded,
+                PermissionKind.allowSession => Icons.verified_user_outlined,
+                PermissionKind.allowPrefix => Icons.rule_rounded,
+                PermissionKind.allowAlways => Icons.done_all_rounded,
+                PermissionKind.rejectOnce || PermissionKind.rejectAlways => Icons.block_rounded,
+              },
+              busy: _busy == o.id,
+              disabled: _busy != null,
+              onTap: () => _resolve(o),
+            ),
         ],
       ),
     );
@@ -444,59 +422,6 @@ class _BatchApprovalBarState extends State<BatchApprovalBar> {
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _OptionButton extends StatelessWidget {
-  const _OptionButton({required this.option, required this.busy, required this.disabled, required this.onTap});
-  final PermissionOption option;
-  final bool busy;
-  final bool disabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final primary = option.kind == PermissionKind.allowOnce;
-    final reject = !option.kind.isAllow;
-    final fg = primary ? Colors.white : (reject ? c.danger : c.text);
-    return Pressable(
-      onTap: disabled ? null : onTap,
-      pressScale: 0.94,
-      builder: (context, hi, _) => AnimatedContainer(
-        duration: Motion.fast,
-        height: 32,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          gradient: primary ? const LinearGradient(colors: [Color(0xFF8D93FF), Color(0xFF6366F1)]) : null,
-          color: primary ? null : (hi ? (reject ? c.danger.withValues(alpha: 0.12) : c.hover) : Colors.transparent),
-          borderRadius: BorderRadius.circular(10),
-          border: primary ? null : Border.all(color: reject ? c.danger.withValues(alpha: 0.45) : c.paneBorder),
-          boxShadow: primary && hi ? [BoxShadow(color: const Color(0xFF6366F1).withValues(alpha: 0.45), blurRadius: 14)] : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (busy)
-              SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8, color: fg))
-            else
-              Icon(
-                switch (option.kind) {
-                  PermissionKind.allowOnce => Icons.check_rounded,
-                  PermissionKind.allowSession => Icons.verified_user_outlined,
-                  PermissionKind.allowPrefix => Icons.rule_rounded,
-                  PermissionKind.allowAlways => Icons.done_all_rounded,
-                  PermissionKind.rejectOnce || PermissionKind.rejectAlways => Icons.block_rounded,
-                },
-                size: 15,
-                color: fg,
-              ),
-            const SizedBox(width: 6),
-            Text(option.label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: fg)),
-          ],
-        ),
       ),
     );
   }

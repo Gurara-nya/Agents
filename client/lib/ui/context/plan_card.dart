@@ -6,6 +6,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/user_action_card.dart';
 
 /// F16 / B22：计划先审卡片（展示步骤、涉及文件与风险，支持批准、要求修改附意见、拒绝）。
 class PlanCard extends StatefulWidget {
@@ -60,9 +61,12 @@ class _PlanCardState extends State<PlanCard> {
     final app = AppScope.of(context);
     final c = context.colors;
     final p = widget.plan;
-    final tint = p.isPending
-        ? c.accent
-        : (p.state == 'approved' ? c.success : (p.state == 'rejected' ? c.danger : c.warning));
+    final tone = p.isPending
+        ? UserActionTone.accent
+        : (p.state == 'approved'
+            ? UserActionTone.success
+            : (p.state == 'rejected' ? UserActionTone.danger : UserActionTone.warning));
+    final tint = UserActionCard.toneColor(c, tone);
     final stateLabel = switch (p.state) {
       'pending' => '待你批准',
       'approved' => '已批准执行',
@@ -71,33 +75,18 @@ class _PlanCardState extends State<PlanCard> {
       _ => p.state,
     };
 
-    return Container(
-      padding: EdgeInsets.all(widget.dense ? 11 : 13),
-      decoration: BoxDecoration(
-        color: c.card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tint.withValues(alpha: p.isPending ? 0.45 : 0.25)),
-      ),
-      child: Column(
+    return UserActionCard(
+      dense: widget.dense,
+      tone: tone,
+      highlightBorder: p.isPending,
+      leading: MemberAvatar(memberId: p.memberId, size: widget.dense ? 24 : 28, ring: false),
+      title: '${app.nameOf(p.memberId)} · 执行计划 v${p.revision}',
+      badgeLabel: stateLabel,
+      badgeIcon: Icons.playlist_add_check_rounded,
+      body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              MemberAvatar(memberId: p.memberId, size: 22, ring: false),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '${app.nameOf(p.memberId)} · 执行计划 v${p.revision}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text),
-                ),
-              ),
-              Tag(stateLabel, color: tint, filled: true),
-            ],
-          ),
-          if (p.steps.isNotEmpty) ...[
-            const SizedBox(height: 8),
+          if (p.steps.isNotEmpty)
             for (var i = 0; i < p.steps.length; i++)
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
@@ -121,7 +110,6 @@ class _PlanCardState extends State<PlanCard> {
                   ],
                 ),
               ),
-          ],
           if (p.files.isNotEmpty) ...[
             const SizedBox(height: 6),
             Wrap(
@@ -174,46 +162,44 @@ class _PlanCardState extends State<PlanCard> {
               ),
             ),
           ],
-          if (_error != null) ...[
-            const SizedBox(height: 6),
-            Text(_error!, style: TextStyle(fontSize: 11.5, color: c.danger)),
-          ],
-          if (p.isPending) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
+        ],
+      ),
+      error: _error,
+      actions: p.isPending
+          ? Wrap(
+              spacing: 8,
               runSpacing: 6,
               alignment: WrapAlignment.end,
               children: [
-                TextButton(
-                  onPressed: _busy ? null : () => _decide(app, 'reject'),
-                  style: TextButton.styleFrom(foregroundColor: c.danger),
-                  child: const Text('拒绝'),
+                UserActionButton(
+                  label: '拒绝',
+                  kind: UserActionButtonKind.danger,
+                  disabled: _busy,
+                  onTap: () => _decide(app, 'reject'),
                 ),
-                OutlinedButton(
-                  onPressed: _busy
-                      ? null
-                      : () {
-                          if (!_showRevise) {
-                            setState(() => _showRevise = true);
-                          } else {
-                            _decide(app, 'revise');
-                          }
-                        },
-                  child: Text(_showRevise ? '提交修改意见' : '要求修改'),
+                UserActionButton(
+                  label: _showRevise ? '提交修改意见' : '要求修改',
+                  kind: UserActionButtonKind.outlined,
+                  disabled: _busy,
+                  onTap: () {
+                    if (!_showRevise) {
+                      setState(() => _showRevise = true);
+                    } else {
+                      _decide(app, 'revise');
+                    }
+                  },
                 ),
-                FilledButton.icon(
-                  onPressed: _busy ? null : () => _decide(app, 'approve'),
-                  icon: _busy
-                      ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.white))
-                      : const Icon(Icons.check_rounded, size: 15),
-                  label: const Text('批准执行'),
+                UserActionButton(
+                  label: '批准执行',
+                  kind: UserActionButtonKind.primary,
+                  icon: Icons.check_rounded,
+                  busy: _busy,
+                  disabled: _busy,
+                  onTap: () => _decide(app, 'approve'),
                 ),
               ],
-            ),
-          ],
-        ],
-      ),
+            )
+          : null,
     );
   }
 }

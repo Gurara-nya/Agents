@@ -14,6 +14,7 @@ import 'models.dart';
 
 part 'mock_members.dart';
 part 'mock_collab.dart';
+part 'mock_orchestrator.dart';
 
 /// 本地模拟的群服务：完整演示共享 Git 多专题圆桌、会议桌跟踪面板、
 /// 双轨时间对齐纪要（参会 AI 交接简报 || 轻量书记员客观纪要）、圆桌互评、接力与审批。
@@ -34,6 +35,7 @@ class MockBackend implements RoomBackend {
     }
     _roster.seed(seed.base);
     _collab.seed(seed.base);
+    _orch.seed(seed.base);
     _messages.addAll(seed.messages());
     _boards.addAll(seed.boards(_projects));
     _minutes.addAll(seed.minutes());
@@ -49,6 +51,7 @@ class MockBackend implements RoomBackend {
       rules: [
         ApprovalRule(id: 'rule-git-status', match: 'commandPrefix', decision: 'allow', prefix: ['git', 'status']),
       ],
+      guards: _defaultGuards,
     );
     _seedProcesses();
   }
@@ -106,6 +109,9 @@ class MockBackend implements RoomBackend {
   /// 0.8 协作与主机运维模拟存储。
   late final _MockCollab _collab = _MockCollab(this);
 
+  /// 0.9 圆桌指挥者模拟引擎。
+  late final _MockOrchestrator _orch = _MockOrchestrator(this);
+
   @override
   bool get isDemo => true;
 
@@ -125,7 +131,7 @@ class MockBackend implements RoomBackend {
     _ambient = Timer(const Duration(seconds: 24), _ambientMessage);
     return const HostInfo(
       name: '演示主机',
-      version: 'room-server 0.8.0（协作平台模拟）',
+      version: 'room-server 0.9.0（圆桌指挥者模拟）',
       runtimes: [
         'codex app-server 0.171.0-alpha.13.2',
         'agy acp 1.5.18',
@@ -200,6 +206,12 @@ class MockBackend implements RoomBackend {
           'host.usage',
           'runtimes.acpProfiles',
           'host.automations',
+          'orchestrator.v1',
+          'orchestrator.controls',
+          'orchestrator.multiRun',
+          'orchestrator.checkIds',
+          'members.aliases',
+          'members.agentPage',
         },
         localClient: true,
         projectsHome: r'D:\work\Agents Projects',
@@ -259,6 +271,7 @@ class MockBackend implements RoomBackend {
       artifacts: List.of(_artifacts[roomId] ?? const []),
       approvals: List.of(_approvals[roomId] ?? const []),
       questions: List.of(_questions[roomId] ?? const []),
+      activeRuns: [for (final r in (_orch.runsByRoom[roomId] ?? const <OrchestratorRun>[]).take(10)) r.toSummary()],
     );
   }
 
@@ -631,8 +644,14 @@ class MockBackend implements RoomBackend {
     }
   }
 
+  static const _defaultGuards = [
+    ApprovalGuard(id: 'protected_write', text: '拒绝工作目录越界、向项目外写入及修改 .git 内部文件。'),
+    ApprovalGuard(id: 'force_push', text: '拒绝强制 Git 推送（包括强制更新 refspec）。'),
+    ApprovalGuard(id: 'protected_git', text: '拒绝通过删除命令移除 .git 元数据。'),
+  ];
+
   // -------------------------------------------------------------------------
-  // 一项目多专题圆桌、跟踪面板、双轨纪要与共享 Git 写锁
+  // 一项目多专题圆桌、跟踪面板、双轨纪要与共享 Git 状态
   // -------------------------------------------------------------------------
 
   @override
@@ -764,7 +783,7 @@ class MockBackend implements RoomBackend {
           title: '明确「${name.trim()}」议题边界与验收标准',
           status: BoardItemStatus.todo,
           ownerId: members.first,
-          summary: '共用项目分支 ${git.branch}，讨论收敛后按需申请写锁',
+          summary: '共用项目分支 ${git.branch}，并行可写协作',
           priority: 2,
           updatedBy: userId,
           updatedAt: now,
@@ -1021,8 +1040,8 @@ class MockBackend implements RoomBackend {
   Future<HostStorage> hostStorage() => _hostStorage();
 
   @override
-  Future<UsageReport> usageReport({String? roomId, String? from, String? to}) =>
-      _usageReport(roomId: roomId, from: from, to: to);
+  Future<UsageReport> usageReport({String? roomId, String? runId, String? from, String? to}) =>
+      _usageReport(roomId: roomId, runId: runId, from: from, to: to);
 
   @override
   Future<List<AcpProfile>> listAcpProfiles() => _listAcpProfiles();
@@ -1063,6 +1082,210 @@ class MockBackend implements RoomBackend {
   @override
   Future<ProactiveSuggestion> reviewSuggestion(String roomId, String suggestionId) =>
       _reviewSuggestion(roomId, suggestionId);
+
+  @override
+  Future<RunsPage> listRuns(String roomId, {String state = 'all', int limit = 30, String? before}) =>
+      _listRuns(roomId, state: state, limit: limit, before: before);
+
+  @override
+  Future<OrchestratorRun> getRun(String roomId, String runId) => _getRun(roomId, runId);
+
+  @override
+  Future<RunLogsPage> listRunLogs(String roomId, String runId, {int limit = 100, int? beforeSeq, String? kind}) =>
+      _listRunLogs(roomId, runId, limit: limit, beforeSeq: beforeSeq, kind: kind);
+
+  @override
+  Future<RunUsageReport> getRunUsage(String roomId, String runId) => _getRunUsage(roomId, runId);
+
+  @override
+  Future<OrchestratorRun> confirmRun(
+    String roomId,
+    String runId, {
+    required String etag,
+    Map<String, String>? answers,
+    List<String>? checkIds,
+    List<Json>? approvedCheckGrants,
+    WorktreeMode? worktreeMode,
+  }) =>
+      _confirmRun(
+        roomId,
+        runId,
+        etag: etag,
+        answers: answers,
+        checkIds: checkIds,
+        approvedCheckGrants: approvedCheckGrants,
+        worktreeMode: worktreeMode,
+      );
+
+  @override
+  Future<OrchestratorRun> pauseRun(String roomId, String runId, {required String etag, String? reason}) =>
+      _pauseRun(roomId, runId, etag: etag, reason: reason);
+
+  @override
+  Future<OrchestratorRun> resumeRun(String roomId, String runId, {required String etag}) =>
+      _resumeRun(roomId, runId, etag: etag);
+
+  @override
+  Future<OrchestratorRun> stopRun(
+    String roomId,
+    String runId, {
+    required String etag,
+    String? reason,
+    bool cancelActiveTurns = true,
+  }) =>
+      _stopRun(roomId, runId, etag: etag, reason: reason, cancelActiveTurns: cancelActiveTurns);
+
+  @override
+  Future<OrchestratorRun> patchRunPlan(
+    String roomId,
+    String runId, {
+    required String planEtag,
+    required List<PlanPatchOp> ops,
+    String? note,
+  }) =>
+      _patchRunPlan(roomId, runId, planEtag: planEtag, ops: ops, note: note);
+
+  @override
+  Future<({OrchestratorRun run, OrchestratorTaskRun task})> runTaskAction(
+    String roomId,
+    String runId,
+    String taskId, {
+    required String etag,
+    required String action,
+    required int iteration,
+    int? attempt,
+    String? ownerId,
+    String? instruction,
+    String? reason,
+  }) =>
+      _runTaskAction(
+        roomId,
+        runId,
+        taskId,
+        etag: etag,
+        action: action,
+        iteration: iteration,
+        attempt: attempt,
+        ownerId: ownerId,
+        instruction: instruction,
+        reason: reason,
+      );
+
+  @override
+  Future<({OrchestratorRun run, RunUserItem item})> answerRunUserItem(
+    String roomId,
+    String runId, {
+    required String etag,
+    required String userItemId,
+    String? text,
+    String? option,
+    bool? approve,
+    int? extendTurns,
+    int? extendMinutes,
+    int? extendIterations,
+  }) =>
+      _answerRunUserItem(
+        roomId,
+        runId,
+        etag: etag,
+        userItemId: userItemId,
+        text: text,
+        option: option,
+        approve: approve,
+        extendTurns: extendTurns,
+        extendMinutes: extendMinutes,
+        extendIterations: extendIterations,
+      );
+
+  @override
+  Future<RunWorktreeMergeReceipt> mergeRunWorktrees(
+    String roomId,
+    String runId, {
+    required String etag,
+    String action = 'preview',
+    String target = 'integration',
+    String? memberId,
+  }) =>
+      _mergeRunWorktrees(roomId, runId, etag: etag, action: action, target: target, memberId: memberId);
+
+  @override
+  Future<OrchestratorRun> syncRunToMemory(
+    String roomId,
+    String runId, {
+    required String etag,
+    String mode = 'propose',
+    String? markdown,
+  }) =>
+      _syncRunToMemory(roomId, runId, etag: etag, mode: mode, markdown: markdown);
+
+  @override
+  Future<RoomOrchestratorSettings> getRoomOrchestratorSettings(String roomId) =>
+      _getRoomOrchestratorSettings(roomId);
+
+  @override
+  Future<RoomOrchestratorSettings> patchRoomOrchestratorSettings(
+    String roomId,
+    Json patch, {
+    required String etag,
+  }) =>
+      _patchRoomOrchestratorSettings(roomId, patch, etag: etag);
+
+  @override
+  Future<OrchestratorHabits> getOrchestratorHabits({String? roomId}) => _getOrchestratorHabits(roomId: roomId);
+
+  @override
+  Future<OrchestratorHabits> putOrchestratorHabits(
+    String markdown, {
+    String? roomId,
+    required String etag,
+  }) =>
+      _putOrchestratorHabits(markdown, roomId: roomId, etag: etag);
+
+  @override
+  Future<List<HabitSuggestion>> listHabitSuggestions({String? roomId, String state = 'pending'}) =>
+      _listHabitSuggestions(roomId: roomId, state: state);
+
+  @override
+  Future<HabitSuggestion> resolveHabitSuggestion(
+    String suggestionId, {
+    required String decision,
+    String? scope,
+  }) =>
+      _resolveHabitSuggestion(suggestionId, decision: decision, scope: scope);
+
+  @override
+  Future<List<OrchestratorTemplate>> listOrchestratorTemplates({String? roomId}) =>
+      _listOrchestratorTemplates(roomId: roomId);
+
+  @override
+  Future<OrchestratorTemplate> createOrchestratorTemplate({
+    required String name,
+    String description = '',
+    String? sourceRunId,
+    String? roomId,
+    List<String> tags = const [],
+    Json? planSkeleton,
+  }) =>
+      _createOrchestratorTemplate(
+        name: name,
+        description: description,
+        sourceRunId: sourceRunId,
+        roomId: roomId,
+        tags: tags,
+        planSkeleton: planSkeleton,
+      );
+
+  @override
+  Future<OrchestratorTemplate> updateOrchestratorTemplate(
+    String templateId,
+    Json patch, {
+    required String etag,
+  }) =>
+      _updateOrchestratorTemplate(templateId, patch, etag: etag);
+
+  @override
+  Future<void> deleteOrchestratorTemplate(String templateId, {required String etag}) =>
+      _deleteOrchestratorTemplate(templateId, etag: etag);
 
   @override
   Future<MinuteEntry> appendUserMinute(
@@ -1109,7 +1332,7 @@ class MockBackend implements RoomBackend {
   Future<GitState> setGitWriteLock(String projectId, String? memberId) async {
     await _sleep(50);
     final current = _gitByProject[projectId] ?? const GitState();
-    // 0.6/0.7 projects.sharedWrites：不再启用单写锁，兼容旧接口返回无写锁状态。
+    // 0.6+ projects.sharedWrites：并行可写，兼容旧接口直接返回。
     final next = current.copyWith(writeLockMemberId: null, updatedAt: DateTime.now());
     _gitByProject[projectId] = next;
     _emit(ProjectGitChanged(projectId: projectId, git: next));
@@ -1130,6 +1353,28 @@ class MockBackend implements RoomBackend {
   @override
   Future<void> sendMessage(SendMessageRequest r) async {
     await _sleep(60);
+    if (r.mode == SendMode.orchestrate) {
+      final existingRunId = r.orchestrate?['runId'] as String?;
+      if (existingRunId == null || existingRunId.isEmpty) {
+        final limit = (_collab.hostSettings.orchestrator?.maxActiveRunsPerRoom ?? 1).clamp(1, 3);
+        final active = (_orch.runsByRoom[r.roomId] ?? const <OrchestratorRun>[])
+            .where((run) => run.state.isLive)
+            .toList();
+        if (active.length >= limit) {
+          throw BackendException(
+            '当前圆桌已有进行中的指挥运行（上限 $limit）。请先结束当前 Run，或在主机设置里调高并发上限。',
+            status: 409,
+            code: 'run_limit',
+            details: {
+              'limit': limit,
+              'activeRuns': [
+                for (final a in active) {'id': a.id, 'title': a.title, 'state': a.state.wire},
+              ],
+            },
+          );
+        }
+      }
+    }
     final wakes = r.mode != SendMode.group;
     final firstTargets = r.mode == SendMode.relay ? [r.recipients.first] : r.recipients;
     final userMsg = Message(
@@ -1155,6 +1400,22 @@ class MockBackend implements RoomBackend {
     _touchRoom(r.roomId, '你：${_firstLine(r.body)}');
 
     switch (r.mode) {
+      case SendMode.orchestrate:
+        final run = _orch.compileFromMessage(r.roomId, userMsg.id, r.body, r.orchestrate);
+        final cardMsg = Message(
+          id: newId('m-orch'),
+          roomId: r.roomId,
+          authorId: orchestratorId,
+          replyToId: userMsg.id,
+          createdAt: DateTime.now(),
+          body: run.state == RunState.draft
+              ? '已为你编译工作安排「${run.title}」（${run.plan?.tasks.length ?? 0} 个任务）。请在安排卡中确认后点击「开始」，或直接回复要调整的分工。'
+              : '已按安排「${run.title}」直接开工（第 ${run.iteration}/${run.maxIterations} 轮），正在派发就绪任务。',
+          meta: {'runId': run.id, 'orchestratorCard': true},
+        );
+        _addMessage(cardMsg);
+        _orch._saveRun(run.copyWith(planCardMessageId: cardMsg.id));
+        return;
       case SendMode.group:
         return;
       case SendMode.direct:
@@ -1589,7 +1850,7 @@ class MockBackend implements RoomBackend {
         if (effectivePrefix.isNotEmpty) {
           final key = '${a.roomId}/${a.memberId}';
           final cur = _approvalRules[key] ??
-              ApprovalRulesDoc(roomId: a.roomId, memberId: a.memberId, revision: 1, etag: '"rules-1"');
+              ApprovalRulesDoc(roomId: a.roomId, memberId: a.memberId, revision: 1, etag: '"rules-1"', guards: _defaultGuards);
           final nextRev = cur.revision + 1;
           final nextDoc = ApprovalRulesDoc(
             roomId: a.roomId,
@@ -1605,6 +1866,7 @@ class MockBackend implements RoomBackend {
                 prefix: effectivePrefix,
               ),
             ],
+            guards: _defaultGuards,
           );
           _approvalRules[key] = nextDoc;
           _emit(ApprovalRulesUpdated(nextDoc));
@@ -1635,7 +1897,7 @@ class MockBackend implements RoomBackend {
   Future<ApprovalRulesDoc> getApprovalRules(String roomId, String memberId) async {
     await _sleep(25);
     return _approvalRules['$roomId/$memberId'] ??
-        ApprovalRulesDoc(roomId: roomId, memberId: memberId, revision: 1, etag: '"rules-1"');
+        ApprovalRulesDoc(roomId: roomId, memberId: memberId, revision: 1, etag: '"rules-1"', guards: _defaultGuards);
   }
 
   @override
@@ -1648,7 +1910,7 @@ class MockBackend implements RoomBackend {
     await _sleep(35);
     final key = '$roomId/$memberId';
     final cur = _approvalRules[key] ??
-        ApprovalRulesDoc(roomId: roomId, memberId: memberId, revision: 1, etag: '"rules-1"');
+        ApprovalRulesDoc(roomId: roomId, memberId: memberId, revision: 1, etag: '"rules-1"', guards: _defaultGuards);
     if (etag.isNotEmpty && etag != cur.etag) {
       throw BackendException('审批规则已被修改，请刷新后再保存', status: 412, code: 'revision_conflict', details: {'etag': cur.etag});
     }
@@ -1668,6 +1930,7 @@ class MockBackend implements RoomBackend {
             glob: r.glob,
           ),
       ],
+      guards: _defaultGuards,
     );
     _approvalRules[key] = next;
     _emit(ApprovalRulesUpdated(next));
@@ -2430,7 +2693,7 @@ class MockBackend implements RoomBackend {
         '+    ack = await send_with_retry(client, {"op": "put", "key": "c"}, MemoryLedger())\n+    assert ack["ok"]\n+    assert max(client.sleeps) <= 30';
     if (!p.startsWith('tests/')) return test;
     return '$test\nsrc/sync/retry.py\n@@ -41,4 +41,5 @@\n def backoff(attempt):\n-    return min(2 ** attempt, 60)\n'
-        '+    # 连续超时：退避上限 30 秒，避免长时间占用写锁\n+    return min(2 ** attempt, 30)\n \n \n';
+        '+    # 连续超时：退避上限 30 秒，避免长时间阻塞重试队列\n+    return min(2 ** attempt, 30)\n \n \n';
   }
 
   /// 圆桌工具（宿主的 roundtable MCP 服务）。
@@ -2807,14 +3070,14 @@ class MockBackend implements RoomBackend {
           ],
           body: ({rejected = false, ranCommand = false}) => '收到：「$p」。我先抛一个收敛方案：\n\n'
               '1. 把关键改动拆成原子任务挂上跟踪面板\n'
-              '2. 所有对外写入带 `request_id`，并维持项目级单写锁\n'
+              '2. 所有对外写入带 `request_id`，并确保并发写入幂等\n'
               '3. 交接时调用 `minutes_append` 与书记员时间对齐\n\n'
               '$tail',
         );
       case 'carbon':
         return _Script(
           activity: t.discussionMode ? '交叉复核' : '复核异常路径',
-          thought: '从断网、并发写锁、重复投递三个角度看「$p」。重点核查边界条件。',
+          thought: '从断网、并发冲突、重复投递三个角度看「$p」。重点核查边界条件。',
           tools: t.discussionMode
               ? const [
                   _ToolScript('读取跟踪面板 board_get', ToolKind.read),
@@ -2828,7 +3091,7 @@ class MockBackend implements RoomBackend {
           body: ({rejected = false, ranCommand = false}) => '我从异常路径复核了「$p」：\n\n'
               '- **风险**：回执丢失时若不先查台账，仍可能重复写入\n'
               '- **建议**：把请求编号与写入结果一并持久化，并记录到双轨纪要\n'
-              '- **协同**：多专题圆桌共用同一份 Git，写操作必须先申请写锁\n\n'
+              '- **协同**：多专题圆桌共用同一份 Git，并行改动通过 Worktree 隔离防冲突\n\n'
               '${rejected ? '模拟命令被拒绝，以上结论来自静态阅读。\n\n' : ranCommand ? '模拟 50 轮，修正后没有出现重复写入。\n\n' : ''}'
               '$tail',
         );

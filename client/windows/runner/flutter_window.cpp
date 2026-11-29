@@ -1,9 +1,12 @@
 #include "flutter_window.h"
 #include "host_controls.h"
+#include "resource.h"
 
 #include <dwmapi.h>
 #include <flutter/standard_method_codec.h>
+#include <shellapi.h>
 
+#include <cwchar>
 #include <optional>
 #include <string>
 
@@ -18,6 +21,27 @@ namespace {
 #ifndef DWMWA_CAPTION_COLOR
 #define DWMWA_CAPTION_COLOR 35
 #endif
+
+constexpr UINT kTrayCallbackMessage = WM_APP + 101;
+constexpr UINT kTrayIconId = 1001;
+constexpr UINT kMenuShowWindow = 2001;
+constexpr UINT kMenuHideToTray = 2002;
+constexpr UINT kMenuQuitApp = 2003;
+
+std::wstring Utf8ToWide(const std::string& utf8) {
+  if (utf8.empty()) {
+    return L"";
+  }
+  const int count = MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+  if (count <= 0) {
+    return L"";
+  }
+  std::wstring out(static_cast<size_t>(count), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                      out.data(), count);
+  return out;
+}
 
 // Dark/light caption and caption color (shared by the main and detail windows).
 void ApplyCaptionTo(HWND hwnd, bool dark, uint32_t argb) {
@@ -80,12 +104,167 @@ void FlutterWindow::ApplyCaptionStyle(bool dark, uint32_t argb) {
   ApplyCaptionTo(GetHandle(), dark, argb);
 }
 
+void FlutterWindow::InitTrayIcon() {
+  HWND hwnd = GetHandle();
+  if (!hwnd || tray_added_) {
+    return;
+  }
+  if (!tray_icon_) {
+    tray_icon_ = static_cast<HICON>(LoadImageW(
+        GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+        LR_DEFAULTCOLOR | LR_SHARED));
+    if (!tray_icon_) {
+      tray_icon_ = LoadIconW(GetModuleHandleW(nullptr),
+                             MAKEINTRESOURCEW(IDI_APP_ICON));
+    }
+  }
+  NOTIFYICONDATAW nid{};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = hwnd;
+  nid.uID = kTrayIconId;
+  nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  nid.uCallbackMessage = kTrayCallbackMessage;
+  nid.hIcon = tray_icon_;
+  wcsncpy_s(nid.szTip, tray_tooltip_.c_str(), _TRUNCATE);
+  if (Shell_NotifyIconW(NIM_ADD, &nid)) {
+    tray_added_ = true;
+  }
+}
+
+void FlutterWindow::UpdateTrayTooltip(const std::wstring& tooltip) {
+  tray_tooltip_ = tooltip.empty() ? L"Agents \u5706\u684C\u5DE5\u4F5C\u53F0"
+                                  : tooltip;
+  HWND hwnd = GetHandle();
+  if (!hwnd || !tray_added_) {
+    return;
+  }
+  NOTIFYICONDATAW nid{};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = hwnd;
+  nid.uID = kTrayIconId;
+  nid.uFlags = NIF_TIP;
+  wcsncpy_s(nid.szTip, tray_tooltip_.c_str(), _TRUNCATE);
+  Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+void FlutterWindow::RemoveTrayIcon() {
+  HWND hwnd = GetHandle();
+  if (tray_added_ && hwnd) {
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = kTrayIconId;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+  }
+  tray_added_ = false;
+  tray_icon_ = nullptr;
+}
+
+void FlutterWindow::ShowFromTray() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) {
+    return;
+  }
+  if (IsIconic(hwnd)) {
+    ShowWindow(hwnd, SW_RESTORE);
+  } else {
+    ShowWindow(hwnd, SW_SHOW);
+  }
+  SetForegroundWindow(hwnd);
+  BringWindowToTop(hwnd);
+}
+
+void FlutterWindow::HideToTray() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) {
+    return;
+  }
+  if (!tray_added_) {
+    InitTrayIcon();
+  }
+  ShowWindow(hwnd, SW_HIDE);
+  if (tray_added_ && !tray_tip_shown_) {
+    tray_tip_shown_ = true;
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = kTrayIconId;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+    wcsncpy_s(nid.szInfoTitle,
+              L"Agents \u5DF2\u9000\u81F3\u7CFB\u7EDF\u6258\u76D8", _TRUNCATE);
+    wcsncpy_s(
+        nid.szInfo,
+        L"\u4FDD\u6301\u540E\u53F0\u8FDE\u63A5\u3002\u70B9\u51FB\u6258\u76D8"
+        L"\u56FE\u6807\u6062\u590D\u7A97\u53E3\uFF0C\u53F3\u952E\u53EF\u9000"
+        L"\u51FA\u3002",
+        _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+  }
+}
+
+void FlutterWindow::ShowTrayContextMenu() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) {
+    return;
+  }
+  HMENU menu = CreatePopupMenu();
+  if (!menu) {
+    return;
+  }
+  const bool visible = IsWindowVisible(hwnd) != FALSE;
+  AppendMenuW(menu, MF_STRING, kMenuShowWindow, L"\u663E\u793A Agents");
+  SetMenuDefaultItem(menu, kMenuShowWindow, FALSE);
+  if (visible) {
+    AppendMenuW(menu, MF_STRING, kMenuHideToTray,
+                L"\u6700\u5C0F\u5316\u5230\u6258\u76D8");
+  }
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kMenuQuitApp, L"\u9000\u51FA Agents");
+
+  POINT pt{};
+  GetCursorPos(&pt);
+  SetForegroundWindow(hwnd);
+  const UINT cmd = TrackPopupMenuEx(
+      menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, hwnd,
+      nullptr);
+  PostMessageW(hwnd, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+
+  switch (cmd) {
+    case kMenuShowWindow:
+      ShowFromTray();
+      break;
+    case kMenuHideToTray:
+      HideToTray();
+      break;
+    case kMenuQuitApp:
+      QuitApplication();
+      break;
+    default:
+      break;
+  }
+}
+
+void FlutterWindow::QuitApplication() {
+  quitting_ = true;
+  RemoveTrayIcon();
+  HWND hwnd = GetHandle();
+  if (hwnd && IsWindow(hwnd)) {
+    DestroyWindow(hwnd);
+  }
+}
+
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
   }
 
   ApplyCaptionStyle(caption_dark_, caption_argb_);
+  taskbar_created_msg_ = RegisterWindowMessageW(L"TaskbarCreated");
+  show_window_msg_ = RegisterWindowMessageW(L"AgentsClientShowWindow");
+  InitTrayIcon();
 
   RECT frame = GetClientArea();
 
@@ -125,6 +304,36 @@ bool FlutterWindow::OnCreate() {
           result->Success();
           return;
         }
+        if (call.method_name() == "setTrayConfig") {
+          if (const auto* args =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            const auto close_it =
+                args->find(flutter::EncodableValue("closeToTray"));
+            if (close_it != args->end()) {
+              if (const auto* val = std::get_if<bool>(&close_it->second)) {
+                close_to_tray_ = *val;
+              }
+            }
+            const auto tip_it = args->find(flutter::EncodableValue("tooltip"));
+            if (tip_it != args->end()) {
+              if (const auto* val = std::get_if<std::string>(&tip_it->second)) {
+                UpdateTrayTooltip(Utf8ToWide(*val));
+              }
+            }
+          }
+          result->Success();
+          return;
+        }
+        if (call.method_name() == "hideToTray") {
+          HideToTray();
+          result->Success();
+          return;
+        }
+        if (call.method_name() == "quitApp") {
+          result->Success();
+          QuitApplication();
+          return;
+        }
         if (HandleHostControl(GetHandle(), call, result.get())) return;
         result->NotImplemented();
       });
@@ -144,6 +353,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  RemoveTrayIcon();
   window_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -156,6 +366,40 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_CLOSE && close_to_tray_ && !quitting_) {
+    HideToTray();
+    return 0;
+  }
+
+  if (message == kTrayCallbackMessage) {
+    const UINT evt = LOWORD(lparam);
+    if (evt == WM_LBUTTONUP || evt == WM_LBUTTONDBLCLK) {
+      ShowFromTray();
+      return 0;
+    }
+    if (evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU) {
+      ShowTrayContextMenu();
+      return 0;
+    }
+    return 0;
+  }
+
+  if (taskbar_created_msg_ != 0 && message == taskbar_created_msg_) {
+    tray_added_ = false;
+    InitTrayIcon();
+    return 0;
+  }
+
+  if (show_window_msg_ != 0 && message == show_window_msg_) {
+    ShowFromTray();
+    return 0;
+  }
+
+  if (message == WM_ENDSESSION && wparam == TRUE) {
+    quitting_ = true;
+    RemoveTrayIcon();
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

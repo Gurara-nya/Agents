@@ -30,10 +30,11 @@ void main() {
     await pumpFor(const Duration(milliseconds: 600));
     final app = AppScope.read(tester.element(find.byType(WorkspaceShell)));
 
-    // 切到流程视图。
-    await tester.tap(find.byTooltip('流程视图：你的发言是节点，成员回复是卡片'));
+    // 切到回合流程视图（不改持久化默认视图）。
+    await tester.tap(find.byTooltip('回合流程：你的发言是节点，成员回复是卡片'));
     await pumpFor(const Duration(milliseconds: 1500));
-    expect(app.settings.chatLayout, ChatLayout.flow);
+    expect(app.layoutForRoom(app.roomId!), ChatLayout.flow);
+    expect(app.settings.chatLayout, ChatLayout.timeline);
     Finder cardOf(String author) => find.byWidgetPredicate(
           (w) => w is FlowCard && w.message.value.authorId == author,
           skipOffstage: false,
@@ -88,8 +89,8 @@ void main() {
     await pumpFor(const Duration(milliseconds: 600));
     expect(find.byType(TurnDetail), findsNothing);
 
-    // 切回对话视图。
-    await tester.tap(find.byTooltip('对话视图'));
+    // 切回时间线视图。
+    await tester.tap(find.byTooltip('时间线'));
     await pumpFor(const Duration(milliseconds: 800));
     expect(find.byType(FlowCard, skipOffstage: false), findsNothing);
 

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include "win32_window.h"
 
@@ -27,6 +28,13 @@ class FlutterWindow : public Win32Window {
 
  private:
   void ApplyCaptionStyle(bool dark, uint32_t argb);
+  void InitTrayIcon();
+  void UpdateTrayTooltip(const std::wstring& tooltip);
+  void RemoveTrayIcon();
+  void ShowFromTray();
+  void HideToTray();
+  void ShowTrayContextMenu();
+  void QuitApplication();
 
   // The project to run.
   flutter::DartProject project_;
@@ -40,6 +48,16 @@ class FlutterWindow : public Win32Window {
 
   bool caption_dark_ = true;
   uint32_t caption_argb_ = 0xFF07090E;
+
+  // Native Windows system tray state (close-to-tray + restore + clean quit).
+  bool close_to_tray_ = true;
+  bool quitting_ = false;
+  bool tray_added_ = false;
+  bool tray_tip_shown_ = false;
+  UINT taskbar_created_msg_ = 0;
+  UINT show_window_msg_ = 0;
+  HICON tray_icon_ = nullptr;
+  std::wstring tray_tooltip_ = L"Agents \u5706\u684C\u5DE5\u4F5C\u53F0";
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

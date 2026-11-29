@@ -994,8 +994,8 @@ class RemoteBackend implements RoomBackend {
   Future<HostStorage> hostStorage() async => HostStorage.fromJson(await _send('GET', 'api/v1/host/storage'));
 
   @override
-  Future<UsageReport> usageReport({String? roomId, String? from, String? to}) async {
-    final q = Uri(queryParameters: {'roomId': ?roomId, 'from': ?from, 'to': ?to}).query;
+  Future<UsageReport> usageReport({String? roomId, String? runId, String? from, String? to}) async {
+    final q = Uri(queryParameters: {'roomId': ?roomId, 'runId': ?runId, 'from': ?from, 'to': ?to}).query;
     return UsageReport.fromJson(await _send('GET', 'api/v1/usage${q.isEmpty ? '' : '?$q'}'));
   }
 
@@ -1065,6 +1065,348 @@ class RemoteBackend implements RoomBackend {
       ProactiveSuggestion.fromJson(
         await _send('POST', 'api/v1/rooms/${_e(roomId)}/suggestions/${_e(suggestionId)}/review', const {}),
       );
+
+  // -------------------------------------------------------------------------
+  // Windows 宿主 0.9 圆桌指挥者（Orchestrator · 全三期 API）
+  // -------------------------------------------------------------------------
+
+  @override
+  Future<RunsPage> listRuns(String roomId, {String state = 'all', int limit = 30, String? before}) async {
+    final q = Uri(queryParameters: {
+      'state': state,
+      'limit': '$limit',
+      'before': ?before,
+    }).query;
+    final j = await _send('GET', 'api/v1/rooms/${_e(roomId)}/runs?$q');
+    return RunsPage(
+      runs: _list(j['runs'] ?? j['items']).map(RunSummary.fromJson).toList(),
+      nextBefore: j['nextBefore'] as String?,
+    );
+  }
+
+  @override
+  Future<OrchestratorRun> getRun(String roomId, String runId) async =>
+      OrchestratorRun.fromJson(await _send('GET', 'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}'));
+
+  @override
+  Future<RunLogsPage> listRunLogs(String roomId, String runId, {int limit = 100, int? beforeSeq, String? kind}) async {
+    final q = Uri(queryParameters: {
+      'limit': '$limit',
+      if (beforeSeq != null) 'beforeSeq': '$beforeSeq',
+      'kind': ?kind,
+    }).query;
+    final j = await _send('GET', 'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/logs?$q');
+    return RunLogsPage(
+      logs: _list(j['logs'] ?? j['items']).map(RunLogEntry.fromJson).toList(),
+      nextBeforeSeq: (j['nextBeforeSeq'] as num?)?.toInt(),
+    );
+  }
+
+  @override
+  Future<RunUsageReport> getRunUsage(String roomId, String runId) async =>
+      RunUsageReport.fromJson(await _send('GET', 'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/usage'));
+
+  @override
+  Future<OrchestratorRun> confirmRun(
+    String roomId,
+    String runId, {
+    required String etag,
+    Map<String, String>? answers,
+    List<String>? checkIds,
+    List<Json>? approvedCheckGrants,
+    WorktreeMode? worktreeMode,
+  }) async =>
+      OrchestratorRun.fromJson(
+        await _send(
+          'POST',
+          'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/confirm',
+          {
+            'answers': ?answers,
+            'checkIds': ?checkIds,
+            'approvedCheckGrants': ?approvedCheckGrants,
+            if (worktreeMode != null) 'worktreeMode': worktreeMode.name,
+          },
+          etag.isNotEmpty ? {'If-Match': etag} : null,
+        ),
+      );
+
+  @override
+  Future<OrchestratorRun> pauseRun(String roomId, String runId, {required String etag, String? reason}) async =>
+      OrchestratorRun.fromJson(
+        await _send(
+          'POST',
+          'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/pause',
+          {'reason': ?reason},
+          etag.isNotEmpty ? {'If-Match': etag} : null,
+        ),
+      );
+
+  @override
+  Future<OrchestratorRun> resumeRun(String roomId, String runId, {required String etag}) async =>
+      OrchestratorRun.fromJson(
+        await _send(
+          'POST',
+          'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/resume',
+          const {},
+          etag.isNotEmpty ? {'If-Match': etag} : null,
+        ),
+      );
+
+  @override
+  Future<OrchestratorRun> stopRun(
+    String roomId,
+    String runId, {
+    required String etag,
+    String? reason,
+    bool cancelActiveTurns = true,
+  }) async =>
+      OrchestratorRun.fromJson(
+        await _send(
+          'POST',
+          'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/stop',
+          {'reason': ?reason, 'cancelActiveTurns': cancelActiveTurns},
+          etag.isNotEmpty ? {'If-Match': etag} : null,
+        ),
+      );
+
+  @override
+  Future<OrchestratorRun> patchRunPlan(
+    String roomId,
+    String runId, {
+    required String planEtag,
+    required List<PlanPatchOp> ops,
+    String? note,
+  }) async =>
+      OrchestratorRun.fromJson(
+        await _send(
+          'PATCH',
+          'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/plan',
+          {
+            'ops': [for (final op in ops) op.toJson()],
+            'note': ?note,
+          },
+          planEtag.isNotEmpty ? {'If-Match': planEtag} : null,
+        ),
+      );
+
+  @override
+  Future<({OrchestratorRun run, OrchestratorTaskRun task})> runTaskAction(
+    String roomId,
+    String runId,
+    String taskId, {
+    required String etag,
+    required String action,
+    required int iteration,
+    int? attempt,
+    String? ownerId,
+    String? instruction,
+    String? reason,
+  }) async {
+    final j = await _send(
+      'POST',
+      'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/tasks/${_e(taskId)}/action',
+      {
+        'action': action,
+        'iteration': iteration,
+        'attempt': ?attempt,
+        'ownerId': ?ownerId,
+        'instruction': ?instruction,
+        'reason': ?reason,
+      },
+      etag.isNotEmpty ? {'If-Match': etag} : null,
+    );
+    return (
+      run: OrchestratorRun.fromJson((j['run'] as Map? ?? j).cast<String, Object?>()),
+      task: OrchestratorTaskRun.fromJson((j['task'] as Map? ?? const {}).cast<String, Object?>()),
+    );
+  }
+
+  @override
+  Future<({OrchestratorRun run, RunUserItem item})> answerRunUserItem(
+    String roomId,
+    String runId, {
+    required String etag,
+    required String userItemId,
+    String? text,
+    String? option,
+    bool? approve,
+    int? extendTurns,
+    int? extendMinutes,
+    int? extendIterations,
+  }) async {
+    final j = await _send(
+      'POST',
+      'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/answers',
+      {
+        'userItemId': userItemId,
+        'text': ?text,
+        'option': ?option,
+        'approve': ?approve,
+        'extendTurns': ?extendTurns,
+        'extendMinutes': ?extendMinutes,
+        'extendIterations': ?extendIterations,
+      },
+      etag.isNotEmpty ? {'If-Match': etag} : null,
+    );
+    return (
+      run: OrchestratorRun.fromJson((j['run'] as Map? ?? j).cast<String, Object?>()),
+      item: RunUserItem.fromJson((j['item'] as Map? ?? const {}).cast<String, Object?>()),
+    );
+  }
+
+  @override
+  Future<RunWorktreeMergeReceipt> mergeRunWorktrees(
+    String roomId,
+    String runId, {
+    required String etag,
+    String action = 'preview',
+    String target = 'integration',
+    String? memberId,
+  }) async =>
+      RunWorktreeMergeReceipt.fromJson(
+        await _send(
+          'POST',
+          'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/worktrees/merge',
+          {
+            'action': action,
+            'target': target,
+            'memberId': ?memberId,
+          },
+          etag.isNotEmpty ? {'If-Match': etag} : null,
+        ),
+      );
+
+  @override
+  Future<OrchestratorRun> syncRunToMemory(
+    String roomId,
+    String runId, {
+    required String etag,
+    String mode = 'propose',
+    String? markdown,
+  }) async {
+    final j = await _send(
+      'POST',
+      'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/sync-memory',
+      {'mode': mode, 'markdown': ?markdown},
+      etag.isNotEmpty ? {'If-Match': etag} : null,
+    );
+    return OrchestratorRun.fromJson((j['run'] as Map? ?? j).cast<String, Object?>());
+  }
+
+  @override
+  Future<RoomOrchestratorSettings> getRoomOrchestratorSettings(String roomId) async =>
+      RoomOrchestratorSettings.fromJson(await _send('GET', 'api/v1/rooms/${_e(roomId)}/orchestrator/settings'));
+
+  @override
+  Future<RoomOrchestratorSettings> patchRoomOrchestratorSettings(
+    String roomId,
+    Json patch, {
+    required String etag,
+  }) async =>
+      RoomOrchestratorSettings.fromJson(
+        await _send(
+          'PATCH',
+          'api/v1/rooms/${_e(roomId)}/orchestrator/settings',
+          patch,
+          etag.isNotEmpty ? {'If-Match': etag} : null,
+        ),
+      );
+
+  @override
+  Future<OrchestratorHabits> getOrchestratorHabits({String? roomId}) async => OrchestratorHabits.fromJson(
+        await _send(
+          'GET',
+          roomId == null ? 'api/v1/orchestrator/habits' : 'api/v1/rooms/${_e(roomId)}/orchestrator/habits',
+        ),
+      );
+
+  @override
+  Future<OrchestratorHabits> putOrchestratorHabits(
+    String markdown, {
+    String? roomId,
+    required String etag,
+  }) async =>
+      OrchestratorHabits.fromJson(
+        await _send(
+          'PUT',
+          roomId == null ? 'api/v1/orchestrator/habits' : 'api/v1/rooms/${_e(roomId)}/orchestrator/habits',
+          {'markdown': markdown},
+          etag.isNotEmpty ? {'If-Match': etag} : null,
+        ),
+      );
+
+  @override
+  Future<List<HabitSuggestion>> listHabitSuggestions({String? roomId, String state = 'pending'}) async {
+    final q = Uri(queryParameters: {'roomId': ?roomId, 'state': state}).query;
+    final j = await _send('GET', 'api/v1/orchestrator/habits/suggestions?$q');
+    return _list(j['suggestions'] ?? j['items']).map(HabitSuggestion.fromJson).toList();
+  }
+
+  @override
+  Future<HabitSuggestion> resolveHabitSuggestion(
+    String suggestionId, {
+    required String decision,
+    String? scope,
+  }) async =>
+      HabitSuggestion.fromJson(
+        await _send(
+          'POST',
+          'api/v1/orchestrator/habits/suggestions/${_e(suggestionId)}/resolve',
+          {'decision': decision, 'scope': ?scope},
+        ),
+      );
+
+  @override
+  Future<List<OrchestratorTemplate>> listOrchestratorTemplates({String? roomId}) async {
+    final q = Uri(queryParameters: {'roomId': ?roomId}).query;
+    final j = await _send('GET', 'api/v1/orchestrator/templates${q.isEmpty ? '' : '?$q'}');
+    return _list(j['templates'] ?? j['items']).map(OrchestratorTemplate.fromJson).toList();
+  }
+
+  @override
+  Future<OrchestratorTemplate> createOrchestratorTemplate({
+    required String name,
+    String description = '',
+    String? sourceRunId,
+    String? roomId,
+    List<String> tags = const [],
+    Json? planSkeleton,
+  }) async =>
+      OrchestratorTemplate.fromJson(
+        await _send('POST', 'api/v1/orchestrator/templates', {
+          'name': name,
+          'description': description,
+          'sourceRunId': ?sourceRunId,
+          'roomId': ?roomId,
+          'tags': tags,
+          'planSkeleton': ?planSkeleton,
+        }),
+      );
+
+  @override
+  Future<OrchestratorTemplate> updateOrchestratorTemplate(
+    String templateId,
+    Json patch, {
+    required String etag,
+  }) async =>
+      OrchestratorTemplate.fromJson(
+        await _send(
+          'PATCH',
+          'api/v1/orchestrator/templates/${_e(templateId)}',
+          patch,
+          etag.isNotEmpty ? {'If-Match': etag} : null,
+        ),
+      );
+
+  @override
+  Future<void> deleteOrchestratorTemplate(String templateId, {required String etag}) async {
+    await _send(
+      'DELETE',
+      'api/v1/orchestrator/templates/${_e(templateId)}',
+      null,
+      etag.isNotEmpty ? {'If-Match': etag} : null,
+    );
+  }
 
   // -------------------------------------------------------------------------
 

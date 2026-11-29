@@ -53,6 +53,12 @@ class _HostOpsPaneState extends State<HostOpsPane> {
   final _scribeBatchCtrl = TextEditingController();
   final _retDaysCtrl = TextEditingController();
   final _retTurnsCtrl = TextEditingController();
+  final _orchVendorCtrl = TextEditingController();
+  final _orchPlanModelCtrl = TextEditingController();
+  final _orchRoutineModelCtrl = TextEditingController();
+  final _orchApproveWaitCtrl = TextEditingController();
+  int _orchMaxActiveRuns = 1;
+  WorktreeMode _orchDefaultWorktree = WorktreeMode.auto;
 
   @override
   void initState() {
@@ -68,6 +74,10 @@ class _HostOpsPaneState extends State<HostOpsPane> {
     _scribeBatchCtrl.dispose();
     _retDaysCtrl.dispose();
     _retTurnsCtrl.dispose();
+    _orchVendorCtrl.dispose();
+    _orchPlanModelCtrl.dispose();
+    _orchRoutineModelCtrl.dispose();
+    _orchApproveWaitCtrl.dispose();
     super.dispose();
   }
 
@@ -93,6 +103,14 @@ class _HostOpsPaneState extends State<HostOpsPane> {
             _scribeBatchCtrl.text = '${s.scribeBatchSeconds}';
             _retDaysCtrl.text = '${s.retentionDays}';
             _retTurnsCtrl.text = '${s.retentionTurns}';
+            final oc = s.orchestrator ?? const OrchestratorConfig();
+            _orchVendorCtrl.text = oc.vendor;
+            _orchPlanModelCtrl.text = oc.planningModel;
+            _orchRoutineModelCtrl.text = oc.routineModel;
+            _orchApproveWaitCtrl.text = '${oc.approvalWaitWarnMinutes}';
+            _orchMaxActiveRuns = oc.maxActiveRunsPerRoom.clamp(1, 3);
+            _orchDefaultWorktree = oc.defaultWorktreeMode;
+            app.hostMaxActiveRunsPerRoom.value = _orchMaxActiveRuns;
           }),
         if (app.capabilities.hostStorage || app.isDemo) app.backend.hostStorage().then((v) => _storage = v),
         if (app.capabilities.hostDiagnostics || app.isDemo) app.backend.hostDiagnostics().then((v) => _diag = v),
@@ -121,9 +139,21 @@ class _HostOpsPaneState extends State<HostOpsPane> {
         'scribeBatchSeconds': ?int.tryParse(_scribeBatchCtrl.text.trim()),
         'retentionDays': ?int.tryParse(_retDaysCtrl.text.trim()),
         'retentionTurns': ?int.tryParse(_retTurnsCtrl.text.trim()),
+        if (app.capabilities.orchestratorV1 || app.isDemo)
+          'orchestrator': {
+            if (_orchVendorCtrl.text.trim().isNotEmpty) 'vendor': _orchVendorCtrl.text.trim(),
+            if (_orchPlanModelCtrl.text.trim().isNotEmpty) 'planningModel': _orchPlanModelCtrl.text.trim(),
+            if (_orchRoutineModelCtrl.text.trim().isNotEmpty) 'routineModel': _orchRoutineModelCtrl.text.trim(),
+            'defaultWorktreeMode': _orchDefaultWorktree.name,
+            'maxActiveRunsPerRoom': _orchMaxActiveRuns,
+            'approvalWaitWarnMinutes': ?int.tryParse(_orchApproveWaitCtrl.text.trim()),
+          },
       };
       final saved = await app.backend.patchHostSettings(patch, etag: s.etag);
       if (!mounted) return;
+      if (saved.orchestrator != null) {
+        app.hostMaxActiveRunsPerRoom.value = saved.orchestrator!.maxActiveRunsPerRoom;
+      }
       setState(() {
         _settings = saved;
         _notice = '主机配置已保存（v${saved.revision}）';
@@ -205,6 +235,50 @@ class _HostOpsPaneState extends State<HostOpsPane> {
                 _NumField(label: '过程保留回合（0=永久）', controller: _retTurnsCtrl),
               ],
             ),
+            if (app.capabilities.orchestratorV1 || app.isDemo) ...[
+              const SizedBox(height: 12),
+              const SectionLabel('圆桌指挥者默认配置（双档模型与隔离策略）'),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  _NumField(label: '运行时 (openai/google/acp:...)', controller: _orchVendorCtrl, numeric: false),
+                  _NumField(label: '规划/裁决档模型', controller: _orchPlanModelCtrl, numeric: false),
+                  _NumField(label: '日常跟进档模型', controller: _orchRoutineModelCtrl, numeric: false),
+                  _NumField(label: '审批久等提醒（分钟）', controller: _orchApproveWaitCtrl),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('默认并行写隔离：', style: TextStyle(fontSize: 12, color: c.textSecondary)),
+                  for (final m in WorktreeMode.values)
+                    ChoiceChip(
+                      label: Text(m.shortLabel, style: const TextStyle(fontSize: 11.5)),
+                      selected: _orchDefaultWorktree == m,
+                      onSelected: (_) => setState(() => _orchDefaultWorktree = m),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('每圆桌并发 Run 上限：', style: TextStyle(fontSize: 12, color: c.textSecondary)),
+                  for (final n in const [1, 2, 3])
+                    ChoiceChip(
+                      label: Text(n == 1 ? '1（单任务推荐）' : '$n 个并发', style: const TextStyle(fontSize: 11.5)),
+                      selected: _orchMaxActiveRuns == n,
+                      onSelected: (_) => setState(() => _orchMaxActiveRuns = n),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             Align(
               alignment: Alignment.centerRight,
@@ -288,18 +362,19 @@ class _HostOpsPaneState extends State<HostOpsPane> {
 }
 
 class _NumField extends StatelessWidget {
-  const _NumField({required this.label, required this.controller});
+  const _NumField({required this.label, required this.controller, this.numeric = true});
   final String label;
   final TextEditingController controller;
+  final bool numeric;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return SizedBox(
-      width: 190,
+      width: numeric ? 190 : 210,
       child: TextField(
         controller: controller,
-        keyboardType: TextInputType.number,
+        keyboardType: numeric ? TextInputType.number : TextInputType.text,
         style: monoStyle(context, size: 12, color: c.text),
         decoration: InputDecoration(
           isDense: true,
@@ -423,6 +498,42 @@ class _UsagePaneState extends State<UsagePane> {
                   ],
                 ),
               ),
+            ],
+            if (r.byRun.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              SectionLabel('按指挥运行归因（${r.byRun.length}）'),
+              for (final br in r.byRun)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(11)),
+                  child: Row(
+                    children: [
+                      Icon(Icons.hub_outlined, size: 15, color: c.accent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              (br['title'] ?? br['runId'] ?? '').toString(),
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text),
+                            ),
+                            Text(
+                              '成员 ${br['turns'] ?? 0} 轮 · 指挥唤醒 ${br['conductorTurns'] ?? 0} 次 · ${_fmtMs((br['durationMs'] as num?)?.toInt() ?? 0)}',
+                              style: monoStyle(context, size: 11, color: c.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Tag(
+                        '${((br['totalTokens'] as num?)?.toInt() ?? 0) ~/ 1000}k tok',
+                        mono: true,
+                        color: c.accent,
+                      ),
+                    ],
+                  ),
+                ),
             ],
             const SizedBox(height: 14),
             SectionLabel('按圆桌 / 成员 / 模型明细（${r.groups.length}）'),
@@ -617,6 +728,7 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
     final timeCtrl = TextEditingController(text: '17:30');
     final weekdays = <int>{1, 2, 3, 4, 5};
     final recipients = app.room?.memberIds.take(1).toList() ?? const <String>[];
+    String autoMode = (app.capabilities.orchestratorMultiRun || app.isDemo) ? 'orchestrate_observe' : 'direct';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -629,6 +741,24 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
               children: [
                 TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: '任务名称', isDense: true)),
                 const SizedBox(height: 8),
+                if (app.capabilities.orchestratorMultiRun || app.isDemo) ...[
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('指挥只读观察（推荐）', style: TextStyle(fontSize: 11.5)),
+                        selected: autoMode == 'orchestrate_observe',
+                        onSelected: (_) => setDlg(() => autoMode = 'orchestrate_observe'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('单成员点名', style: TextStyle(fontSize: 11.5)),
+                        selected: autoMode == 'direct',
+                        onSelected: (_) => setDlg(() => autoMode = 'direct'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 TextField(controller: timeCtrl, decoration: const InputDecoration(labelText: '触发时间 (HH:MM)', isDense: true)),
                 const SizedBox(height: 8),
                 Wrap(
@@ -647,7 +777,10 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
                   controller: promptCtrl,
                   minLines: 2,
                   maxLines: 4,
-                  decoration: const InputDecoration(labelText: '自动发送的指令正文', isDense: true),
+                  decoration: InputDecoration(
+                    labelText: autoMode == 'orchestrate_observe' ? '只读观察巡检目标' : '自动发送的指令正文',
+                    isDense: true,
+                  ),
                 ),
               ],
             ),
@@ -665,8 +798,8 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
           'name': nameCtrl.text.trim().isEmpty ? '定时巡检' : nameCtrl.text.trim(),
           'roomId': rid,
           'prompt': promptCtrl.text.trim(),
-          'mode': 'direct',
-          'recipients': recipients,
+          'mode': autoMode,
+          'recipients': autoMode == 'orchestrate_observe' ? const <String>[] : recipients,
           'timezone': 'Asia/Shanghai',
           'weekdays': weekdays.isEmpty ? [5] : (weekdays.toList()..sort()),
           'time': timeCtrl.text.trim(),

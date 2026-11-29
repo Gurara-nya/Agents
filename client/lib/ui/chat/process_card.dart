@@ -210,7 +210,9 @@ class _ProcessCardState extends State<ProcessCard> {
     final elapsed = live && run.startedAt != null
         ? DateTime.now().difference(run.startedAt!).inMilliseconds
         : run.durationMs;
-    final summary = _summary(panel, c);
+    final liveStatus = live ? turnStatus(context, widget.message, _p) : null;
+    // 实时状态已经显示「待审批」时，摘要里不再重复一遍。
+    final summary = _summary(panel, c, omitWaiting: liveStatus?.$1 == '待审批');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -246,12 +248,12 @@ class _ProcessCardState extends State<ProcessCard> {
                   ),
                 ],
                 const SizedBox(width: 8),
-                if (live) ...[
-                  SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.5, color: ink)),
+                if (liveStatus != null) ...[
+                  SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.5, color: liveStatus.$2)),
                   const SizedBox(width: 6),
                   Text(
-                    turnStatus(context, widget.message, _p).$1,
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: ink),
+                    liveStatus.$1,
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: liveStatus.$2),
                   ),
                   const SizedBox(width: 6),
                   StopTurnButton(
@@ -295,7 +297,7 @@ class _ProcessCardState extends State<ProcessCard> {
     );
   }
 
-  List<InlineSpan> _summary(ProcessPanel panel, AppColors c) {
+  List<InlineSpan> _summary(ProcessPanel panel, AppColors c, {bool omitWaiting = false}) {
     final parts = <InlineSpan>[];
     void add(String text, [Color? color]) {
       if (parts.isNotEmpty) parts.add(const TextSpan(text: ' · '));
@@ -311,7 +313,11 @@ class _ProcessCardState extends State<ProcessCard> {
     final approvals = panel.group('approvals');
     if (approvals != null) {
       final waiting = approvals.countOf((s) => s.isLive);
-      add(waiting > 0 ? '待审批' : '${approvals.count} 次审批', waiting > 0 ? c.warning : null);
+      if (waiting == 0) {
+        add('${approvals.count} 次审批');
+      } else if (!omitWaiting) {
+        add('待审批', c.warning);
+      }
     }
     final changes = panel.group('changes');
     if (changes != null) add('${changes.count} 处变更');

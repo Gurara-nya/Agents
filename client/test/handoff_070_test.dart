@@ -292,7 +292,7 @@ void main() {
     }
   }
 
-  testWidgets('projects.sharedWrites：新主机显示「并行可写」隐藏写锁，旧主机保留兼容按钮', (tester) async {
+  testWidgets('projects.sharedWrites：新主机显示「并行可写」隐藏写锁，旧主机提示升级', (tester) async {
     // 1. 新主机（支持 projects.sharedWrites）
     final modernBackend = _CountingBackend();
     final app1 = AppController(AppSettings());
@@ -329,7 +329,8 @@ void main() {
     await pumpFor(tester, const Duration(milliseconds: 800));
     expect(app2.sharedWrites, isFalse);
     expect(find.text('并行可写'), findsNothing);
-    expect(find.text('无写锁 · 可读'), findsOneWidget);
+    expect(find.text('宿主版本过旧，请升级'), findsOneWidget);
+    expect(find.textContaining('写锁'), findsNothing);
     await app2.disconnect();
     await pumpFor(tester, const Duration(seconds: 1));
   });

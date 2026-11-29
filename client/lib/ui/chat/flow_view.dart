@@ -12,21 +12,22 @@ import '../../state/room_controller.dart';
 import '../../state/turn_process.dart';
 import '../process/process_views.dart';
 import '../process/turn_detail.dart';
-import '../windows/app_windows.dart';
 import '../widgets/clamped.dart';
 import '../widgets/common.dart';
 import '../widgets/flow_graph.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
+import '../windows/app_windows.dart';
 import 'round_block.dart' show excerpt;
 import 'round_scribe_card.dart';
 
-/// 流程视图：不分左右，自上而下。
+/// 回合流程视图（与指挥台任务编排图同一套画布与连线风格）：
 ///
-/// * 你的每次发言是一个大节点；
-/// * 每条成员回复是一张小卡片：状态、token、用时、最近几步工作过程和回复摘要；
-/// * 谁回复谁、谁把接力交给谁，用带箭头的连线表示（线上标出“交接 n/上限”“互评 n”）；
-/// * 点卡片打开这一轮的完整工作过程。
+/// * 每一轮封装为一个独立的浅底边框画布，顶部展示轮次模式、统计与折叠控制；
+/// * 回复按“回复了谁”构成一棵树：同一层排成一行，回复落在被回复卡片的正下方，连线只在层间空隙里拐弯；
+/// * 连线统一中性色，进行中的一条用强调色并带光晕（与指挥台一致）；交接 / 互评序号以小字贴在箭杆旁，不再压在线上；
+/// * 你的发言是居中的发起节点（接力按单列卡宽，多人并行按参与人数展开）；成员回复是统一宽度的状态卡片，点卡看完整过程；
+/// * 轻量书记员纪要独立置于每轮画布底部总结栏。
 class FlowRound extends StatelessWidget {
   const FlowRound({
     super.key,
@@ -50,6 +51,7 @@ class FlowRound extends StatelessWidget {
   }
 
   Widget _build(BuildContext context) {
+    final app = AppScope.read(context);
     final c = context.colors;
     final mode = round.mode;
     final replies = [
@@ -69,62 +71,39 @@ class FlowRound extends StatelessWidget {
     final root = round.root;
     final scribeNotes = room.scribeMinutesForRound(round);
     final isLatestRound = room.rounds.isNotEmpty && room.rounds.last.id == round.id;
-    final scribeLive = isLatestRound && AppScope.of(context).scribe.value.status == ScribeStatus.summarizing;
+    final scribeLive = isLatestRound && app.scribe.value.status == ScribeStatus.summarizing;
     final hasScribe = root != null && (scribeNotes.isNotEmpty || scribeLive);
+    final spanMs = round.last.difference(round.start).inMilliseconds;
+    final roundLive = replies.any((n) => n.value.isStreaming);
+    final toNames = root == null
+        ? const <String>[]
+        : [for (final id in root.value.to) if (id != userId) app.nameOf(id)];
 
-    Widget buildRoot() {
-      if (root == null) {
-        return _Pill(icon: Icons.notes_rounded, text: captions.isEmpty ? '成员发言' : captions.first);
-      }
-      final rootCard = KeyedSubtree(
-        key: keyFor(root.value.id),
-        child: _RootNode(
-          room: room,
-          message: root,
-          round: round,
-          collapsed: collapsed,
-          captions: captions,
-        ),
-      );
-      if (!hasScribe) return rootCard;
-      return LayoutBuilder(
-        builder: (context, box) {
-          final sideBySide = !compact && box.maxWidth >= 680;
-          final scribeCard = RoundScribeCard(
-            room: room,
-            entries: scribeNotes,
-            isLatestRound: isLatestRound,
-            compact: !sideBySide,
-          );
-          if (!sideBySide) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [rootCard, const SizedBox(height: 8), scribeCard],
-            );
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(flex: 6, child: rootCard),
-              const Padding(padding: EdgeInsets.only(top: 18), child: RoundScribeConnector()),
-              Expanded(flex: 4, child: scribeCard),
-            ],
-          );
-        },
-      );
-    }
-
+    // 1. 独立的发起节点：接力 / 单人时与卡片同宽（整列对齐），多人并行时按参与人数展开（最多 wideWidth）。
+    //    收件人为空表示面向全群，按圆桌成员数预留宽度，避免第一条回复到达时发起节点突然变宽。
+    final recipients = toNames.isNotEmpty ? toNames.length : (app.roomById(room.roomId)?.memberIds.length ?? 1);
+    final fanWidth = mode == SendMode.relay
+        ? 1
+        : [recipients, round.authors.where((id) => id != userId).length].fold(1, (a, b) => a > b ? a : b);
     nodes.add(FlowNode(
       id: 'root',
       level: 0,
       shape: root == null ? FlowNodeShape.pill : FlowNodeShape.wide,
-      child: buildRoot(),
+      span: fanWidth,
+      child: root == null
+          ? _Pill(icon: Icons.notes_rounded, text: captions.isEmpty ? '成员发言' : captions.first)
+          : KeyedSubtree(
+              key: keyFor(root.value.id),
+              child: _RootNode(
+                message: root,
+                round: round,
+                captions: captions,
+              ),
+            ),
     ));
 
     if (collapsed) {
       final authors = round.authors;
-      final span = round.last.difference(round.start).inMilliseconds;
       nodes.add(FlowNode(
         id: 'summary',
         level: 1,
@@ -137,7 +116,7 @@ class FlowRound extends StatelessWidget {
             leading: _Avatars(ids: authors),
             text: authors.isEmpty
                 ? '${round.items.length} 条事件 · 展开'
-                : '${replies.length} 条回复${span > 1500 ? ' · 历时 ${fmtMs(span)}' : ''} · 展开',
+                : '${replies.length} 条回复${spanMs > 1500 ? ' · 历时 ${fmtMs(spanMs)}' : ''} · 展开',
           ),
         ),
       ));
@@ -145,26 +124,23 @@ class FlowRound extends StatelessWidget {
     } else {
       final level = <String, int>{};
       final byId = {for (final n in replies) n.value.id: n};
-      // 按拓扑结构预先统计同一父节点下的并行分支数：决定卡片列宽，不随流式结束而跳变。
-      final parentByMsg = <String, String?>{};
-      final childrenCount = <String, int>{};
+      final usedHandoffs = <String>{};
+      var hop = 0;
+
+      // 层级 = 被回复消息的层级 + 1（沿回复链递归求解，消息乱序到达也不会出现同层或回指连线）。
+      int levelOf(String id, Set<String> visiting) {
+        final known = level[id];
+        if (known != null) return known;
+        final p = byId[id]?.value.replyToId;
+        final lv = p != null && byId.containsKey(p) && visiting.add(id) ? levelOf(p, visiting) + 1 : 1;
+        return level[id] = lv;
+      }
+
       for (final n in replies) {
         final m = n.value;
         final parent = m.replyToId != null && byId.containsKey(m.replyToId) ? m.replyToId : null;
-        parentByMsg[m.id] = parent;
-        final key = parent ?? 'root';
-        childrenCount[key] = (childrenCount[key] ?? 0) + 1;
-      }
-      final fanoutTargetCount = root == null ? 0 : root.value.to.where((id) => id != userId).length;
-      final isParallelFanout = mode == SendMode.fanout &&
-          (fanoutTargetCount >= 2 || (childrenCount['root'] ?? 0) >= 2);
+        levelOf(m.id, <String>{});
 
-      final usedHandoffs = <String>{};
-      var hop = 0;
-      for (final n in replies) {
-        final m = n.value;
-        final parent = parentByMsg[m.id];
-        level[m.id] = parent == null ? 1 : level[parent]! + 1;
         String? label;
         if (parent != null) {
           hop++;
@@ -189,15 +165,18 @@ class FlowRound extends StatelessWidget {
           final limit = ev?.meta['limit'];
           label = mode == SendMode.discuss ? '互评 $numHop' : '交接 $numHop${limit == null ? '' : '/$limit'}';
         }
-        final ink = memberStyle(m.authorId).ink(c.isDark);
-        edges.add(FlowEdge(parent ?? 'root', m.id, label: label, color: ink, live: m.isStreaming));
-        // 卡片列宽从诞生起即由拓扑固定（并行各自作答占 1 列并排，其余非窄屏固定占 2 列展示过程 + 回复），
-        // 彻底消除流式结束时 1 列跳变 2 列引发的整图重排。
-        final wide = !compact && !isParallelFanout;
+
+        // 与指挥台一致：连线统一中性色，只有进行中的一条用强调色。
+        edges.add(FlowEdge(
+          parent ?? 'root',
+          m.id,
+          label: label,
+          color: m.isStreaming ? c.accent : null,
+          live: m.isStreaming,
+        ));
         nodes.add(FlowNode(
           id: m.id,
           level: level[m.id]!,
-          span: wide ? 2 : 1,
           child: KeyedSubtree(
             key: keyFor(m.id),
             child: FlowCard(
@@ -205,11 +184,11 @@ class FlowRound extends StatelessWidget {
               message: n,
               dimmed: filter.isNotEmpty && !filter.contains(m.authorId),
               compact: compact,
-              wide: wide,
             ),
           ),
         ));
       }
+
       // 接力 / 互评结束：交回给你。
       final last = replies.lastOrNull?.value;
       final back = handoffs.where((e) => e.meta['to'] == userId).lastOrNull;
@@ -222,124 +201,178 @@ class FlowRound extends StatelessWidget {
           shape: FlowNodeShape.pill,
           child: const _Pill(icon: Icons.assignment_return_outlined, text: '交回给你 · 等你审阅', accent: true),
         ));
-        edges.add(FlowEdge(last.id, 'end', label: n == null ? null : '交接 $n${limit == null ? '' : '/$limit'}'));
+        edges.add(FlowEdge(
+          last.id,
+          'end',
+          label: n == null ? null : '交接 $n${limit == null ? '' : '/$limit'}',
+        ));
       }
     }
 
-    final fanoutCols = root == null
-        ? 2
-        : root.value.to.where((id) => id != userId).length.clamp(2, 3);
-    final fixedCols = compact
-        ? 1
-        : (mode == SendMode.fanout && fanoutCols >= 2 ? fanoutCols : null);
-
     return Padding(
-      padding: const EdgeInsets.only(bottom: 34),
-      child: FlowGraph(
-        edges: edges,
-        edgeColor: c.textTertiary,
-        labelStyle: TextStyle(fontSize: 11, color: c.textSecondary, fontFamily: AppFonts.family, fontFamilyFallback: AppFonts.fallback),
-        labelBackground: c.paneSolid,
-        // 稳定网格排列 + 连续平滑位移 + 避障正交圆角连线。
-        packed: true,
-        fixedColumns: fixedCols,
-        nodeWidth: compact ? 2000 : 300,
-        minNodeWidth: compact ? 260 : 248,
-        wideWidth: hasScribe && !compact ? 940 : 640,
-        hGap: compact ? 16 : 64,
-        vGap: 44,
-        children: nodes,
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.codeBg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: roundLive ? c.accent.withValues(alpha: 0.45) : c.paneBorder,
+            width: roundLive ? 1.2 : 1,
+          ),
+        ),
+        padding: EdgeInsets.fromLTRB(compact ? 10 : 14, 10, compact ? 10 : 14, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 指挥台风格的本轮画布顶栏
+            Row(
+              children: [
+                Icon(
+                  Icons.account_tree_outlined,
+                  size: 14,
+                  color: roundLive ? c.accent : c.textTertiary,
+                ),
+                const SizedBox(width: 6),
+                if (mode != null) ...[
+                  _StateBadge(label: mode.label, color: c.accent),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  clockLabel(round.start),
+                  style: monoStyle(context, size: 11, color: c.textTertiary),
+                ),
+                if (toNames.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      mode == SendMode.relay ? toNames.join(' → ') : '→ ${toNames.join('、')}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                    ),
+                  ),
+                ],
+                const Spacer(),
+                if (replies.isNotEmpty)
+                  Text(
+                    '${replies.length} 步${spanMs > 1500 ? ' · ${fmtMs(spanMs)}' : ''}',
+                    style: monoStyle(context, size: 10.5, color: c.textTertiary),
+                  ),
+                if (!compact && !collapsed && replies.isNotEmpty) ...[
+                  const SizedBox(width: 10),
+                  Text(
+                    '点选节点看完整过程',
+                    style: TextStyle(fontSize: 11, color: c.textTertiary),
+                  ),
+                ],
+                if (round.items.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  IconAction(
+                    icon: collapsed ? Icons.unfold_more_rounded : Icons.unfold_less_rounded,
+                    size: 26,
+                    iconSize: 15,
+                    tooltip: collapsed ? '展开本轮' : '收起本轮',
+                    onTap: () => room.setRoundCollapsed(round.id, !collapsed),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            // 与指挥台任务编排图同一套参数：中性连线、统一卡宽、层间 S 形曲线；放不下时整体收窄，仍放不下再横向滚动。
+            FlowGraph(
+              edges: edges,
+              edgeColor: c.textTertiary.withValues(alpha: 0.85),
+              labelStyle: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w500,
+                color: c.textSecondary,
+                fontFamily: AppFonts.family,
+                fontFamilyFallback: AppFonts.fallback,
+              ),
+              labelBackground: c.codeBg,
+              packed: false,
+              nodeWidth: compact ? 340 : 276,
+              minNodeWidth: compact ? 176 : 184,
+              wideWidth: compact ? 340 : 560,
+              hGap: compact ? 12 : 20,
+              vGap: compact ? 40 : 44,
+              children: nodes,
+            ),
+            if (hasScribe) ...[
+              const SizedBox(height: 12),
+              Divider(height: 1, color: c.divider),
+              const SizedBox(height: 10),
+              RoundScribeCard(
+                room: room,
+                entries: scribeNotes,
+                isLatestRound: isLatestRound,
+                compact: true,
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 }
 
-/// 你的发言：大节点。显示发送方式、收件人顺序、正文和本轮的系统事件。
+/// 你的发言：指挥台风格居中发起节点（独立于书记员栏，确保出边端口居中对称）。
 class _RootNode extends StatelessWidget {
   const _RootNode({
-    required this.room,
     required this.message,
     required this.round,
-    required this.collapsed,
     required this.captions,
   });
 
-  final RoomController room;
   final ValueNotifier<Message> message;
   final TimelineRound round;
-  final bool collapsed;
   final List<String> captions;
 
   @override
   Widget build(BuildContext context) {
-    final app = AppScope.of(context);
     final c = context.colors;
     final m = message.value;
-    final mode = round.mode;
-    final to = m.to.where((id) => id != userId).toList();
-    final fresh = room.fresh.contains(m.id);
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: Color.alphaBlend(c.accent.withValues(alpha: c.isDark ? 0.13 : 0.07), c.paneSolid),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: c.accent.withValues(alpha: c.isDark ? 0.3 : 0.22)),
+        color: Color.alphaBlend(c.accent.withValues(alpha: c.isDark ? 0.14 : 0.08), c.cardHigh),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.accent.withValues(alpha: c.isDark ? 0.42 : 0.32), width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             children: [
-              const MemberAvatar(memberId: userId, size: 26, ring: false),
-              const SizedBox(width: 8),
-              Text('你', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.text)),
-              const SizedBox(width: 8),
-              Text(clockLabel(m.createdAt), style: monoStyle(context, size: 11, color: c.textTertiary)),
-              if (mode != null) ...[
-                const SizedBox(width: 8),
-                Tag(mode.label, color: c.accent),
-              ],
-              if (to.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    mode == SendMode.relay ? to.map(app.nameOf).join(' → ') : '→ ${to.map(app.nameOf).join('、')}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: c.textSecondary),
-                  ),
-                ),
-              ] else
-                const Spacer(),
-              if (to.isNotEmpty) const SizedBox(width: 4),
-              if (round.items.isNotEmpty)
-                IconAction(
-                  icon: collapsed ? Icons.unfold_more_rounded : Icons.unfold_less_rounded,
-                  size: 26,
-                  iconSize: 15,
-                  tooltip: collapsed ? '展开本轮' : '收起本轮',
-                  onTap: () => room.setRoundCollapsed(round.id, !collapsed),
-                ),
+              const MemberAvatar(memberId: userId, size: 22, ring: false),
+              const SizedBox(width: 7),
+              Text('你发起的回合', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.text)),
+              const Spacer(),
+              Text(clockLabel(m.createdAt), style: monoStyle(context, size: 10.5, color: c.textTertiary)),
             ],
           ),
           const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.only(left: 2, right: 6),
-            child: ClampedContent(
-              maxHeight: 150,
-              enabled: !fresh,
-              child: MarkdownText(m.body, fontSize: 14),
-            ),
+          ClampedContent(
+            maxHeight: 108,
+            enabled: true,
+            child: MarkdownText(m.body, fontSize: 13),
           ),
           for (final t in captions)
             Padding(
-              padding: const EdgeInsets.only(top: 6, left: 2),
+              padding: const EdgeInsets.only(top: 5),
               child: Row(
                 children: [
                   Icon(Icons.subdirectory_arrow_right_rounded, size: 13, color: c.textTertiary),
-                  const SizedBox(width: 5),
+                  const SizedBox(width: 4),
                   Flexible(
-                    child: Text(t, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+                    child: Text(
+                      t,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: c.textTertiary),
+                    ),
                   ),
                 ],
               ),
@@ -350,7 +383,7 @@ class _RootNode extends StatelessWidget {
   }
 }
 
-/// 成员回复卡片：谁 → 给谁、状态、token / 用时 / 工具 / 文件，最近几步工作过程，回复摘要。
+/// 成员回复节点卡（对齐指挥台 `_DagTaskCard` 紧凑视觉：统一 ~276px 宽，状态色描边、状态徽章、最近步骤/摘要，点击看完整过程与回复）。
 class FlowCard extends StatefulWidget {
   const FlowCard({
     super.key,
@@ -365,7 +398,7 @@ class FlowCard extends StatefulWidget {
   final bool dimmed;
   final bool compact;
 
-  /// 完成后放大：占两列，右半边是完整回复。
+  /// 保留兼容参数（0.5.1 起默认统一为指挥台风紧凑节点卡）。
   final bool wide;
 
   @override
@@ -393,7 +426,6 @@ class _FlowCardState extends State<FlowCard> {
     _bind();
   }
 
-  /// processRef 可能随消息更新才出现：0.6/0.7 宿主直接附带 summary 时免去逐卡拉取步骤。
   void _bind() {
     final ref = widget.message.value.processRef;
     final key = ref?.turnKey;
@@ -464,245 +496,163 @@ class _FlowCardState extends State<FlowCard> {
     final changed = p?.changedFileCount ?? 0;
     final metrics = [
       if (usage?.tokens != null) '${fmtTokens(usage!.tokens!)} tokens',
-      if (usage?.contextRatio != null) '上下文 ${(usage!.contextRatio! * 100).round()}%',
       if (elapsed != null) fmtMs(elapsed),
       if (tools > 0) '$tools 工具',
       if (changed > 0) '$changed 文件',
     ];
-    final recent = p?.recent(widget.wide ? 5 : 4) ?? const <ProcessStep>[];
+    final excerptText = excerpt(m.body, max: 120);
+    final recent = p?.recent(excerptText.isEmpty || live ? 3 : 2) ?? const <ProcessStep>[];
     final to = m.to.where((id) => id.isNotEmpty).toList();
-    final card = Color.alphaBlend(c.card, c.paneSolid);
-
     final flowBadges = turnFlowBadges(context, widget.room, m, p);
-    final header = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          children: [
-            MemberAvatar(
-              memberId: m.authorId,
-              name: app.nameOf(m.authorId),
-              size: 28,
-              status: live ? MemberStatus.streaming : null,
-              ring: live,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    app.nameOf(m.authorId),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: ink, height: 1.2),
-                  ),
-                  if (to.isNotEmpty)
-                    Text(
-                      '→ ${to.map(app.nameOf).join('、')}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: c.textTertiary, height: 1.3),
-                    ),
-                ],
-              ),
-            ),
-            if (live) ...[
-              StopTurnButton(
-                memberId: m.authorId,
-                roomId: widget.room.roomId,
-                turnKey: m.processRef?.turnKey,
-                compact: true,
-              ),
-              const SizedBox(width: 5),
-            ],
-            _MiniStatus(label: status, color: tone, live: live),
-          ],
-        ),
-        if (flowBadges.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 5,
-            runSpacing: 4,
-            children: [
-              for (final (label, tint, icon) in flowBadges) Tag(label, color: tint, icon: icon),
-            ],
-          ),
-        ],
-      ],
-    );
-
-    final process = <Widget>[
-      if (metrics.isNotEmpty) ...[
-        const SizedBox(height: 7),
-        Text(
-          metrics.join(' · '),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: monoStyle(context, size: 10.5, color: c.textTertiary),
-        ),
-      ],
-      if (recent.isNotEmpty || (p == null && m.toolCalls.isNotEmpty)) ...[
-        const SizedBox(height: 7),
-        Container(
-          padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
-          decoration: BoxDecoration(
-            color: c.isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.025),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (p != null)
-                for (final s in recent) _RecentRow(p: p, step: s, ink: ink)
-              else
-                for (final t in m.toolCalls.reversed.take(4).toList().reversed) _LegacyRow(call: t, ink: ink),
-            ],
-          ),
-        ),
-      ] else if (p != null && !p.stepsLoaded && p.summary == null) ...[
-        const SizedBox(height: 8),
-        TypingDots(color: c.textTertiary, size: 4),
-      ],
-    ];
-
-    Widget footer(bool hi) => Row(
-          children: [
-            Text(clockLabel(m.createdAt), style: monoStyle(context, size: 10.5, color: c.textTertiary)),
-            if (m.artifactIds.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              Icon(Icons.difference_outlined, size: 12, color: c.textTertiary),
-              Text(' ${m.artifactIds.length}', style: monoStyle(context, size: 10.5, color: c.textTertiary)),
-            ],
-            const Spacer(),
-            Text(AppWindows.instance.supported ? '新窗口查看' : '完整过程', style: TextStyle(fontSize: 11.5, color: hi ? c.text : c.accent)),
-            Icon(
-              AppWindows.instance.supported ? Icons.open_in_new_rounded : Icons.chevron_right_rounded,
-              size: 14,
-              color: hi ? c.text : c.accent,
-            ),
-          ],
-        );
-
-    Widget body(bool hi) {
-      if (widget.wide) {
-        final hasBody = m.body.trim().isNotEmpty;
-        // 固定双栏卡片：左栏状态与工作过程，右栏实时/完整回复；尺寸随内容连续平滑过渡。
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              flex: 5,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [header, ...process, const SizedBox(height: 8), footer(hi)],
-              ),
-            ),
-            Expanded(
-              flex: 7,
-              child: Container(
-                margin: const EdgeInsets.only(left: 12),
-                padding: const EdgeInsets.only(left: 12),
-                decoration: BoxDecoration(border: Border(left: BorderSide(color: c.divider))),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          m.isStreaming ? '实时回复' : '回复',
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.textTertiary),
-                        ),
-                        if (m.isStreaming) ...[
-                          const SizedBox(width: 6),
-                          TypingDots(color: ink, size: 3.5),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    AnimatedSwitcher(
-                      duration: Motion.medium,
-                      switchInCurve: Motion.emphasizedDecel,
-                      layoutBuilder: (current, previous) => Stack(
-                        alignment: Alignment.topLeft,
-                        children: [...previous, ?current],
-                      ),
-                      child: hasBody
-                          ? ClampedContent(
-                              key: const ValueKey('body'),
-                              maxHeight: 236,
-                              child: MarkdownText(m.body, fontSize: 13, caretColor: m.isStreaming ? ink : null),
-                            )
-                          : Padding(
-                              key: ValueKey(m.isStreaming ? 'streaming-empty' : 'done-empty'),
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Text(
-                                m.isStreaming ? '正在执行步骤并整理结论，回复将平滑呈现在此…' : '本回合无正文回复，点击查看工作过程',
-                                style: TextStyle(fontSize: 12.5, height: 1.5, color: c.textTertiary),
-                              ),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      }
-      final excerptText = excerpt(m.body, max: 140);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          header,
-          ...process,
-          if (excerptText.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.only(left: 8),
-              decoration: BoxDecoration(border: Border(left: BorderSide(color: ink.withValues(alpha: 0.4), width: 2))),
-              child: Text(
-                excerptText,
-                maxLines: widget.compact ? 3 : 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12.5, height: 1.5, color: c.textSecondary),
-              ),
-            ),
-          ],
-          const SizedBox(height: 7),
-          footer(hi),
-        ],
-      );
-    }
+    final borderTint = live ? const Color(0xFF3BE6C4) : tone;
 
     return AnimatedOpacity(
       duration: Motion.medium,
       opacity: widget.dimmed ? 0.36 : 1,
       child: Pressable(
         onTap: () => openTurnDetail(context, room: widget.room, message: widget.message),
-        pressScale: 0.99,
-        tooltip: '查看 ${app.nameOf(m.authorId)} 的完整工作过程',
+        pressScale: 0.985,
+        tooltip: '查看 ${app.nameOf(m.authorId)} 的完整工作过程与回复',
         builder: (context, hi, _) => AnimatedContainer(
-          duration: Motion.medium,
-          curve: Motion.emphasized,
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 9),
+          duration: Motion.fast,
+          padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: hi ? Color.alphaBlend(c.hover, card) : card,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: live ? ink.withValues(alpha: 0.55) : (hi ? c.textTertiary.withValues(alpha: 0.35) : c.paneBorder)),
-            boxShadow: hi || live
-                ? [BoxShadow(color: (live ? ink : c.shadow).withValues(alpha: live ? 0.18 : 0.25), blurRadius: 18, offset: const Offset(0, 5))]
+            color: hi ? Color.alphaBlend(c.hover, c.cardHigh) : c.cardHigh,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: hi
+                  ? c.accent
+                  : borderTint.withValues(alpha: live ? 0.85 : 0.45),
+              width: live || hi ? 1.5 : 1.0,
+            ),
+            boxShadow: live || hi
+                ? [
+                    BoxShadow(
+                      color: (live ? borderTint : c.shadow).withValues(alpha: live ? 0.18 : 0.16),
+                      blurRadius: 14,
+                      offset: const Offset(0, 4),
+                    ),
+                  ]
                 : null,
           ),
-          child: AnimatedSize(
-            duration: VisualPrefs.reduced(context) ? Duration.zero : Motion.medium,
-            curve: Motion.emphasized,
-            alignment: Alignment.topLeft,
-            clipBehavior: Clip.none,
-            child: body(hi),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 顶部：头像 + 成员名 + 收件人 + 停止按钮
+              Row(
+                children: [
+                  MemberAvatar(
+                    memberId: m.authorId,
+                    name: app.nameOf(m.authorId),
+                    size: 22,
+                    status: live ? MemberStatus.streaming : null,
+                    ring: live,
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      app.nameOf(m.authorId),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.text),
+                    ),
+                  ),
+                  if (to.isNotEmpty) ...[
+                    const SizedBox(width: 4),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 92),
+                      child: Text(
+                        '→ ${to.map(app.nameOf).join('、')}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10.5, color: c.textTertiary),
+                      ),
+                    ),
+                  ],
+                  if (live) ...[
+                    const SizedBox(width: 4),
+                    StopTurnButton(
+                      memberId: m.authorId,
+                      roomId: widget.room.roomId,
+                      turnKey: m.processRef?.turnKey,
+                      compact: true,
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 6),
+              // 状态胶囊 + 精简统计
+              Wrap(
+                spacing: 5,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _StateBadge(label: status, color: tone, live: live),
+                  for (final (label, tint, icon) in flowBadges.take(2)) Tag(label, color: tint, icon: icon),
+                  if (metrics.isNotEmpty)
+                    Text(
+                      metrics.join(' · '),
+                      style: monoStyle(context, size: 10, color: c.textTertiary),
+                    ),
+                ],
+              ),
+              // 最近过程步骤（精简 2–3 步）
+              if (recent.isNotEmpty || (p == null && m.toolCalls.isNotEmpty)) ...[
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(7, 5, 6, 5),
+                  decoration: BoxDecoration(
+                    color: c.codeBg,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (p != null)
+                        for (final s in recent) _RecentRow(p: p, step: s, ink: ink)
+                      else
+                        for (final t in m.toolCalls.reversed.take(3).toList().reversed) _LegacyRow(call: t, ink: ink),
+                    ],
+                  ),
+                ),
+              ] else if (p != null && !p.stepsLoaded && p.summary == null) ...[
+                const SizedBox(height: 6),
+                TypingDots(color: c.textTertiary, size: 4),
+              ],
+              // 紧凑回复摘要（2 行）
+              if (excerptText.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  excerptText,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, height: 1.4, color: c.textSecondary),
+                ),
+              ],
+              const SizedBox(height: 6),
+              // 底栏：时间 + 产物数 + 打开过程
+              Row(
+                children: [
+                  Text(clockLabel(m.createdAt), style: monoStyle(context, size: 10, color: c.textTertiary)),
+                  if (m.artifactIds.isNotEmpty) ...[
+                    const SizedBox(width: 7),
+                    Icon(Icons.difference_outlined, size: 11.5, color: c.textTertiary),
+                    Text(' ${m.artifactIds.length}', style: monoStyle(context, size: 10, color: c.textTertiary)),
+                  ],
+                  const Spacer(),
+                  Text(
+                    AppWindows.instance.supported ? '新窗口查看' : '完整过程',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: hi ? c.text : c.accent),
+                  ),
+                  Icon(
+                    AppWindows.instance.supported ? Icons.open_in_new_rounded : Icons.chevron_right_rounded,
+                    size: 13,
+                    color: hi ? c.text : c.accent,
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -722,21 +672,21 @@ class _RecentRow extends StatelessWidget {
     final s = step;
     final command = s.group == 'tools' && (s.attributes['toolKind'] == 'execute' || s.attributes['command'] is String);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
       child: Row(
         children: [
-          StepStatusIcon(status: s.status, ink: ink, size: 12),
-          const SizedBox(width: 6),
-          Icon(stepIcon(s), size: 12.5, color: c.textTertiary),
-          const SizedBox(width: 6),
+          StepStatusIcon(status: s.status, ink: ink, size: 11.5),
+          const SizedBox(width: 5),
+          Icon(stepIcon(s), size: 12, color: c.textTertiary),
+          const SizedBox(width: 5),
           Expanded(
             child: Text(
               stepHeadline(p, s),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: command || s.group == 'changes'
-                  ? monoStyle(context, size: 11, color: c.textSecondary)
-                  : TextStyle(fontSize: 11.5, color: s.status == StepStatus.waiting ? c.warning : c.textSecondary),
+                  ? monoStyle(context, size: 10.5, color: c.textSecondary)
+                  : TextStyle(fontSize: 11, color: s.status == StepStatus.waiting ? c.warning : c.textSecondary),
             ),
           ),
         ],
@@ -760,13 +710,18 @@ class _LegacyRow extends StatelessWidget {
       _ => StepStatus.done,
     };
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
       child: Row(
         children: [
-          StepStatusIcon(status: status, ink: ink, size: 12),
-          const SizedBox(width: 6),
+          StepStatusIcon(status: status, ink: ink, size: 11.5),
+          const SizedBox(width: 5),
           Expanded(
-            child: Text(call.detail ?? call.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 11, color: c.textSecondary)),
+            child: Text(
+              call.detail ?? call.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: monoStyle(context, size: 10.5, color: c.textSecondary),
+            ),
           ),
         ],
       ),
@@ -774,25 +729,28 @@ class _LegacyRow extends StatelessWidget {
   }
 }
 
-class _MiniStatus extends StatelessWidget {
-  const _MiniStatus({required this.label, required this.color, required this.live});
+class _StateBadge extends StatelessWidget {
+  const _StateBadge({required this.label, required this.color, this.live = false});
   final String label;
   final Color color;
   final bool live;
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.fromLTRB(6, 2, 7, 2),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (live)
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: SizedBox(width: 8, height: 8, child: CircularProgressIndicator(strokeWidth: 1.3, color: color)),
-              ),
-            Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: color)),
+            if (live) ...[
+              SizedBox(width: 8, height: 8, child: CircularProgressIndicator(strokeWidth: 1.3, color: color)),
+              const SizedBox(width: 4),
+            ],
+            Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color)),
           ],
         ),
       );
@@ -814,17 +772,17 @@ class _Pill extends StatelessWidget {
       duration: Motion.fast,
       padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
       decoration: BoxDecoration(
-        color: highlighted ? Color.alphaBlend(c.hover, c.paneSolid) : c.paneSolid,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: accent ? c.accent.withValues(alpha: 0.4) : c.paneBorder),
+        color: highlighted ? Color.alphaBlend(c.hover, c.cardHigh) : c.cardHigh,
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: accent ? c.accent.withValues(alpha: 0.45) : c.paneBorder),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (leading != null) ...[leading!, const SizedBox(width: 8)],
-          if (icon != null) ...[Icon(icon, size: 15, color: tone), const SizedBox(width: 6)],
+          if (icon != null) ...[Icon(icon, size: 14, color: tone), const SizedBox(width: 6)],
           Flexible(
-            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: tone)),
+            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: tone)),
           ),
         ],
       ),
@@ -840,7 +798,7 @@ class _Avatars extends StatelessWidget {
   Widget build(BuildContext context) {
     final shown = ids.take(4).toList();
     if (shown.isEmpty) return const SizedBox.shrink();
-    const size = 20.0, step = 13.0;
+    const size = 18.0, step = 12.0;
     return SizedBox(
       width: size + step * (shown.length - 1),
       height: size,

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/diagnostics.dart';
 import '../core/theme.dart';
+import '../core/version.dart';
 import '../data/backend.dart';
 import '../data/events.dart';
 import '../data/models.dart';
@@ -396,12 +397,12 @@ class AppController extends ChangeNotifier {
   }
 
   /// 应用运行设置；412 时重新读取后抛出。成功后刷新成员（模型可能已换）。
-  Future<AgentSettings> updateAgentSettings(String memberId, Json patch) async {
-    final rid = roomId!;
-    final cur = agentSettingsOf(rid, memberId) ?? await loadAgentSettings(memberId, rid);
+  Future<AgentSettings> updateAgentSettings(String memberId, Json patch, {String? etag, String? rid}) async {
+    final targetRoom = rid ?? roomId!;
+    final cur = agentSettingsOf(targetRoom, memberId) ?? await loadAgentSettings(memberId, targetRoom);
     try {
-      final s = await backend.updateAgentSettings(rid, memberId, patch, etag: cur.etag);
-      _agentSettings['$rid/$memberId'] = s;
+      final s = await backend.updateAgentSettings(targetRoom, memberId, patch, etag: etag ?? cur.etag);
+      _agentSettings['$targetRoom/$memberId'] = s;
       workspacesTick.value++;
       final n = _members[memberId];
       if (n != null && s.model.isNotEmpty && s.model != n.value.model) {
@@ -409,7 +410,7 @@ class AppController extends ChangeNotifier {
       }
       return s;
     } on BackendException catch (e) {
-      if (e.conflict) await loadAgentSettings(memberId, rid);
+      if (e.conflict) await loadAgentSettings(memberId, targetRoom);
       rethrow;
     }
   }
@@ -476,7 +477,62 @@ class AppController extends ChangeNotifier {
   ValueNotifier<Member>? member(String id) => _members[id];
   List<Room> roomsOf(Project p) => [for (final r in p.rooms) _rooms[r.id] ?? r];
   Room? roomById(String id) => _rooms[id];
-  String nameOf(String id) => id == userId ? '你' : (id == scribeId ? '轻量书记员' : (_members[id]?.value.name ?? id));
+  String nameOf(String id) => id == userId
+      ? '你'
+      : (id == scribeId
+          ? '轻量书记员'
+          : (id == orchestratorId ? '指挥者' : (_members[id]?.value.name ?? id)));
+
+  /// 按圆桌在内存中记住当前视图（导航状态，不写入持久化偏好）。
+  final Map<String, ChatLayout> _roomLayouts = {};
+  final layoutTick = ValueNotifier<int>(0);
+
+  ChatLayout layoutForRoom(String? rid) => (rid == null ? null : _roomLayouts[rid]) ?? settings.chatLayout;
+
+  void setRoomLayout(String rid, ChatLayout layout) {
+    if (_roomLayouts[rid] == layout) return;
+    _roomLayouts[rid] = layout;
+    layoutTick.value++;
+    notifyListeners();
+  }
+
+  /// 按圆桌在内存中记住上次发言方式（首次默认“对话” SendMode.direct）。
+  final Map<String, SendMode> _roomSendModes = {};
+  SendMode sendModeForRoom(String rid) => _roomSendModes[rid] ?? SendMode.direct;
+  void rememberRoomSendMode(String rid, SendMode mode) {
+    _roomSendModes[rid] = mode;
+  }
+
+  /// 主机级每圆桌并发 Run 上限（默认 1，最大 3，由主机设置同步）。
+  final hostMaxActiveRunsPerRoom = ValueNotifier<int>(1);
+
+  Future<void> refreshHostOrchestratorLimit() async {
+    if (_disposed || _backend == null || (!capabilities.hostSettings && !isDemo)) return;
+    try {
+      final hs = await backend.hostSettings();
+      if (!_disposed) hostMaxActiveRunsPerRoom.value = hs.orchestrator?.maxActiveRunsPerRoom ?? 1;
+    } on Object catch (e) {
+      DiagLog.record('host.orchLimit', e);
+    }
+  }
+
+  /// 一键跳转至指定圆桌（及可选 Run）的全画布「指挥台」（不修改默认视图偏好）。
+  void openOrchestratorConsole({String? targetRoomId, String? runId}) {
+    final rid = targetRoomId ?? roomId;
+    if (rid != null && rid != roomId && _rooms.containsKey(rid)) {
+      final p = projects.where((proj) => proj.rooms.any((r) => r.id == rid)).firstOrNull;
+      if (p != null) projectId = p.id;
+      selectRoom(rid);
+    }
+    final activeRid = roomId;
+    if (activeRid != null) {
+      setRoomLayout(activeRid, ChatLayout.orchestrator);
+    }
+    if (runId != null) {
+      unawaited(roomController?.selectRun(runId));
+    }
+    notifyListeners();
+  }
 
   int unreadElsewhere() {
     var n = 0;
@@ -513,6 +569,9 @@ class AppController extends ChangeNotifier {
         _members[m.id] = ValueNotifier(m);
       }
       _rooms.clear();
+      _roomLayouts.clear();
+      _roomSendModes.clear();
+      hostMaxActiveRunsPerRoom.value = 1;
       for (final p in ps) {
         for (final r in p.rooms) {
           _rooms[r.id] = r;
@@ -537,6 +596,7 @@ class AppController extends ChangeNotifier {
       if (first != null) selectRoom(first.id);
       if (caps.attention) unawaited(refreshAttention());
       if (caps.hostHealth) unawaited(refreshHostHealth());
+      if (caps.hostSettings || backend.isDemo) unawaited(refreshHostOrchestratorLimit());
       _startPing();
       _recomputeMood();
       DiagLog.info('connect', 'connected to ${info.name} (${info.version}), features=${caps.features.length}');
@@ -594,6 +654,9 @@ class AppController extends ChangeNotifier {
     _hostApprovals.clear();
     _hostQuestions.clear();
     _rooms.clear();
+    _roomLayouts.clear();
+    _roomSendModes.clear();
+    hostMaxActiveRunsPerRoom.value = 1;
     projects = const [];
     projectId = null;
     roomId = null;
@@ -836,7 +899,7 @@ class AppController extends ChangeNotifier {
       backend.warmRoom(rid, memberIds: memberIds);
 
   String buildDiagnosticsReport() => DiagLog.buildReport(
-        clientVersion: '0.3.0',
+        clientVersion: kClientVersion,
         isDemo: isDemo,
         serverUrl: settings.serverUrl,
         deviceName: settings.deviceName,
@@ -885,11 +948,18 @@ class AppController extends ChangeNotifier {
         e is ApprovalRequested ||
         e is ApprovalResolved ||
         e is QuestionRequested ||
-        e is QuestionAnswered) {
+        e is QuestionAnswered ||
+        e is RunUserItemUpdatedEvent ||
+        e is RunWorktreeConflictEvent ||
+        e is RunCreatedEvent) {
       if (capabilities.attention) unawaited(refreshAttention());
     }
     if (e is HostHealthUpdated) {
       hostHealth.value = e.health;
+    }
+    if (e is HostSettingsUpdated ||
+        e is OrchestratorSettingsUpdatedEvent) {
+      unawaited(refreshHostOrchestratorLimit());
     }
     if (e is HostSettingsUpdated ||
         e is AcpProfileUpdated ||
@@ -897,7 +967,10 @@ class AppController extends ChangeNotifier {
         e is ProactiveUpdated ||
         e is UsageUpdated ||
         e is MemoryUpdated ||
-        e is ReviewUpdated) {
+        e is ReviewUpdated ||
+        e is OrchestratorHabitsUpdatedEvent ||
+        e is OrchestratorTemplateUpdatedEvent ||
+        e is OrchestratorSettingsUpdatedEvent) {
       collabTick.value++;
     }
     switch (e) {
@@ -908,6 +981,9 @@ class AppController extends ChangeNotifier {
         _presence.clear();
         _scribes.clear();
         _rooms.clear();
+      _roomLayouts.clear();
+      _roomSendModes.clear();
+      hostMaxActiveRunsPerRoom.value = 1;
         _hostApprovals.clear();
         _hostQuestions.clear();
         for (final v in (data['approvals'] as List? ?? [])) {
@@ -1073,6 +1149,8 @@ class AppController extends ChangeNotifier {
     activeStreamingCount.dispose();
     approvalRulesTick.dispose();
     collabTick.dispose();
+    layoutTick.dispose();
+    hostMaxActiveRunsPerRoom.dispose();
     unawaited(_sub?.cancel());
     unawaited(_backend?.close());
     autocomplete.dispose();

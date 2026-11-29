@@ -155,7 +155,7 @@ abstract interface class RoomBackend {
     bool triggerScribe = true,
   });
 
-  /// 项目级共享 Git 单写锁（传 null 表示释放写锁）。
+  /// 兼容旧主机接口（现代主机默认并行可写）。
   Future<GitState> setGitWriteLock(String projectId, String? memberId);
 
   Future<void> sendMessage(SendMessageRequest request);
@@ -400,8 +400,8 @@ abstract interface class RoomBackend {
   Future<HostSettingsDoc> patchHostSettings(Json patch, {required String etag});
   Future<HostStorage> hostStorage();
 
-  /// F19 / B30：用量与账户限额。
-  Future<UsageReport> usageReport({String? roomId, String? from, String? to});
+  /// F19 / B30：用量与账户限额（0.9 支持 runId 过滤与 byRun 归因）。
+  Future<UsageReport> usageReport({String? roomId, String? runId, String? from, String? to});
 
   /// F19 / B31：手动注册通用 ACP 运行时档案。
   Future<List<AcpProfile>> listAcpProfiles();
@@ -418,4 +418,120 @@ abstract interface class RoomBackend {
   Future<ProactiveConfig> setProactive(String roomId, String mode, {required String etag});
   Future<List<ProactiveSuggestion>> listSuggestions(String roomId);
   Future<ProactiveSuggestion> reviewSuggestion(String roomId, String suggestionId);
+
+  // ---------------------------------------------------------------------------
+  // Windows 宿主 0.9 圆桌指挥者（Orchestrator · 全三期核心能力）
+  // ---------------------------------------------------------------------------
+
+  Future<RunsPage> listRuns(String roomId, {String state = 'all', int limit = 30, String? before});
+  Future<OrchestratorRun> getRun(String roomId, String runId);
+  Future<RunLogsPage> listRunLogs(String roomId, String runId, {int limit = 100, int? beforeSeq, String? kind});
+  Future<RunUsageReport> getRunUsage(String roomId, String runId);
+
+  Future<OrchestratorRun> confirmRun(
+    String roomId,
+    String runId, {
+    required String etag,
+    Map<String, String>? answers,
+    List<String>? checkIds,
+    List<Json>? approvedCheckGrants,
+    WorktreeMode? worktreeMode,
+  });
+
+  Future<OrchestratorRun> pauseRun(String roomId, String runId, {required String etag, String? reason});
+  Future<OrchestratorRun> resumeRun(String roomId, String runId, {required String etag});
+  Future<OrchestratorRun> stopRun(
+    String roomId,
+    String runId, {
+    required String etag,
+    String? reason,
+    bool cancelActiveTurns = true,
+  });
+
+  Future<OrchestratorRun> patchRunPlan(
+    String roomId,
+    String runId, {
+    required String planEtag,
+    required List<PlanPatchOp> ops,
+    String? note,
+  });
+
+  Future<({OrchestratorRun run, OrchestratorTaskRun task})> runTaskAction(
+    String roomId,
+    String runId,
+    String taskId, {
+    required String etag,
+    required String action,
+    required int iteration,
+    int? attempt,
+    String? ownerId,
+    String? instruction,
+    String? reason,
+  });
+
+  Future<({OrchestratorRun run, RunUserItem item})> answerRunUserItem(
+    String roomId,
+    String runId, {
+    required String etag,
+    required String userItemId,
+    String? text,
+    String? option,
+    bool? approve,
+    int? extendTurns,
+    int? extendMinutes,
+    int? extendIterations,
+  });
+
+  Future<RunWorktreeMergeReceipt> mergeRunWorktrees(
+    String roomId,
+    String runId, {
+    required String etag,
+    String action = 'preview',
+    String target = 'integration',
+    String? memberId,
+  });
+
+  Future<OrchestratorRun> syncRunToMemory(
+    String roomId,
+    String runId, {
+    required String etag,
+    String mode = 'propose',
+    String? markdown,
+  });
+
+  Future<RoomOrchestratorSettings> getRoomOrchestratorSettings(String roomId);
+  Future<RoomOrchestratorSettings> patchRoomOrchestratorSettings(
+    String roomId,
+    Json patch, {
+    required String etag,
+  });
+
+  Future<OrchestratorHabits> getOrchestratorHabits({String? roomId});
+  Future<OrchestratorHabits> putOrchestratorHabits(
+    String markdown, {
+    String? roomId,
+    required String etag,
+  });
+  Future<List<HabitSuggestion>> listHabitSuggestions({String? roomId, String state = 'pending'});
+  Future<HabitSuggestion> resolveHabitSuggestion(
+    String suggestionId, {
+    required String decision,
+    String? scope,
+  });
+
+  Future<List<OrchestratorTemplate>> listOrchestratorTemplates({String? roomId});
+  Future<OrchestratorTemplate> createOrchestratorTemplate({
+    required String name,
+    String description = '',
+    String? sourceRunId,
+    String? roomId,
+    List<String> tags = const [],
+    Json? planSkeleton,
+  });
+  Future<OrchestratorTemplate> updateOrchestratorTemplate(
+    String templateId,
+    Json patch, {
+    required String etag,
+  });
+  Future<void> deleteOrchestratorTemplate(String templateId, {required String etag});
 }

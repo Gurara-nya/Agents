@@ -13,8 +13,7 @@ import '../widgets/member_avatar.dart';
 import 'relay_graph.dart';
 
 /// 会议桌 · 跟踪面板：
-/// 借鉴蜂群总览面板（Overview），升级为：
-/// 项目共享 Git 实况与单写锁 + 5 态交互式进度 KPI + 原子跟踪卡片流 + 圆桌关系图 + 完成条件。
+/// 项目共享 Git 实况 + 5 态交互式进度 KPI + 原子跟踪卡片流 + 圆桌关系图 + 完成条件。
 class BoardTab extends StatefulWidget {
   const BoardTab({super.key, required this.room, required this.onJump});
   final RoomController room;
@@ -90,26 +89,6 @@ class _BoardTabState extends State<BoardTab> {
               projectName: project?.name ?? '当前项目',
               roomCount: roomCount,
               git: git,
-              onToggleLock: () async {
-                try {
-                  String? selected;
-                  if (git.writeLockMemberId == null) {
-                    final members = app.room?.memberIds ?? const <String>[];
-                    if (app.isDemo) {
-                      selected = members.firstOrNull;
-                    } else {
-                      selected = await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(
-                        title:const Text('选择写入成员'),
-                        children:[for(final id in members)SimpleDialogOption(
-                          onPressed:()=>Navigator.pop(ctx,id),child:Text(app.nameOf(id)))]));
-                    }
-                    if(selected==null) return;
-                  }
-                  await app.setGitWriteLock(selected);
-                } catch(e) {
-                  if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));
-                }
-              },
             ),
 
             // 2. 会议桌总览与状态脉冲（Swarm Overview 风格）
@@ -383,29 +362,23 @@ class _SharedGitCard extends StatelessWidget {
     required this.projectName,
     required this.roomCount,
     required this.git,
-    required this.onToggleLock,
   });
 
   final String projectName;
   final int roomCount;
   final GitState git;
-  final VoidCallback onToggleLock;
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final c = context.colors;
     final sharedWrites = app.sharedWrites;
-    final holder = git.writeLockMemberId;
-    final locked = !sharedWrites && holder != null;
-    final lockColor = locked ? c.warning : c.success;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       decoration: BoxDecoration(
         color: c.card,
         borderRadius: BorderRadius.circular(14),
-        border: locked ? Border.all(color: c.warning.withValues(alpha: 0.3)) : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -443,7 +416,7 @@ class _SharedGitCard extends StatelessWidget {
               const SizedBox(width: 6),
               if (sharedWrites)
                 Tooltip(
-                  message: '主机已支持并行可写（projects.sharedWrites）：多成员、多圆桌可同时编辑，不再需要单写锁',
+                  message: '多成员、多圆桌可并行编辑工作区',
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                     decoration: BoxDecoration(
@@ -464,28 +437,15 @@ class _SharedGitCard extends StatelessWidget {
                   ),
                 )
               else
-                Pressable(
-                  onTap: onToggleLock,
-                  tooltip: locked ? '持有圆桌：${app.roomById(git.writeLockRoomId ?? '')?.name ?? app.room?.name} · 点击释放' : '选择有权写入共享 Git 的成员',
-                  pressScale: 0.95,
-                  builder: (context, hi, _) => AnimatedContainer(
-                    duration: Motion.fast,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                    decoration: BoxDecoration(
-                      color: lockColor.withValues(alpha: hi ? 0.2 : 0.12),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(locked ? Icons.edit_rounded : Icons.lock_open_rounded, size: 11.5, color: lockColor),
-                        const SizedBox(width: 4),
-                        Text(
-                          locked ? '写锁：${app.nameOf(holder)}' : '无写锁 · 可读',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: lockColor),
-                        ),
-                      ],
-                    ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                  decoration: BoxDecoration(
+                    color: c.warning.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '宿主版本过旧，请升级',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: c.warning),
                   ),
                 ),
             ],
@@ -631,6 +591,32 @@ class _BoardItemRow extends StatelessWidget {
               ],
               if (focused) ...[
                 Tag('聚焦中', color: c.accent, filled: true),
+                const SizedBox(width: 6),
+              ],
+              if (item.runId != null && item.runId!.isNotEmpty) ...[
+                Pressable(
+                  onTap: () => app.openOrchestratorConsole(runId: item.runId),
+                  tooltip: '跳转到指挥台查看该任务所属编排 Run',
+                  pressScale: 0.94,
+                  builder: (context, hi, _) => Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: c.accent.withValues(alpha: hi ? 0.2 : 0.12),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.hub_rounded, size: 10.5, color: c.accent),
+                        const SizedBox(width: 3),
+                        Text(
+                          item.iteration != null ? '指挥 · R${item.iteration}' : '指挥',
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: c.accent),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 const SizedBox(width: 6),
               ],
               const Spacer(),
