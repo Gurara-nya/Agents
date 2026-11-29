@@ -126,9 +126,36 @@ def deliver_docs(dest, validation=False):
         shutil.copy2(HERE / "handoff/VALIDATION.md", dest / "VALIDATION.md")
 
 
+def deliver_installer(work, dist):
+    from installer.build_msi import build
+
+    subprocess.run(host_command(work), cwd=work, check=True)
+    folder = work / "host/AgentsHost"
+    notices(folder / "licenses")
+    shutil.copy2(HERE / "installer/QUICKSTART.txt", folder)
+    name = f"agents-host-{VERSION}-windows-x64.msi"
+    with tempfile.TemporaryDirectory(dir=dist, prefix=".installer-") as tmp:
+        stage = Path(tmp)
+        package = stage / name
+        # Build the MSI on the scratch volume, then publish on the destination volume.
+        build(folder, work / name, VERSION)
+        shutil.copyfile(work / name, package)
+        checksum = stage / (name + ".sha256")
+        with package.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        checksum.write_text(f"{digest}  {name}\n", encoding="ascii")
+        script = stage / "Install-AgentsHost.ps1"
+        shutil.copy2(HERE / "installer" / script.name, script)
+        for source in (package, checksum, script):
+            os.replace(source, dist / source.name)
+    print(dist / name, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--attach-validation", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--attach-validation", action="store_true")
+    mode.add_argument("--installer-only", action="store_true", help="build the per-user Windows MSI and SHA-256 file")
     args = parser.parse_args()
     if os.name != "nt":
         raise SystemExit("Use Windows x64 for this release.")
@@ -139,6 +166,9 @@ def main():
     kit_zip = dist / f"agents-frontend-handoff-{VERSION}.zip"
     with tempfile.TemporaryDirectory(prefix="AgentsBackendBuild-") as tmp:
         work = Path(tmp)
+        if args.installer_only:
+            deliver_installer(work, dist)
+            return
         if args.attach_validation:
             with zipfile.ZipFile(host_zip) as bundle:
                 entries = [
@@ -164,7 +194,7 @@ def main():
             notices(work / "release/licenses")
             (work / "release/Start Backend.cmd").write_text(
                 '@echo off\nsetlocal\nif not defined AGENTS_UI_ORIGINS set "AGENTS_UI_ORIGINS=http://localhost:5173,http://127.0.0.1:5173"\n'
-                'start "" "%~dp0AgentsHost\\AgentsHost.exe" serve --port 18820 --data-dir "%LOCALAPPDATA%\\AgentsHost"\n',
+                'start "" "%~dp0AgentsHost\\AgentsHost.exe" start --port 18820 --data-dir "%LOCALAPPDATA%\\AgentsHost"\n',
                 encoding="ascii",
             )
         deliver_docs(work / "release", args.attach_validation)

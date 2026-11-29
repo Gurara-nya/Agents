@@ -3,16 +3,16 @@
 import argparse
 import asyncio
 import ctypes
-import logging
 import json
+import logging
+import multiprocessing
+import os
+import subprocess
+import sys
 import time
 import urllib.request
 from logging.handlers import RotatingFileHandler
-import multiprocessing
-import os
 from pathlib import Path
-import subprocess
-import sys
 
 from room_server.http_api import create_default_server
 from room_server.version import HOST_VERSION
@@ -58,8 +58,8 @@ def choose_startup(root,ask,configure=startup):
     staged=pref.with_suffix(".tmp");staged.write_text(json.dumps({"enabled":choice}),encoding="utf8");os.replace(staged,pref)
     return choice
 
-def notify(title, text):
-    ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)
+def notify(title, text, *, error=False):
+    ctypes.windll.user32.MessageBoxW(None, text, title, 0x10 if error else 0x40)
 
 
 def launch():
@@ -154,7 +154,7 @@ async def serve(args):
     try:
         await server.start()
     except OSError as e:
-        logging.error("无法监听本机端口 %s: %s", args.port, e)
+        logging.getLogger(__name__).error("无法监听本机端口 %s: %s", args.port, e)
         server.db.close()
         owner.close()
         return 1
@@ -184,15 +184,32 @@ def main():
         "command",
         nargs="?",
         default="serve",
-        choices=["serve", "launch", "enable-startup", "disable-startup"],
+        choices=["serve", "start", "diagnose", "launch", "enable-startup", "disable-startup"],
     )
     parser.add_argument(
         "--data-dir", default=str(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AgentsHost")
     )
     parser.add_argument("--port", type=int, default=18820)
     parser.add_argument("--no-tray", action="store_true")
+    parser.add_argument("--quiet", action="store_true", help="omit startup and diagnostics dialogs")
     parser.add_argument("--pair-file")
     args = parser.parse_args()
+    if args.command in ("start", "diagnose"):
+        from room_server.host_launcher import diagnostics, startup_check
+
+        if not 1 <= args.port <= 65535:
+            parser.error("--port must be between 1 and 65535")
+        root = Path(args.data_dir).resolve()
+        ok = True
+        if args.command == "start":
+            ok, message = startup_check(executable_args(), root, args.port, no_tray=args.no_tray)
+        else:
+            message = diagnostics(root, args.port)
+        if not args.quiet:
+            notify("AgentsHost · 启动" if args.command == "start" else "AgentsHost · 环境诊断", message, error=not ok)
+        elif sys.stdout:
+            print(message)
+        return 0 if ok else 1
     if args.command == "launch":
         launch()
     elif args.command.endswith("-startup"):

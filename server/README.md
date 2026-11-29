@@ -1,5 +1,47 @@
 # AgentsHost · Windows x64
 
+## 安装与部署
+
+**给普通用户发 MSI 即可。** 双击 `agents-host-0.9.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
+
+| 日常操作 | 入口 |
+| --- | --- |
+| 启动、确认能否连接 | 开始菜单 → AgentsHost → 启动 AgentsHost |
+| 检查模型环境 | 开始菜单 → AgentsHost → 环境诊断。使用 Codex 的成员需要本机 Codex CLI 及登录，使用 Antigravity 的成员需要桌面版、agy CLI 及登录 |
+| 换端口、修改登录启动或修复程序 | 先在通知区域停止宿主，再打开同版本 MSI，修改选项并应用 |
+| 从便携版迁移 | 等任务完成，关闭旧版的登录启动并从托盘停止旧宿主，再安装 MSI。标准数据目录中的历史和配对自动沿用 |
+| 升级、备份和卸载 | 停止宿主后可备份 `%LOCALAPPDATA%\AgentsHost`，运行新版 MSI 即可升级。Windows「已安装的应用」提供卸载入口，圆桌、附件和配对数据保留 |
+
+开始菜单里的「使用指南」也提供厂商的安装和登录入口。[Codex CLI](https://developers.openai.com/codex/cli/) · [Antigravity 入门指南](https://antigravity.google/docs/cli/tutorial/)
+
+### 脚本部署
+
+将 MSI、同名的 `.sha256` 和 `Install-AgentsHost.ps1` 放在同一目录。直接运行脚本会打开同一个中文向导。以下命令可用于批量安装，日志位置会输出到终端。静默安装完成后，用户可以从开始菜单启动。也可以在当前登录会话中执行最后一行来启动并检查服务。
+
+```powershell
+.\Install-AgentsHost.ps1 -Quiet -Port 18820 -StartAtLogon On
+# 多个 MSI 共存时，用 -Package 指定文件
+.\Install-AgentsHost.ps1 -Package '.\agents-host-0.9.0-windows-x64.msi' -Quiet -StartAtLogon Off
+& "$env:LOCALAPPDATA\Programs\AgentsHost\AgentsHost.exe" start --port 18820
+```
+
+在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-0.9.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
+
+后端监听本机回环地址。使用者在自己的电脑上安装、运行和配对。需要连接同一个集中宿主的团队应另行配置远程访问。
+
+### 制作发行包
+
+在 Windows x64 上使用 **64 位 CPython 3.12**。从仓库根目录运行以下命令即可生成 `dist/` 下的 MSI、SHA-256 和部署脚本。这条构建路径使用系统自带的 Windows Installer 和 Python 3.12 的 MSI 构建库，无需 Flutter。
+
+```powershell
+python -m pip install ./agy_acp "./server[test]" pyinstaller
+python server/build_backend.py --installer-only
+```
+
+GitHub Actions 中手动运行 **Release Windows backend** 可下载安装产物。推送与后端版本相符的 `host-vX.Y.Z` 标签后，工作流在 Windows 上构建、验证并发布安装包。
+
+## 版本记录
+
 0.8.0 Windows 后端已加入分段流、审批规则、结构化提问、持久任务队列、看板协作、计划与审阅、分叉和隔离工作树。前端按 capabilities.features 启用各项。交付入口见 [协作接口手册](handoff/COLLABORATION.md)、[OpenAPI](handoff/openapi.json) 和 [本轮验收](handoff/IMPROVEMENT_VALIDATION.md)。
 
 
@@ -13,7 +55,7 @@
 以下为原生工作台与默认 18820 实例的运行说明。
 
 
-将发行包完整解压到固定目录，双击 **Start Agents.cmd**。它启动 Flutter 前端和独立的 AgentsHost，并为当前 Windows 用户登记登录启动。通知区域的 AgentsHost 图标提供「获取配对码」「打开工作台」「查看诊断日志」「关闭登录启动」和「停止宿主」。首次在前端填写五分钟有效的一次性配对码。已配对客户端重开时自动连接。
+使用前后端一体的旧便携包时，将它完整解压到固定目录，双击 **Start Agents.cmd**。它启动 Flutter 前端和独立的 AgentsHost，首次会询问是否启用登录启动。通知区域的 AgentsHost 图标提供「获取配对码」「打开工作台」「查看诊断日志」「关闭登录启动」和「停止宿主」。首次在前端填写五分钟有效的一次性配对码。已配对客户端重开时自动连接。
 
 ## 第一次使用
 

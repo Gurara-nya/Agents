@@ -1,0 +1,62 @@
+name: Release Windows backend
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['host-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Check release version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: python
+        run: |
+          import os, pathlib, tomllib
+          version = tomllib.loads(pathlib.Path("server/pyproject.toml").read_text("utf8"))["project"]["version"]
+          if os.environ["GITHUB_REF_NAME"] != f"host-v{version}":
+              raise SystemExit(f"Tag must be host-v{version}")
+      - run: python -m pip install ./agy_acp "./server[test]" pyinstaller
+      - name: Run backend tests
+        working-directory: server
+        run: python -m unittest discover -s tests
+      - run: python server/build_backend.py --installer-only
+      - name: Exercise the installed package
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = (Resolve-Path ./server).Path
+          python server/tests/windows_installer_acceptance.py (Get-Item dist/*.msi).FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agents-host-windows-x64
+          path: |
+            dist/*.msi
+            dist/*.msi.sha256
+            dist/Install-AgentsHost.ps1
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/host-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: agents-host-windows-x64
+          path: release
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true

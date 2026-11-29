@@ -1,0 +1,29 @@
+AgentsHost · Windows x64 后端
+
+第一次连接
+
+1. 双击 MSI，选好端口，按需勾选「每次登录 Windows 时自动启动后端」。
+2. 完成时勾选「现在启动后端并检查连接」。看到「已就绪」后打开桌面客户端。
+3. 在任务栏通知区域（也可展开隐藏图标）右键 AgentsHost，选择「获取配对码」。
+4. 在客户端填入安装向导显示的地址和六位码。默认地址为 http://127.0.0.1:18820。
+   配对码五分钟内有效。以后从开始菜单 → AgentsHost → 启动 AgentsHost 即可。
+
+使用模型
+
+安装包自带 Python 和后端依赖。使用 Codex 成员时，用当前 Windows 账户安装并登录
+Codex。使用 Antigravity 成员时，安装 Antigravity 桌面版及 agy CLI 并登录。
+打开开始菜单 → AgentsHost → 环境诊断，可以检查连接、CLI 路径和诊断日志的位置。
+自定义 CLI 路径可设置为用户环境变量 AGENTS_CODEX_EXE 或 AGENTS_AGY_EXE。
+厂商安装和登录说明
+OpenAI Codex    https://developers.openai.com/codex/cli/
+Antigravity     https://antigravity.google/docs/cli/tutorial/
+
+维护
+
+• 端口被占用：重新打开 MSI，更换端口并应用。先在通知区域停止原宿主，再连接新地址。
+• 升级：等正在运行的任务结束，从托盘选择「停止宿主」，然后运行新 MSI。
+  如曾使用便携版并启用了登录启动，可先用旧版的「关闭登录启动」取消旧入口。
+• 卸载：在 Windows 设置 → 应用 → 已安装的应用中卸载 AgentsHost。
+• 数据：圆桌、附件、配对及日志位于 %LOCALAPPDATA%\AgentsHost。
+  停止宿主后可备份整个目录。重装及卸载保留这些数据。
+• 地址 127.0.0.1 指当前电脑。将安装包发给同事后，每个人都运行自己的本地宿主。
