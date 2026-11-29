@@ -130,17 +130,17 @@ def parse_patch(text):
         rows.append(current)
 
     def begin(start, old="", new=""):
-        return dict(
-            path=new or old,
-            oldPath=old if new and old != new else None,
-            kind="rename" if old and new and old != new else "modify",
-            additions=0,
-            deletions=0,
-            binary=False,
-            statsComplete=True,
-            offset=start,
-            length=0,
-        )
+        return {
+            "path": new or old,
+            "oldPath": old if new and old != new else None,
+            "kind": "rename" if old and new and old != new else "modify",
+            "additions": 0,
+            "deletions": 0,
+            "binary": False,
+            "statsComplete": True,
+            "offset": start,
+            "length": 0,
+        }
 
     while i < len(lines):
         raw = lines[i]

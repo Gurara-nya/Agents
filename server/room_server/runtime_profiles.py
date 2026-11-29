@@ -3,10 +3,11 @@
 import os
 import re
 from pathlib import Path
-from .file_store import ApiError
-from .native import Agy, NativeFailure
+
 from .agent_settings import model_option
+from .file_store import ApiError
 from .models import utc_now_iso
+from .native import Agy, NativeFailure
 
 
 class Profiles:

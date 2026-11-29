@@ -277,15 +277,15 @@ class TimelineSearch:
             start = max(0, match.start() - 55)
             snippet = r["body"][start : max(start + 180, match.end() + 40)]
             results.append(
-                dict(
-                    scope=r["scope"],
-                    messageId=r["message"],
-                    turnKey=r["run"],
-                    stepId=r["step"],
-                    authorId=r["author"],
-                    createdAt=r["at"],
-                    snippet=snippet,
-                    highlights=[[m.start(), m.end()] for m in pattern.finditer(snippet)],
-                )
+                {
+                    "scope": r["scope"],
+                    "messageId": r["message"],
+                    "turnKey": r["run"],
+                    "stepId": r["step"],
+                    "authorId": r["author"],
+                    "createdAt": r["at"],
+                    "snippet": snippet,
+                    "highlights": [[m.start(), m.end()] for m in pattern.finditer(snippet)],
+                }
             )
         return {"items": results[:limit], "indexing": {"pending": pending}}

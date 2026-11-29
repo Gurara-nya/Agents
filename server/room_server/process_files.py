@@ -1,7 +1,7 @@
 """Read-only file evidence for a turn, keyed by native item and retained patch spans."""
 
-import json
 import hashlib
+import json
 from collections import OrderedDict
 from pathlib import Path
 
@@ -92,15 +92,15 @@ class ProcessFiles:
         run = self.trace._row(room, key)
         if not run:
             summary, _ = self.trace._legacy(room, key)
-            return dict(
-                items=[],
-                spans={},
-                availability=summary["availability"],
-                complete=False,
-                changedCount=0,
-                readCount=0,
-                proposedCount=0,
-            )
+            return {
+                "items": [],
+                "spans": {},
+                "availability": summary["availability"],
+                "complete": False,
+                "changedCount": 0,
+                "readCount": 0,
+                "proposedCount": 0,
+            }
         workspace = json.loads(run["workspace"])
         if not workspace.get("projectRoot") and (project := self._workspace_project(workspace)):
             workspace["projectRoot"] = project.path
@@ -120,9 +120,9 @@ class ProcessFiles:
         def touch(path, sid, op):
             k = path.casefold()
             if k not in by_path:
-                by_path[k] = dict(
-                    id=file_id(path), path=path, oldPath=None, operations=[], stepIds=[], proposed=False
-                )
+                by_path[k] = {
+                    "id": file_id(path), "path": path, "oldPath": None, "operations": [], "stepIds": [], "proposed": False
+                }
             f = by_path[k]
             if op not in f["operations"]:
                 f["operations"].append(op)
@@ -249,15 +249,15 @@ class ProcessFiles:
             )
             items.append(f)
         items.sort(key=lambda item: (not item["changed"], item["path"].casefold()))
-        result = dict(
-            items=items,
-            spans=spans,
-            availability="recorded",
-            complete=complete,
-            changedCount=sum(f["changed"] for f in items),
-            readCount=sum("read" in f["operations"] for f in items),
-            proposedCount=sum(f["proposed"] for f in items),
-        )
+        result = {
+            "items": items,
+            "spans": spans,
+            "availability": "recorded",
+            "complete": complete,
+            "changedCount": sum(f["changed"] for f in items),
+            "readCount": sum("read" in f["operations"] for f in items),
+            "proposedCount": sum(f["proposed"] for f in items),
+        }
         self.cache[cache_key] = result
         if len(self.cache) > 32:
             self.cache.popitem(last=False)
@@ -307,11 +307,11 @@ class ProcessFiles:
         offset = number(query.get("offset"), 0, 0, 2**31 - 1, "offset")
         limit = number(query.get("limit"), 4096, 1, 16384, "limit")
         end = min(len(text), offset + limit)
-        return dict(
-            file=self._with_links(room, key, [item])[0],
-            text=text[offset:end],
-            offset=offset,
-            endOffset=end,
-            total=len(text),
-            nextOffset=end if end < len(text) else None,
-        )
+        return {
+            "file": self._with_links(room, key, [item])[0],
+            "text": text[offset:end],
+            "offset": offset,
+            "endOffset": end,
+            "total": len(text),
+            "nextOffset": end if end < len(text) else None,
+        }

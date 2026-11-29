@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
+
 from dulwich import porcelain
 from dulwich.errors import NotGitRepository
 from dulwich.refs import check_ref_format

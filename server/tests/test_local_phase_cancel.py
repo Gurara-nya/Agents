@@ -1,11 +1,11 @@
 import asyncio
 import json
-import subprocess
 import os
 import sqlite3
-from contextlib import closing
+import subprocess
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -96,17 +96,17 @@ class LocalityAndTools(unittest.TestCase):
             {"type": "image", "data": "hidden-image"},
         ]
         for native in (
-            dict(type="mcpToolCall", server="external", tool="lookup", result={"content": blocks}),
-            dict(
-                type="dynamicToolCall",
-                namespace="roundtable",
-                tool="board_set_focus",
-                success=True,
-                contentItems=[
+            {"type": "mcpToolCall", "server": "external", "tool": "lookup", "result": {"content": blocks}},
+            {
+                "type": "dynamicToolCall",
+                "namespace": "roundtable",
+                "tool": "board_set_focus",
+                "success": True,
+                "contentItems": [
                     {"type": "inputText", "text": blocks[0]["text"]},
                     {"type": "inputImage", "imageUrl": "hidden-image"},
                 ],
-            ),
+            },
         ):
             with self.subTest(native=native["type"]):
                 item = dict(id="tool", arguments=args, **native)

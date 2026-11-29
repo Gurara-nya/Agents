@@ -151,18 +151,18 @@ class ScribeWorker:
 
     def queue_scribe(self, ctx):
         key = ctx.milestone_id
-        record = dict(
-            room=ctx.room_id,
-            mid=key,
-            at=ctx.aligned_at,
-            kind=ctx.kind.value,
-            title=ctx.title,
-            bullets=ctx.bullets,
-            refs=ctx.ref_message_ids,
-            item=ctx.board_item_id,
-            git=ctx.git_ref,
-            state="queued",
-        )
+        record = {
+            "room": ctx.room_id,
+            "mid": key,
+            "at": ctx.aligned_at,
+            "kind": ctx.kind.value,
+            "title": ctx.title,
+            "bullets": ctx.bullets,
+            "refs": ctx.ref_message_ids,
+            "item": ctx.board_item_id,
+            "git": ctx.git_ref,
+            "state": "queued",
+        }
         with self.s.transaction():
             if not self.s.obj("scribeJob", ctx.room_id, key):
                 self.effects.enqueue(
@@ -179,17 +179,17 @@ class ScribeWorker:
             "SELECT id FROM process_runs WHERE room=? AND origin='milestone' ORDER BY started DESC,rowid DESC LIMIT 1",
             (room,),
         ).fetchone()
-        return dict(
-            latestTurnKey=last[0] if last else None,
-            workspace=self.f.workspace(room, "scribe"),
-            id="scribe",
-            roomId=room,
-            model=binding["model"] if binding else self.s.profiles.profile("scribe")["model"],
-            status="summarizing" if any(j["state"] in ("queued", "running") for j in pending) else "idle",
-            pending=len(pending),
-            error=failed[-1].get("error") if failed else None,
-            lastAlignedAt=next((j["at"] for j in reversed(jobs) if j["state"] == "done"), None),
-        )
+        return {
+            "latestTurnKey": last[0] if last else None,
+            "workspace": self.f.workspace(room, "scribe"),
+            "id": "scribe",
+            "roomId": room,
+            "model": binding["model"] if binding else self.s.profiles.profile("scribe")["model"],
+            "status": "summarizing" if any(j["state"] in ("queued", "running") for j in pending) else "idle",
+            "pending": len(pending),
+            "error": failed[-1].get("error") if failed else None,
+            "lastAlignedAt": next((j["at"] for j in reversed(jobs) if j["state"] == "done"), None),
+        }
 
     async def flush_brief(self, room, mid):
         job = self.s.obj("briefJob", room, mid)

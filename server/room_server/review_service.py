@@ -2,11 +2,12 @@
 
 import json
 import re
+
+from .collaboration_fields import relative, strings, words
 from .file_store import ApiError
+from .ledger import digest
 from .models import utc_now_iso
 from .storage import new_id
-from .ledger import digest
-from .collaboration_fields import relative, strings, words
 
 
 class ReviewService:
@@ -69,18 +70,18 @@ class ReviewService:
                 meta={"reviewId": rid},
             )
             key = self.s.enqueue(room, msg["id"], reviewer)
-            data = dict(
-                id=rid,
-                roomId=room,
-                reviewerId=reviewer,
-                authorId=author,
-                target=target,
-                artifactId=aid,
-                focus=focus,
-                turnKey=key,
-                state="queued",
-                createdAt=utc_now_iso(),
-            )
+            data = {
+                "id": rid,
+                "roomId": room,
+                "reviewerId": reviewer,
+                "authorId": author,
+                "target": target,
+                "artifactId": aid,
+                "focus": focus,
+                "turnKey": key,
+                "state": "queued",
+                "createdAt": utc_now_iso(),
+            }
             self.s.sql.execute(
                 "INSERT INTO reviews VALUES(?,?,?,?,?,?,?)",
                 (room, rid, reviewer, author, target, "queued", json.dumps(data, ensure_ascii=False)),
@@ -106,20 +107,20 @@ class ReviewService:
             or sev not in ("comment", "info", "warning", "error", "blocker", "suggestion")
         ):
             raise ApiError(400, "invalid_comment", "行号、对比侧或级别无效")
-        data = dict(
-            id=new_id("comment"),
-            roomId=room,
-            artifactId=aid,
-            reviewId=rid,
-            authorId=actor,
-            path=path,
-            line=line,
-            side=side,
-            severity=sev,
-            body=words(body.get("body"), "body"),
-            suggestion=words(body["suggestion"], "suggestion") if body.get("suggestion") else None,
-            createdAt=utc_now_iso(),
-        )
+        data = {
+            "id": new_id("comment"),
+            "roomId": room,
+            "artifactId": aid,
+            "reviewId": rid,
+            "authorId": actor,
+            "path": path,
+            "line": line,
+            "side": side,
+            "severity": sev,
+            "body": words(body.get("body"), "body"),
+            "suggestion": words(body["suggestion"], "suggestion") if body.get("suggestion") else None,
+            "createdAt": utc_now_iso(),
+        }
         with self.s.transaction():
             self.s.sql.execute(
                 "INSERT INTO review_comments VALUES(?,?,?,?,?,?,?,?,?)",

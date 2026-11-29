@@ -14,12 +14,12 @@ import threading
 import zipfile
 from pathlib import Path
 
+import pypdfium2 as pdfium
 from defusedxml import ElementTree as xml
 from defusedxml.common import DefusedXmlException
 from PIL import Image, ImageOps
-import pypdfium2 as pdfium
 
-from .file_store import ApiError, TEXT_LIMIT, number
+from .file_store import TEXT_LIMIT, ApiError, number
 
 OFFICE_MEMBER_LIMIT = 8 * 1024**2
 DOCUMENT_LIMIT = 64 * 1024**2
@@ -165,19 +165,19 @@ class Office:
         for kind, node in blocks():
             if offset <= total < offset + limit:
                 values.append(
-                    dict(type=kind, text=_text(node)[:8192])
+                    {"type": kind, "text": _text(node)[:8192]}
                     if kind == "paragraph"
-                    else dict(
-                        type=kind, cells=[_text(c)[:512] for c in itertools.islice(_nodes(node, "tc"), 48)]
-                    )
+                    else {
+                        "type": kind, "cells": [_text(c)[:512] for c in itertools.islice(_nodes(node, "tc"), 48)]
+                    }
                 )
             total += 1
-        return dict(
-            blocks=values,
-            offset=offset,
-            total=total,
-            nextOffset=offset + limit if offset + limit < total else None,
-        )
+        return {
+            "blocks": values,
+            "offset": offset,
+            "total": total,
+            "nextOffset": offset + limit if offset + limit < total else None,
+        }
 
     def workbook(self, index, offset, limit):
         sheets = self.linked("xl/workbook.xml", "sheet")
@@ -229,15 +229,15 @@ class Office:
                 elif cell.get("t") == "b":
                     raw = "TRUE" if raw == "1" else "FALSE"
                 values[col - 1] = str(raw)[:512]
-            rows.append(dict(number=int(row.get("r", pos + 1)), cells=values))
-        return dict(
-            sheet=index,
-            sheets=[n for n, _ in sheets],
-            rows=rows,
-            offset=offset,
-            total=total,
-            nextOffset=offset + limit if offset + limit < total else None,
-        )
+            rows.append({"number": int(row.get("r", pos + 1)), "cells": values})
+        return {
+            "sheet": index,
+            "sheets": [n for n, _ in sheets],
+            "rows": rows,
+            "offset": offset,
+            "total": total,
+            "nextOffset": offset + limit if offset + limit < total else None,
+        }
 
     def slides(self, index):
         slides = self.linked("ppt/presentation.xml", "sldId")
@@ -250,7 +250,7 @@ class Office:
             if line and used < PREVIEW_CHARS:
                 paragraphs.append(line[: PREVIEW_CHARS - used])
                 used += len(line)
-        return dict(page=index, pages=len(slides), paragraphs=paragraphs, truncated=used > PREVIEW_CHARS)
+        return {"page": index, "pages": len(slides), "paragraphs": paragraphs, "truncated": used > PREVIEW_CHARS}
 
 
 def sliced(values, offset, limit, key):
@@ -273,12 +273,12 @@ def office_or_archive(path, kind, page, offset, limit):
         if kind == "archive":
             return sliced(
                 [
-                    dict(
-                        name=m.filename,
-                        size=m.file_size,
-                        compressedSize=m.compress_size,
-                        directory=m.is_dir(),
-                    )
+                    {
+                        "name": m.filename,
+                        "size": m.file_size,
+                        "compressedSize": m.compress_size,
+                        "directory": m.is_dir(),
+                    }
                     for m in members
                 ],
                 offset,
@@ -316,14 +316,14 @@ def pdf_page(path, index, edge=None):
                 try:
                     count = layer.count_chars()
                     text = layer.get_text_range(0, min(count, PREVIEW_CHARS)) if count else ""
-                    return dict(
-                        page=index,
-                        pages=len(doc),
-                        width=width,
-                        height=height,
-                        text=text,
-                        truncated=count > PREVIEW_CHARS,
-                    )
+                    return {
+                        "page": index,
+                        "pages": len(doc),
+                        "width": width,
+                        "height": height,
+                        "text": text,
+                        "truncated": count > PREVIEW_CHARS,
+                    }
                 finally:
                     layer.close()
             finally:
@@ -348,7 +348,7 @@ def image_info(path, edge=None):
             if rendered.mode not in ("L", "LA", "RGB", "RGBA", "P"):
                 rendered = rendered.convert("RGB")
             return png(rendered)
-        return dict(width=im.width, height=im.height, format=im.format, frames=getattr(im, "n_frames", 1))
+        return {"width": im.width, "height": im.height, "format": im.format, "frames": getattr(im, "n_frames", 1)}
 
 
 def preview(path, name, query, render=False):
@@ -373,31 +373,31 @@ def preview(path, name, query, render=False):
                 value, enc, truncated = read_text(path, query.get("encoding"))
             except ApiError as e:
                 if kind == "binary" and e.code == "not_text":
-                    return dict(kind="binary", mime=mime, downloadOnly=True)
+                    return {"kind": "binary", "mime": mime, "downloadOnly": True}
                 raise
             if kind == "table":
                 dialect = "\t" if name.lower().endswith(".tsv") else ","
                 reader = csv.reader(io.StringIO(value, newline=""), delimiter=dialect)
                 sample = list(itertools.islice(reader, offset, offset + limit + 1))
                 rows = [[cell[:512] for cell in row[:48]] for row in sample[:limit]]
-                data = dict(
-                    rows=rows,
-                    offset=offset,
-                    nextOffset=offset + limit if len(sample) > limit else None,
-                    truncated=truncated,
-                    encoding=enc,
-                )
+                data = {
+                    "rows": rows,
+                    "offset": offset,
+                    "nextOffset": offset + limit if len(sample) > limit else None,
+                    "truncated": truncated,
+                    "encoding": enc,
+                }
             else:
                 piece = value[offset : offset + PREVIEW_CHARS]
                 end = offset + len(piece)
-                data = dict(
-                    text=piece,
-                    encoding=enc,
-                    offset=offset,
-                    nextOffset=end if end < len(value) else None,
-                    truncated=truncated,
-                    language=Path(name).suffix.lstrip(".").lower(),
-                )
+                data = {
+                    "text": piece,
+                    "encoding": enc,
+                    "offset": offset,
+                    "nextOffset": end if end < len(value) else None,
+                    "truncated": truncated,
+                    "language": Path(name).suffix.lstrip(".").lower(),
+                }
                 if kind == "binary":
                     kind = "text"
         elif kind == "pdf":
@@ -407,9 +407,9 @@ def preview(path, name, query, render=False):
         elif kind in ("document", "workbook", "slides", "archive"):
             data = office_or_archive(path, kind, page, offset, limit)
         elif kind in ("audio", "video"):
-            data = dict(seekable=True, playback="native")
+            data = {"seekable": True, "playback": "native"}
         else:
-            data = dict(downloadOnly=True)
+            data = {"downloadOnly": True}
         return dict(kind=kind, mime=mime, **data)
     except ApiError:
         raise

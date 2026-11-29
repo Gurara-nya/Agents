@@ -150,16 +150,16 @@ def parse_message(msg, members, query):
         ).encode()
     ).hexdigest()
     total = len(tree.children)
-    return dict(
-        formatVersion=1,
-        roomId=msg["roomId"],
-        messageId=msg["id"],
-        state=msg.get("state"),
-        etag='"' + version + '"',
-        offset=offset,
-        total=total,
-        nextOffset=offset + len(items) if offset + len(items) < total else None,
-        items=items,
-        attachmentIds=msg.get("attachmentIds", []),
-        processRef=msg.get("processRef"),
-    )
+    return {
+        "formatVersion": 1,
+        "roomId": msg["roomId"],
+        "messageId": msg["id"],
+        "state": msg.get("state"),
+        "etag": '"' + version + '"',
+        "offset": offset,
+        "total": total,
+        "nextOffset": offset + len(items) if offset + len(items) < total else None,
+        "items": items,
+        "attachmentIds": msg.get("attachmentIds", []),
+        "processRef": msg.get("processRef"),
+    }

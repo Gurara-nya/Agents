@@ -3,11 +3,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from room_server.file_store import ApiError
-from room_server.message_parts import parse_message, link_target
-from room_server.native_projects import codex_project, verify_codex
-from room_server.google_desktop import GoogleDesktop
 from room_server.agent_settings import config_options
+from room_server.file_store import ApiError
+from room_server.google_desktop import GoogleDesktop
+from room_server.message_parts import link_target, parse_message
+from room_server.native_projects import codex_project, verify_codex
 
 
 class DesktopAgents(unittest.IsolatedAsyncioTestCase):
@@ -35,7 +35,7 @@ class DesktopAgents(unittest.IsolatedAsyncioTestCase):
 
     def test_markdown_blocks_and_coordinates(self):
         body = "# 标题\r\n\r\n- [x] @sol 和 \x60@astra\x60\r\n\r\n> @sol\r\n\r\n| A | B |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n~~~diff\r\n-a\r\n+b\r\n~~~"
-        msg = dict(body=body, roomId="r", id="msg", state="done", attachmentIds=["f"])
+        msg = {"body": body, "roomId": "r", "id": "msg", "state": "done", "attachmentIds": ["f"]}
         result = parse_message(msg, {"sol", "astra"}, {})
         self.assertEqual(
             [b["kind"] for b in result["items"]], ["heading", "list", "quote", "table", "diff"]
@@ -74,7 +74,7 @@ class DesktopAgents(unittest.IsolatedAsyncioTestCase):
     async def test_exact_desktop_alias_beats_same_name_and_duplicate(self):
         root = Path.cwd().resolve()
         rows = [
-            dict(id=k, name="repo", roots=[{"path": str(v)}])
+            {"id": k, "name": "repo", "roots": [{"path": str(v)}]}
             for k, v in (("sibling", root.parent), ("old", root), ("real", root))
         ]
 

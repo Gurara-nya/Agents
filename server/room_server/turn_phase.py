@@ -41,17 +41,17 @@ def step_info(trace, row):
     detail = detail or attrs.get("inputSummary") or attrs.get("command") or attrs.get("path")
     if not detail and row["category"] in ("approvals", "progress", "plan") and row["chars"]:
         detail = trace.public_text(row["seq"])
-    return dict(
-        stepId=row["id"],
-        group=row["category"],
-        kind=row["kind"],
-        title=row["title"],
-        status=row["state"],
-        toolKind=kind,
-        server=server or None,
-        tool=tool or None,
-        detail=clean(detail or row["title"])[:160],
-    )
+    return {
+        "stepId": row["id"],
+        "group": row["category"],
+        "kind": row["kind"],
+        "title": row["title"],
+        "status": row["state"],
+        "toolKind": kind,
+        "server": server or None,
+        "tool": tool or None,
+        "detail": clean(detail or row["title"])[:160],
+    }
 
 
 def message_context(store, room, key, source, origin, member, state):

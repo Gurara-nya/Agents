@@ -7,9 +7,10 @@ import hashlib
 import os
 import re
 from urllib.parse import quote
+
 from aiohttp import web
 
-from .file_store import ApiError, UPLOAD_LIMIT
+from .file_store import UPLOAD_LIMIT, ApiError
 from .previews import classify
 
 CHUNK = 256 * 1024

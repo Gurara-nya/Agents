@@ -3,7 +3,6 @@
 from .native_progress import progress
 from .tool_activity import OUTPUT_LIMIT, clean
 
-
 CONFIG_FIELDS = {"model": "model", "thought_level": "reasoningEffort", "mode": "agyMode"}
 PERMISSIONS = {
     "allow_once": "allowOnce",

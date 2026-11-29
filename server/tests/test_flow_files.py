@@ -128,15 +128,15 @@ class FlowIntegration(unittest.IsolatedAsyncioTestCase):
                 self.h.q.member(rid, "sol"),
                 self.h.f.workspace(rid, "sol"),
             )
-        row = dict(id=19, room=rid, reply=key, member="sol")
+        row = {"id": 19, "room": rid, "reply": key, "member": "sol"}
         tool = codex_tool(
-            dict(
-                type="commandExecution",
-                id="read",
-                status="completed",
-                command="display notes",
-                commandActions=[{"type": "read", "path": "README.md"}],
-            ),
+            {
+                "type": "commandExecution",
+                "id": "read",
+                "status": "completed",
+                "command": "display notes",
+                "commandActions": [{"type": "read", "path": "README.md"}],
+            },
             True,
         )
         await self.h.q.update(row, "tool", tool)

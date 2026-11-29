@@ -3,19 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from .process_trace import ProcessTrace
-from .approval_rules import ApprovalRules
-from .questions import Questions
-from .scribe_worker import ScribeWorker
 
-
-from .delivery_queue import DeliveryQueue
-from .turn_runner import TurnRunner
-from .discussion_machine import DiscussionMachine
 from .approval_broker import ApprovalBroker
-from .recovery import Recovery
+from .approval_rules import ApprovalRules
 from .artifact_actions import ArtifactActions
+from .delivery_queue import DeliveryQueue
+from .discussion_machine import DiscussionMachine
+from .process_trace import ProcessTrace
 from .prompt_builder import PromptBuilder
+from .questions import Questions
+from .recovery import Recovery
+from .scribe_worker import ScribeWorker
+from .turn_runner import TurnRunner
 
 
 class Scheduler(
@@ -72,7 +71,7 @@ class Scheduler(
         }
 
     def status(self, room, member, state, detail=None):
-        payload = dict(status=state, activity=detail, unavailableReason=detail if state == "error" else None)
+        payload = {"status": state, "activity": detail, "unavailableReason": detail if state == "error" else None}
         self.s.save("member", room, member, payload)
         self.s.event("member.updated", room, self.member(room, member))
 

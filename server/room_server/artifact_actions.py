@@ -3,12 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+
 from .fleet import Conflict
 from .ledger import digest
-from .process_trace import clean
 from .models import utc_now_iso
-from .tool_activity import ROUNDTABLE_ACTIONS, input_fields, member_ids, safe_text
+from .process_trace import clean
 from .storage import new_id
+from .tool_activity import ROUNDTABLE_ACTIONS, input_fields, member_ids, safe_text
 
 
 class ArtifactActions:
@@ -137,17 +138,17 @@ class ArtifactActions:
             raise ValueError("关联工作项不属于本桌")
         if card and card.mandate and card.claimed_by != member:
             raise Conflict("只有认领人可为此工作项关联产物")
-        data = dict(
-            roomId=room,
-            kind=kind,
-            title=title,
-            authorId=member,
-            createdAt=utc_now_iso(),
-            projectId=self.f.workspace_project(room, member).id,
-            workspaceCwd=self.f.workspace(room, member)["configuredCwd"],
-        )
+        data = {
+            "roomId": room,
+            "kind": kind,
+            "title": title,
+            "authorId": member,
+            "createdAt": utc_now_iso(),
+            "projectId": self.f.workspace_project(room, member).id,
+            "workspaceCwd": self.f.workspace(room, member)["configuredCwd"],
+        }
         if kind == "file":
-            from .file_store import relative, UPLOAD_LIMIT
+            from .file_store import UPLOAD_LIMIT, relative
 
             work = self.f.workspace(room, member)
             project_root = (

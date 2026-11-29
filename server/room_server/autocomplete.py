@@ -40,17 +40,17 @@ class Autocomplete:
         room = body.get("roomId") or None
         reply = body.get("replyToId") or None
         fresh = body.get("forceFresh", False)
-        result = dict(
-            completion="",
-            mode="idle",
-            provider=provider,
-            model=model,
-            style=style,
-            latencyMs=0,
-            fromCache=False,
-            contextTurns=0,
-            error="",
-        )
+        result = {
+            "completion": "",
+            "mode": "idle",
+            "provider": provider,
+            "model": model,
+            "style": style,
+            "latencyMs": 0,
+            "fromCache": False,
+            "contextTurns": 0,
+            "error": "",
+        }
         if not cfg["enabled"]:
             result["mode"] = "disabled"
             return result
@@ -140,14 +140,14 @@ class Autocomplete:
     async def models(self, override):
         start = time.perf_counter()
         _, cfg, override_key = self.store.connection(override)
-        result = dict(
-            ok=False,
-            provider=cfg["provider"],
-            endpoint=self.network.list_endpoint(cfg),
-            count=0,
-            models=[],
-            error="",
-        )
+        result = {
+            "ok": False,
+            "provider": cfg["provider"],
+            "endpoint": self.network.list_endpoint(cfg),
+            "count": 0,
+            "models": [],
+            "error": "",
+        }
         try:
             key = await self.store.probe_key(cfg["provider"], override_key)
             rows = await self.network.models(cfg, key)
@@ -160,9 +160,9 @@ class Autocomplete:
         start = time.perf_counter()
         _, cfg, override_key = self.store.connection(override)
         provider = cfg["provider"]
-        result = dict(
-            ok=False, provider=provider, model=cfg["providers"][provider]["model"], sample="", error=""
-        )
+        result = {
+            "ok": False, "provider": provider, "model": cfg["providers"][provider]["model"], "sample": "", "error": ""
+        }
         prefix = "帮我检查一下这个函数的"
         try:
             key = await self.store.probe_key(provider, override_key)

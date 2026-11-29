@@ -1,6 +1,7 @@
 """Shared validation for room-scoped collaboration inputs."""
 
 from pathlib import PureWindowsPath
+
 from .file_store import ApiError
 
 

@@ -1,6 +1,6 @@
 """v1 timeline extensions shared by live OpenAPI and the offline kit."""
 
-from .contract import S, NS, I, NI, B, arr, obj, enum, nullable, param, ref
+from .contract import NI, NS, B, I, S, arr, enum, nullable, obj, param, ref
 
 
 def types(s):

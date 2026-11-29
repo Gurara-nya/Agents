@@ -171,44 +171,44 @@ class RoundFlow:
         handled = set()
         for m in messages:
             nodes.append(
-                dict(
-                    id="msg:" + m["id"],
-                    turnKey=(m.get("processRef") or {}).get("turnKey"),
-                    messageId=m["id"],
-                    kind="root" if m["id"] == root else m["kind"],
-                    authorId=m["authorId"],
-                    state=m["state"],
-                    excerpt=m["excerpt"],
-                    at=m["createdAt"],
-                    processRef=m.get("processRef"),
-                    replyToId=m.get("replyToId"),
-                    meta=m.get("meta", {}),
-                )
+                {
+                    "id": "msg:" + m["id"],
+                    "turnKey": (m.get("processRef") or {}).get("turnKey"),
+                    "messageId": m["id"],
+                    "kind": "root" if m["id"] == root else m["kind"],
+                    "authorId": m["authorId"],
+                    "state": m["state"],
+                    "excerpt": m["excerpt"],
+                    "at": m["createdAt"],
+                    "processRef": m.get("processRef"),
+                    "replyToId": m.get("replyToId"),
+                    "meta": m.get("meta", {}),
+                }
             )
         for w in jobs:
             if w["posted"] is None:
                 nodes.append(
-                    dict(
-                        id="msg:" + w["reply"],
-                        turnKey=w["reply"],
-                        messageId=None,
-                        kind="delivery",
-                        authorId=w["member"],
-                        state=record_state(w["state"]),
-                        excerpt="",
-                        at=None,
-                    )
+                    {
+                        "id": "msg:" + w["reply"],
+                        "turnKey": w["reply"],
+                        "messageId": None,
+                        "kind": "delivery",
+                        "authorId": w["member"],
+                        "state": record_state(w["state"]),
+                        "excerpt": "",
+                        "at": None,
+                    }
                 )
             handled.add(w["reply"])
             hop = hops.get((w["source"], w["member"]))
             edges.append(
-                dict(
-                    id="work:" + str(w["id"]),
-                    source="msg:" + w["source"],
-                    target="msg:" + w["reply"],
-                    kind="handoff" if hop else "dispatch" if w["source"] == root else "reply",
-                    handoff=handoff_meta(task, hop[1], hop[0], w["reply"]) if hop else None,
-                )
+                {
+                    "id": "work:" + str(w["id"]),
+                    "source": "msg:" + w["source"],
+                    "target": "msg:" + w["reply"],
+                    "kind": "handoff" if hop else "dispatch" if w["source"] == root else "reply",
+                    "handoff": handoff_meta(task, hop[1], hop[0], w["reply"]) if hop else None,
+                }
             )
         for m in messages:
             if m["id"] == root or m["kind"] == "event" or m["id"] in handled:
@@ -222,41 +222,41 @@ class RoundFlow:
                 ).fetchone()
             ):
                 edges.append(
-                    dict(
-                        id="reply:" + m["id"],
-                        source="msg:" + parent,
-                        target="msg:" + m["id"],
-                        kind="post" if producer else "reply",
-                        handoff=None,
-                    )
+                    {
+                        "id": "reply:" + m["id"],
+                        "source": "msg:" + parent,
+                        "target": "msg:" + m["id"],
+                        "kind": "post" if producer else "reply",
+                        "handoff": None,
+                    }
                 )
         for i, hop in enumerate(task.get("chain") or [], 1):
             if hop["to"] == "user" and hop["messageId"] in visible:
                 key = "return:" + task["id"] + ":" + str(i)
                 nodes.append(
-                    dict(
-                        id=key,
-                        messageId=None,
-                        kind="return",
-                        authorId="user",
-                        state="done",
-                        excerpt="交回用户",
-                        at=hop.get("at"),
-                    )
+                    {
+                        "id": key,
+                        "messageId": None,
+                        "kind": "return",
+                        "authorId": "user",
+                        "state": "done",
+                        "excerpt": "交回用户",
+                        "at": hop.get("at"),
+                    }
                 )
                 edges.append(
-                    dict(
-                        id=key,
-                        source="msg:" + hop["messageId"],
-                        target=key,
-                        kind="return",
-                        handoff=handoff_meta(task, hop, i),
-                    )
+                    {
+                        "id": key,
+                        "source": "msg:" + hop["messageId"],
+                        "target": key,
+                        "kind": "return",
+                        "handoff": handoff_meta(task, hop, i),
+                    }
                 )
-        return dict(
-            round=json.loads(summary[0]),
-            nodes=nodes,
-            edges=edges,
-            nextAfter=messages[-1]["id"] if len(page) > limit else None,
-            cursor=self.s.cursor(),
-        )
+        return {
+            "round": json.loads(summary[0]),
+            "nodes": nodes,
+            "edges": edges,
+            "nextAfter": messages[-1]["id"] if len(page) > limit else None,
+            "cursor": self.s.cursor(),
+        }

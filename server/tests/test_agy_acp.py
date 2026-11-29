@@ -8,61 +8,61 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from aiohttp import ClientSession
-from agy_acp import AgyAcpClient, AcpRpcError, ConfigOption, PermissionRequest
 from room_server.http_api import create_default_server
 from room_server.native import Agy
 from room_server.native_progress import acp_tool
 from room_server.patches import display_path
 from room_server.process_trace import DETAIL_LIMIT
 
+from agy_acp import AcpRpcError, AgyAcpClient, ConfigOption, PermissionRequest
 
 CARBON, NEON = "gemini-4-carbon", "gemini-4-neon"
 MODES = ["default", "accept-edits", "auto", "plan"]
 MODE_DETAILS = [
-    dict(value=value, name=name, description="Mode " + name)
+    {"value": value, "name": name, "description": "Mode " + name}
     for value, name in zip(MODES, ["Default", "Accept Edits", "Automatic", "Plan"])
 ]
 
 
 def wire_options(model=NEON, effort="high", mode="default"):
     return [
-        dict(
-            id="model",
-            type="select",
-            name="Model",
-            currentValue=model,
-            options=[
-                dict(value=NEON, name="Gemini 4 Neon"),
-                dict(value=CARBON, name="Gemini 4 Carbon", description="Carbon model"),
+        {
+            "id": "model",
+            "type": "select",
+            "name": "Model",
+            "currentValue": model,
+            "options": [
+                {"value": NEON, "name": "Gemini 4 Neon"},
+                {"value": CARBON, "name": "Gemini 4 Carbon", "description": "Carbon model"},
             ],
-        ),
-        dict(
-            id="thought_level",
-            type="select",
-            currentValue=effort,
-            options=[dict(value="high"), dict(value="low")],
-        ),
-        dict(id="mode", type="select", currentValue=mode, options=MODE_DETAILS),
-        dict(
-            id="compact",
-            name="Auto Compact",
-            description="Shorten context",
-            type="boolean",
-            currentValue=False,
-        ),
-        dict(
-            id="style",
-            name="Style",
-            type="select",
-            currentValue="short",
-            options=[
-                dict(
-                    group="tone",
-                    name="Tone",
-                    options=[dict(value="short", name="Brief", description="Short responses")],
-                )
+        },
+        {
+            "id": "thought_level",
+            "type": "select",
+            "currentValue": effort,
+            "options": [{"value": "high"}, {"value": "low"}],
+        },
+        {"id": "mode", "type": "select", "currentValue": mode, "options": MODE_DETAILS},
+        {
+            "id": "compact",
+            "name": "Auto Compact",
+            "description": "Shorten context",
+            "type": "boolean",
+            "currentValue": False,
+        },
+        {
+            "id": "style",
+            "name": "Style",
+            "type": "select",
+            "currentValue": "short",
+            "options": [
+                {
+                    "group": "tone",
+                    "name": "Tone",
+                    "options": [{"value": "short", "name": "Brief", "description": "Short responses"}],
+                }
             ],
-        ),
+        },
     ]
 
 
@@ -132,13 +132,13 @@ class AgyProtocol(unittest.TestCase):
     def test_tool_args_locations_and_legacy_case_mixed_drive_paths(self):
         path = "/g:/WORKSHOP/Project/sub/note.md"
         tool, _ = acp_tool(
-            dict(
-                toolCallId="read",
-                kind="read",
-                args={"path": path, "query": "term"},
-                locations=[{"path": path}],
-                status="completed",
-            ),
+            {
+                "toolCallId": "read",
+                "kind": "read",
+                "args": {"path": path, "query": "term"},
+                "locations": [{"path": path}],
+                "status": "completed",
+            },
             {},
         )
         attrs = tool["attributes"]
@@ -146,12 +146,12 @@ class AgyProtocol(unittest.TestCase):
         self.assertEqual(attrs["paths"], [path[1:]])
         self.assertEqual(attrs["locations"], path[1:])
         self.assertIn("term", attrs["arguments"])
-        workspace = dict(projectRoot=r"G:\Workshop\Project", configuredCwd=r"G:\Workshop\Project\sub")
+        workspace = {"projectRoot": r"G:\Workshop\Project", "configuredCwd": r"G:\Workshop\Project\sub"}
         self.assertEqual(display_path(path, workspace), "sub/note.md")
         self.assertEqual(display_path("/C:/outside/other.txt", workspace), "C:/outside/other.txt")
         self.assertEqual(display_path("another.md", workspace), "sub/another.md")
         canonical, _ = acp_tool(
-            dict(toolCallId="x", kind="read", rawInput={"path": "chosen"}, args={"path": "ignored"}), {}
+            {"toolCallId": "x", "kind": "read", "rawInput": {"path": "chosen"}, "args": {"path": "ignored"}}, {}
         )
         self.assertEqual(canonical["attributes"]["path"], "chosen")
 
@@ -228,24 +228,24 @@ class AgyHost(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             opts["extraConfigOptions"],
             [
-                dict(
-                    id="compact",
-                    name="Auto Compact",
-                    description="Shorten context",
-                    type="boolean",
-                    currentValue=False,
-                    options=[],
-                ),
-                dict(
-                    id="style",
-                    name="Style",
-                    description=None,
-                    type="select",
-                    currentValue="short",
-                    options=[
-                        dict(value="short", name="Brief", description="Short responses", group="Tone")
+                {
+                    "id": "compact",
+                    "name": "Auto Compact",
+                    "description": "Shorten context",
+                    "type": "boolean",
+                    "currentValue": False,
+                    "options": [],
+                },
+                {
+                    "id": "style",
+                    "name": "Style",
+                    "description": None,
+                    "type": "select",
+                    "currentValue": "short",
+                    "options": [
+                        {"value": "short", "name": "Brief", "description": "Short responses", "group": "Tone"}
                     ],
-                ),
+                },
             ],
         )
         count = len(self.launches)
@@ -278,14 +278,14 @@ class AgyHost(unittest.IsolatedAsyncioTestCase):
 
     async def test_openai_catalog_names_fallback_and_google_only_fields(self):
         rows = [
-            dict(
-                model="named",
-                displayName="Named model",
-                description="Shown",
-                defaultReasoningEffort="low",
-                supportedReasoningEfforts=[{"reasoningEffort": "low"}],
-            ),
-            dict(model="bare"),
+            {
+                "model": "named",
+                "displayName": "Named model",
+                "description": "Shown",
+                "defaultReasoningEffort": "low",
+                "supportedReasoningEfforts": [{"reasoningEffort": "low"}],
+            },
+            {"model": "bare"},
         ]
         self.h.f.factory = lambda *args: SimpleNamespace(
             start=AsyncMock(), close=AsyncMock(), request=AsyncMock(return_value={"data": rows})
@@ -296,8 +296,8 @@ class AgyHost(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             data["modelDetails"],
             [
-                dict(id="named", name="Named model", description="Shown"),
-                dict(id="bare", name="bare", description=None),
+                {"id": "named", "name": "Named model", "description": "Shown"},
+                {"id": "bare", "name": "bare", "description": None},
             ],
         )
         opts = (await self.call("GET", url + "/named/options"))[1]
@@ -513,22 +513,22 @@ class AgyHost(unittest.IsolatedAsyncioTestCase):
         async def during():
             await self.emit(
                 peer,
-                dict(
-                    sessionUpdate="agent_thought_chunk",
-                    content=dict(type="text", text="a" * (DETAIL_LIMIT + 100)),
-                ),
+                {
+                    "sessionUpdate": "agent_thought_chunk",
+                    "content": {"type": "text", "text": "a" * (DETAIL_LIMIT + 100)},
+                },
             )
             await self.emit(
-                peer, dict(sessionUpdate="agent_thought_chunk", content=dict(type="text", text="overflow"))
+                peer, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "overflow"}}
             )
             await self.emit(
-                peer, dict(sessionUpdate="tool_call", toolCallId="t", title="Read", kind="read")
+                peer, {"sessionUpdate": "tool_call", "toolCallId": "t", "title": "Read", "kind": "read"}
             )
             await self.emit(
-                peer, dict(sessionUpdate="agent_thought_chunk", content=dict(type="text", text="第二段"))
+                peer, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "第二段"}}
             )
             await self.emit(
-                peer, dict(sessionUpdate="agent_message_chunk", content=dict(type="text", text="OK"))
+                peer, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "OK"}}
             )
 
         await self.prompt(peer, sink, during, {"thoughtTokens": 0})
@@ -545,14 +545,14 @@ class AgyHost(unittest.IsolatedAsyncioTestCase):
         async def during():
             await self.emit(
                 peer,
-                dict(sessionUpdate="config_option_update", configOptions=wire_options(NEON, "low", "auto")),
+                {"sessionUpdate": "config_option_update", "configOptions": wire_options(NEON, "low", "auto")},
             )
-            await self.emit(peer, dict(sessionUpdate="current_mode_update", currentModeId="accept-edits"))
+            await self.emit(peer, {"sessionUpdate": "current_mode_update", "currentModeId": "accept-edits"})
             await self.emit(
-                peer, dict(sessionUpdate="current_mode_update", currentModeId="plan"), sid="other"
+                peer, {"sessionUpdate": "current_mode_update", "currentModeId": "plan"}, sid="other"
             )
             await self.emit(
-                peer, dict(sessionUpdate="config_option_update", configOptions=[{}, {"id": []}, 1])
+                peer, {"sessionUpdate": "config_option_update", "configOptions": [{}, {"id": []}, 1]}
             )
 
         await self.prompt(peer, sink, during)
@@ -567,7 +567,7 @@ class AgyHost(unittest.IsolatedAsyncioTestCase):
         panel = await self.panel()
         self.assertEqual(panel["agentSettings"]["agyMode"], "accept-edits")
         self.assertEqual(panel["model"], NEON)
-        await self.emit(peer, dict(sessionUpdate="current_mode_update", currentModeId="default"))
+        await self.emit(peer, {"sessionUpdate": "current_mode_update", "currentModeId": "default"})
         await self.h.f.retire(self.rid, "carbon")
         offline = (await self.call("GET", self.settings))[1]
         self.assertIsNone(offline["applied"])
@@ -579,46 +579,46 @@ class AgyHost(unittest.IsolatedAsyncioTestCase):
         peer, sink = await self.prepared()
         await self.emit(
             peer,
-            dict(
-                sessionUpdate="available_commands_update",
-                availableCommands=[
+            {
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": [
                     {"name": "compact", "description": "Summarize", "input": {"private": "marker"}}
                 ],
-            ),
+            },
         )
         await self.emit(
             peer,
-            dict(
-                sessionUpdate="session_info_update",
-                title="目录检查",
-                updatedAt="2026-11-28",
-                _meta={"secret": "marker"},
-            ),
+            {
+                "sessionUpdate": "session_info_update",
+                "title": "目录检查",
+                "updatedAt": "2026-11-28",
+                "_meta": {"secret": "marker"},
+            },
         )
-        await self.emit(peer, dict(sessionUpdate="notice", title="wrong room"), sid="wrong")
+        await self.emit(peer, {"sessionUpdate": "notice", "title": "wrong room"}, sid="wrong")
 
         async def during():
             for update in (
-                dict(
-                    sessionUpdate="notice",
-                    title="Quota",
-                    severity="warning",
-                    description="token=noticeSecret",
-                ),
-                dict(sessionUpdate="compaction_update", compactionId="c", status="in_progress"),
-                dict(
-                    sessionUpdate="compaction_summary_chunk",
-                    compactionId="c",
-                    content=dict(type="text", text="First "),
-                ),
-                dict(
-                    sessionUpdate="compaction_summary_chunk",
-                    compactionId="c",
-                    content=dict(type="text", text="part."),
-                ),
-                dict(sessionUpdate="compaction", compactionId="c", status="completed"),
-                dict(sessionUpdate="available_commands_update", availableCommands={}),
-                dict(sessionUpdate="session_info_update", title={"_meta": "marker"}),
+                {
+                    "sessionUpdate": "notice",
+                    "title": "Quota",
+                    "severity": "warning",
+                    "description": "token=noticeSecret",
+                },
+                {"sessionUpdate": "compaction_update", "compactionId": "c", "status": "in_progress"},
+                {
+                    "sessionUpdate": "compaction_summary_chunk",
+                    "compactionId": "c",
+                    "content": {"type": "text", "text": "First "},
+                },
+                {
+                    "sessionUpdate": "compaction_summary_chunk",
+                    "compactionId": "c",
+                    "content": {"type": "text", "text": "part."},
+                },
+                {"sessionUpdate": "compaction", "compactionId": "c", "status": "completed"},
+                {"sessionUpdate": "available_commands_update", "availableCommands": {}},
+                {"sessionUpdate": "session_info_update", "title": {"_meta": "marker"}},
             ):
                 await self.emit(peer, update)
 
@@ -650,14 +650,14 @@ class AgyHost(unittest.IsolatedAsyncioTestCase):
         async def during():
             await self.emit(
                 peer,
-                dict(
-                    sessionUpdate="tool_call",
-                    kind="read",
-                    toolCallId="r",
-                    args={"path": path},
-                    locations=[{"path": path}],
-                    status="completed",
-                ),
+                {
+                    "sessionUpdate": "tool_call",
+                    "kind": "read",
+                    "toolCallId": "r",
+                    "args": {"path": path},
+                    "locations": [{"path": path}],
+                    "status": "completed",
+                },
             )
 
         await self.prompt(peer, sink, during)

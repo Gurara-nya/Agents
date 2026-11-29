@@ -7,7 +7,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from .file_store import ApiError, UPLOAD_LIMIT, file_key, leaf
+from .file_store import UPLOAD_LIMIT, ApiError, file_key, leaf
 from .file_transport import CHUNK, io_job, receive
 from .models import utc_now_iso
 from .previews import classify
@@ -51,17 +51,17 @@ class Attachments:
     @staticmethod
     def meta(row):
         kind, mime = classify(row["name"])
-        return dict(
-            id=row["id"],
-            roomId=row["room"],
-            name=row["name"],
-            size=row["size"],
-            sha256=row["sha"],
-            etag='"sha256-' + row["sha"] + '"',
-            createdAt=row["created"],
-            mime=mime,
-            previewKind=kind,
-        )
+        return {
+            "id": row["id"],
+            "roomId": row["room"],
+            "name": row["name"],
+            "size": row["size"],
+            "sha256": row["sha"],
+            "etag": '"sha256-' + row["sha"] + '"',
+            "createdAt": row["created"],
+            "mime": mime,
+            "previewKind": kind,
+        }
 
     def get(self, room, aid):
         row = self.store.sql.execute(
@@ -78,12 +78,12 @@ class Attachments:
             "SELECT * FROM file_attachments WHERE room=? ORDER BY created,id LIMIT ? OFFSET ?",
             (room, limit, offset),
         )
-        return dict(
-            items=[self.meta(r) for r in rows],
-            offset=offset,
-            total=total,
-            nextOffset=offset + limit if offset + limit < total else None,
-        )
+        return {
+            "items": [self.meta(r) for r in rows],
+            "offset": offset,
+            "total": total,
+            "nextOffset": offset + limit if offset + limit < total else None,
+        }
 
     def commit(self, room, name, stage, size, sha):
         # Publishing bytes before the row makes every committed attachment immediately readable.
@@ -164,6 +164,6 @@ class Attachments:
             if used or artifact:
                 raise ApiError(409, "attachment_in_use", "已发布的消息或产物正在引用此附件")
             self.store.sql.execute("DELETE FROM file_attachments WHERE id=?", (aid,))
-            self.store.event("attachment.removed", room, dict(roomId=room, id=aid))
+            self.store.event("attachment.removed", room, {"roomId": room, "id": aid})
             self.store.sql.execute("INSERT OR IGNORE INTO file_attachment_gc VALUES(?)", (meta["sha256"],))
         self.collect()

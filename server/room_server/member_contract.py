@@ -1,18 +1,18 @@
 """OpenAPI additions for configurable roles, their workspaces and public process panels."""
 
-from .contract import S, I, B, NS, NI, ANY, arr, obj, param, ref, nullable, enum, paged
+from .contract import ANY, NI, NS, B, I, S, arr, enum, nullable, obj, paged, param, ref
 
 
 def types(s):
     vendor = enum("openai", "google")
     boolmap = {"type": "object", "additionalProperties": B}
-    fields = dict(
-        name={"type": "string", "minLength": 1, "maxLength": 80},
-        model={"type": "string", "minLength": 1, "maxLength": 160},
-        description={"type": "string", "maxLength": 500},
-        instructions={"type": "string", "maxLength": 8000},
-        color={"type": ["string", "null"], "pattern": "^#[0-9a-fA-F]{6}$"},
-    )
+    fields = {
+        "name": {"type": "string", "minLength": 1, "maxLength": 80},
+        "model": {"type": "string", "minLength": 1, "maxLength": 160},
+        "description": {"type": "string", "maxLength": 500},
+        "instructions": {"type": "string", "maxLength": 8000},
+        "color": {"type": ["string", "null"], "pattern": "^#[0-9a-fA-F]{6}$"},
+    }
     s["CreateProfile"] = {
         **obj(
             "name vendor model",

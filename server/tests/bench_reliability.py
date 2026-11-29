@@ -1,7 +1,11 @@
 """Repeat the B1/B4/B5 fixture against an isolated, unstarted host."""
 
-import asyncio, json, time, tempfile
+import asyncio
+import json
+import tempfile
+import time
 from pathlib import Path
+
 from room_server.http_api import create_default_server
 
 
@@ -87,15 +91,15 @@ async def main():
                 delays.append(max(0, (time.perf_counter() - tic - 0.005) * 1000))
             await job
             print(
-                dict(
-                    deltas=delta,
-                    writes=writes,
-                    snapshotBytes=len(json.dumps(snap, ensure_ascii=False).encode()),
-                    snapshotMs=round(ms, 2),
-                    searchMs=round(first, 2),
-                    pending=res["indexing"]["pending"],
-                    lagMs=round(max(delays, default=0), 2),
-                )
+                {
+                    "deltas": delta,
+                    "writes": writes,
+                    "snapshotBytes": len(json.dumps(snap, ensure_ascii=False).encode()),
+                    "snapshotMs": round(ms, 2),
+                    "searchMs": round(first, 2),
+                    "pending": res["indexing"]["pending"],
+                    "lagMs": round(max(delays, default=0), 2),
+                }
             )
         finally:
             h.q.trace.close()

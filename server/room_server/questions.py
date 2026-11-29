@@ -2,9 +2,10 @@
 
 import asyncio
 from urllib.parse import urlsplit
+
 from .file_store import ApiError
-from .storage import new_id
 from .models import utc_now_iso
+from .storage import new_id
 from .tool_activity import clean
 
 
@@ -97,20 +98,20 @@ class Questions:
         timeout = p.get("autoResolutionMs")
         timeout = timeout if type(timeout) is int and timeout >= 0 else None
         future = asyncio.get_running_loop().create_future()
-        item = dict(
-            id=qid,
-            roomId=room,
-            memberId=mid,
-            turnKey=key,
-            stepId=self.q.trace.step_id(room, key, "question", qid),
-            method=method,
-            questions=fields,
-            isBlocking=p.get("isBlocking", True) is not False,
-            autoResolutionMs=timeout,
-            answer=None,
-            state="pending",
-            createdAt=utc_now_iso(),
-        )
+        item = {
+            "id": qid,
+            "roomId": room,
+            "memberId": mid,
+            "turnKey": key,
+            "stepId": self.q.trace.step_id(room, key, "question", qid),
+            "method": method,
+            "questions": fields,
+            "isBlocking": p.get("isBlocking", True) is not False,
+            "autoResolutionMs": timeout,
+            "answer": None,
+            "state": "pending",
+            "createdAt": utc_now_iso(),
+        }
         with self.s.transaction():
             self.q.trace.step(
                 room,

@@ -5,23 +5,30 @@ from __future__ import annotations
 from agy_acp.paths import acp_file_path
 
 from .patches import MAX_FILES, PATCH_LIMIT, acp_patch, codex_patch
-from .tool_activity import OUTPUT_LIMIT, clean, input_fields, safe_text, tool_identity, tool_kind
+from .tool_activity import (
+    OUTPUT_LIMIT,
+    clean,
+    input_fields,
+    safe_text,
+    tool_identity,
+    tool_kind,
+)
 
 
 def progress(
     group, kind, source, title=None, status=None, text=None, append=False, attributes=None, parent=None
 ):
-    return dict(
-        category=group,
-        kind=kind,
-        source=source,
-        title=title,
-        state=status,
-        text=text,
-        append=append,
-        attributes=attributes,
-        parent=parent,
-    )
+    return {
+        "category": group,
+        "kind": kind,
+        "source": source,
+        "title": title,
+        "state": status,
+        "text": text,
+        "append": append,
+        "attributes": attributes,
+        "parent": parent,
+    }
 
 
 def public_plan(entries, label, state):
@@ -344,14 +351,14 @@ def codex_tool(item, complete):
     if output and typ in ("mcpToolCall", "dynamicToolCall"):
         output = clean(output)[:OUTPUT_LIMIT]
         attrs["resultSummary"] = output[:160]
-    return dict(
-        id=item["id"],
-        kind=kind,
-        title=clean(title),
-        status=status,
-        detail=clean(output) if output else "",
-        attributes=attrs,
-    )
+    return {
+        "id": item["id"],
+        "kind": kind,
+        "title": clean(title),
+        "status": status,
+        "detail": clean(output) if output else "",
+        "attributes": attrs,
+    }
 
 
 def acp_plan_or_usage(u):
@@ -383,7 +390,7 @@ def acp_tool(u, known):
         return None, None
     uid = str(uid)
     rec = known.setdefault(
-        uid, dict(id=uid, kind="other", title="Agy 工具", status="pending", attributes={})
+        uid, {"id": uid, "kind": "other", "title": "Agy 工具", "status": "pending", "attributes": {}}
     )
     for k in ("title", "kind"):
         if u.get(k):

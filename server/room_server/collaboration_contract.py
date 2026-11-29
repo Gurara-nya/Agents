@@ -1,6 +1,6 @@
 """Public contract extensions shared by discovery, input validation and offline SDKs."""
 
-from .contract import S, I, B, NS, ANY, ref, arr, obj, enum, param, nullable
+from .contract import ANY, NS, B, I, S, arr, enum, nullable, obj, param, ref
 from .host_insights import ATTENTION_EVENTS
 
 PLAN = enum("off", "onWrite", "always")

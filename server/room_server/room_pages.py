@@ -1,6 +1,7 @@
 """Opt-in bounded snapshots and room-scoped keyset pagination."""
 
 import json
+
 from .file_store import ApiError, number
 from .models import MinuteTrack
 

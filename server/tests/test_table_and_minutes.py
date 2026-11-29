@@ -16,8 +16,8 @@ from room_server import (
     HookBus,
     McpRouter,
     MinuteKind,
-    MinuteTrack,
     MinutesService,
+    MinuteTrack,
     RoomDatabase,
 )
 from room_server.http_api import RoomHttpServer

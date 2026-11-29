@@ -1,14 +1,13 @@
 """Room-scoped work, plans, reviews and in-flight instructions."""
 
 import json
-from .file_store import ApiError
-from .models import utc_now_iso
-from .write_receipts import checkpoint
-from .ledger import digest
-
 
 from .collaboration_fields import relative, strings, words
+from .file_store import ApiError
+from .ledger import digest
+from .models import utc_now_iso
 from .review_service import ReviewService
+from .write_receipts import checkpoint
 
 
 class Collaboration(ReviewService):
@@ -118,21 +117,21 @@ class Collaboration(ReviewService):
         existing = self.s.obj("plan", room, pid)
         if existing and existing["state"] != "pending":
             raise ApiError(409, "plan_closed", "计划已处理")
-        plan = dict(
-            id=pid,
-            roomId=room,
-            turnKey=key,
-            memberId=row["member"],
-            sourceId=row["source"],
-            taskId=row["task"],
-            scope=request["scope"],
-            steps=strings(args.get("steps"), "steps", required=True),
-            files=[relative(v) for v in strings(args.get("files", []), "files")],
-            risks=strings(args.get("risks", []), "risks"),
-            state="pending",
-            createdAt=utc_now_iso(),
-            revision=(existing or {}).get("revision", 0) + 1,
-        )
+        plan = {
+            "id": pid,
+            "roomId": room,
+            "turnKey": key,
+            "memberId": row["member"],
+            "sourceId": row["source"],
+            "taskId": row["task"],
+            "scope": request["scope"],
+            "steps": strings(args.get("steps"), "steps", required=True),
+            "files": [relative(v) for v in strings(args.get("files", []), "files")],
+            "risks": strings(args.get("risks", []), "risks"),
+            "state": "pending",
+            "createdAt": utc_now_iso(),
+            "revision": (existing or {}).get("revision", 0) + 1,
+        }
         self.s.save("plan", room, pid, plan, "plan.submitted")
         self.q.trace.step(room, key, "plan", "submitted", pid, "提交计划", "done", attributes={"planId": pid})
         return plan

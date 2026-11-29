@@ -6,7 +6,13 @@ from collections import OrderedDict
 from pathlib import Path
 
 from .board_service import BoardService
-from .hooks import HookBus, HookContext, HookEvent, PlaceholderScribeRunner, ScribeRunner
+from .hooks import (
+    HookBus,
+    HookContext,
+    HookEvent,
+    PlaceholderScribeRunner,
+    ScribeRunner,
+)
 from .models import (
     AlignedMilestone,
     MinuteEntry,

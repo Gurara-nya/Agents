@@ -3,14 +3,22 @@
 import asyncio
 import json
 import math
-from pathlib import Path
 import time
 from copy import deepcopy
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from .autocomplete_catalog import BOUNDS, DEFAULTS, EFFORTS, PRESETS, PROVIDERS, STYLES, defaults
-from .file_store import ApiError
+from .autocomplete_catalog import (
+    BOUNDS,
+    DEFAULTS,
+    EFFORTS,
+    PRESETS,
+    PROVIDERS,
+    STYLES,
+    defaults,
+)
 from .autocomplete_keys import HostKeys
+from .file_store import ApiError
 
 
 def invalid(field):
@@ -117,19 +125,19 @@ def merge_settings(current, patch):
 
 
 def empty_stats():
-    return dict(
-        predictions=0,
-        aiPredictions=0,
-        cacheHits=0,
-        accepts=0,
-        partialAccepts=0,
-        dismisses=0,
-        charsAccepted=0,
-        messagesSent=0,
-        totalLatencyMs=0,
-        byProvider={},
-        since=int(time.time()),
-    )
+    return {
+        "predictions": 0,
+        "aiPredictions": 0,
+        "cacheHits": 0,
+        "accepts": 0,
+        "partialAccepts": 0,
+        "dismisses": 0,
+        "charsAccepted": 0,
+        "messagesSent": 0,
+        "totalLatencyMs": 0,
+        "byProvider": {},
+        "since": int(time.time()),
+    }
 
 
 class AutocompleteStore:

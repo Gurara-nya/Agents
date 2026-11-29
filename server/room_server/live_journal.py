@@ -1,6 +1,7 @@
 """Sequence-accounted in-memory events for explicitly negotiated live text streams."""
 
 from collections import deque
+
 from .models import utc_now_iso
 
 

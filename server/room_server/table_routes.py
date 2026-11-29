@@ -1,8 +1,8 @@
 """Existing board and minutes REST operations, behind device authentication."""
 
-from .errors import NotFound
-
 from typing import Any
+
+from .errors import NotFound
 from .models import MinuteTrack
 
 

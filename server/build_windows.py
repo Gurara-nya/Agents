@@ -1,14 +1,15 @@
 """Build a self-contained Windows x64 release without writing into a running client's directory."""
 
-from pathlib import Path
-import os
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import zipfile
-from build_backend import host_command, VERSION, deliver_docs
+from pathlib import Path
+
+from build_backend import VERSION, deliver_docs, host_command
 
 ROOT = Path(__file__).resolve().parents[1]
 

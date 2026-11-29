@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 from contextvars import ContextVar
+
 from .file_store import ApiError
 
 current = ContextVar("roundtable_write_receipt", default=None)

@@ -1,9 +1,9 @@
 import asyncio
 import json
-from pathlib import Path
-from types import SimpleNamespace
 import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
 from aiohttp import ClientSession
 from room_server import BoardService, HookBus, McpRouter, MinutesService, RoomDatabase
@@ -54,8 +54,8 @@ class TestHost(unittest.IsolatedAsyncioTestCase):
                         "item/commandExecution/requestApproval",
                         {"command": "git status"},
                         [
-                            dict(id="accept", label="Allow", kind="allowOnce"),
-                            dict(id="decline", label="Deny", kind="rejectOnce"),
+                            {"id": "accept", "label": "Allow", "kind": "allowOnce"},
+                            {"id": "decline", "label": "Deny", "kind": "rejectOnce"},
                         ],
                     )
                     if pick != "accept":
@@ -207,16 +207,16 @@ class TestHost(unittest.IsolatedAsyncioTestCase):
         row = q.active["a", "sol"]
         (Path(self.tmp.name) / "report.txt").write_text("verified", encoding="utf8")
         with self.assertRaises(ValueError):
-            await q.publish_artifact("a", "sol", dict(kind="file", title="outside", path="../missing.txt"))
+            await q.publish_artifact("a", "sol", {"kind": "file", "title": "outside", "path": "../missing.txt"})
         with self.assertRaises(ValueError):
             await q.publish_artifact(
-                "a", "sol", dict(kind="tests", title="unverified", toolCallId="absent")
+                "a", "sol", {"kind": "tests", "title": "unverified", "toolCallId": "absent"}
             )
-        file = await q.publish_artifact("a", "sol", dict(kind="file", title="file", path="report.txt"))
+        file = await q.publish_artifact("a", "sol", {"kind": "file", "title": "file", "path": "report.txt"})
         await q.update(
-            row, "tool", dict(id="cmd", title="fixture check", kind="execute", status="done", detail="ok")
+            row, "tool", {"id": "cmd", "title": "fixture check", "kind": "execute", "status": "done", "detail": "ok"}
         )
-        tests = await q.publish_artifact("a", "sol", dict(kind="tests", title="tests", toolCallId="cmd"))
+        tests = await q.publish_artifact("a", "sol", {"kind": "tests", "title": "tests", "toolCallId": "cmd"})
         self.assertIn("SHA-256", file["summary"])
         self.assertIn("ok", tests["summary"])
         self.assertEqual(self.host.s.message("a", row["reply"])["artifactIds"], [file["id"], tests["id"]])
@@ -234,7 +234,7 @@ class TestHost(unittest.IsolatedAsyncioTestCase):
                 "UPDATE host_work SET state='working',native_turn='missing-receipt' WHERE id=?",
                 (row["id"],),
             )
-            ledger.save("approval", "a", "old", dict(id="old", roomId="a", memberId="sol", options=[]))
+            ledger.save("approval", "a", "old", {"id": "old", "roomId": "a", "memberId": "sol", "options": []})
         await self.host.q.recover()
         self.assertEqual(ledger.message("a", row["reply"])["state"], "uncertain")
         self.assertEqual(ledger.obj("approval", "a", "old")["resolvedOptionId"], "expired")

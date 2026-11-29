@@ -1,6 +1,6 @@
 """Public flow graph, compact turn overview and file evidence contracts."""
 
-from .contract import S, NS, I, NI, B, ANY, arr, obj, enum, nullable, param, ref
+from .contract import ANY, NI, NS, B, I, S, arr, enum, nullable, obj, param, ref
 
 
 def types(s):

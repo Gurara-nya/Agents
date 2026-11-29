@@ -1,6 +1,7 @@
 """Single write path for durable room deliveries. Only SQLite receipts advance delivery state."""
 
 from dataclasses import dataclass
+
 from .storage import new_id
 
 TRANSITIONS = {

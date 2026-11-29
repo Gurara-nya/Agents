@@ -1,13 +1,13 @@
 """A saved composer credential is tied to its provider destination, including the proxy."""
 
-import json
 import asyncio
-from aiohttp import ClientSession
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from aiohttp import ClientSession
 from room_server.http_api import create_default_server
 
 

@@ -196,19 +196,19 @@ class Timeline:
                     state = "active"
                 elif task["status"] == "stopped" and state != "failed":
                     state = "cancelled"
-            item = dict(
-                id=root,
-                roomId=room,
-                mode=msg.get("mode", "group"),
-                recipients=msg.get("to", []),
-                authors=authors,
-                messageCount=total,
-                replyCount=reply_count,
-                startedAt=msg["createdAt"],
-                lastAt=last_at,
-                state=state,
-                last={"messageId": last["id"], "authorId": last["author"], "excerpt": last["excerpt"]},
-            )
+            item = {
+                "id": root,
+                "roomId": room,
+                "mode": msg.get("mode", "group"),
+                "recipients": msg.get("to", []),
+                "authors": authors,
+                "messageCount": total,
+                "replyCount": reply_count,
+                "startedAt": msg["createdAt"],
+                "lastAt": last_at,
+                "state": state,
+                "last": {"messageId": last["id"], "authorId": last["author"], "excerpt": last["excerpt"]},
+            }
             if task.get("roundId") == root and task.get("convergence"):
                 item["convergence"] = task["convergence"]
             payload = json.dumps(item, ensure_ascii=False)
@@ -281,15 +281,15 @@ class Timeline:
                 (room, *roots),
             ):
                 selected[r["id"]] = r
-        return dict(
-            items=[
+        return {
+            "items": [
                 self.s.streams.present(json.loads(r["payload"]))
                 for r in sorted(selected.values(), key=lambda r: r["seq"])
             ],
-            nextBefore=before,
-            nextAfter=after,
-            cursor=self.s.cursor(),
-        )
+            "nextBefore": before,
+            "nextAfter": after,
+            "cursor": self.s.cursor(),
+        }
 
     def rounds(self, room, query):
         limit = number(query.get("limit"), 30, 1, 100, "limit")

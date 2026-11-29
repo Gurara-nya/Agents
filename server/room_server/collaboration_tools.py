@@ -1,7 +1,7 @@
 """Scoped member tool descriptions, also exported as OpenAPI extensions."""
 
-from .contract import I, S, B, arr, enum, obj
 from .collaboration_contract import COMMENT, ITEM
+from .contract import B, I, S, arr, enum, obj
 
 
 def register(catalog):

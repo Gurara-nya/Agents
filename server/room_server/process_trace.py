@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import time
 import hashlib
 import json
+import time
 from datetime import datetime
 
 from .file_store import ApiError, number
@@ -637,42 +637,42 @@ class ProcessTrace:
         self.s.event(
             "turn.process.updated",
             room,
-            dict(
-                roomId=room,
-                turnKey=key,
-                memberId=summary["memberId"],
-                state="cancelled",
-                revision=card["revision"],
-                group=None,
-                stepId=None,
-                changed=[],
-                overflow=False,
-                summary=card,
-            ),
+            {
+                "roomId": room,
+                "turnKey": key,
+                "memberId": summary["memberId"],
+                "state": "cancelled",
+                "revision": card["revision"],
+                "group": None,
+                "stepId": None,
+                "changed": [],
+                "overflow": False,
+                "summary": card,
+            },
         )
 
     def _summary(self, row):
-        return dict(
-            turnKey=row["id"],
-            roomId=row["room"],
-            memberId=row["member"],
-            origin=row["origin"],
-            sourceId=row["source"],
-            state=row["state"],
-            vendor=row["vendor"],
-            model=row["model"],
-            workspace=json.loads(row["workspace"]),
-            startedAt=row["started"],
-            finishedAt=row["ended"],
-            durationMs=duration(row["started"], row["ended"]),
-            nativeTurnId=row["native_turn"],
-            attempt=row["attempt"],
-            revision=row["revision"],
-            limited=bool(row["limited"]),
-            availability="recorded",
-            agentSettings=self.s.obj("turnSettings", row["room"], row["id"]),
-            defaultCollapsed=True,
-        )
+        return {
+            "turnKey": row["id"],
+            "roomId": row["room"],
+            "memberId": row["member"],
+            "origin": row["origin"],
+            "sourceId": row["source"],
+            "state": row["state"],
+            "vendor": row["vendor"],
+            "model": row["model"],
+            "workspace": json.loads(row["workspace"]),
+            "startedAt": row["started"],
+            "finishedAt": row["ended"],
+            "durationMs": duration(row["started"], row["ended"]),
+            "nativeTurnId": row["native_turn"],
+            "attempt": row["attempt"],
+            "revision": row["revision"],
+            "limited": bool(row["limited"]),
+            "availability": "recorded",
+            "agentSettings": self.s.obj("turnSettings", row["room"], row["id"]),
+            "defaultCollapsed": True,
+        }
 
     def list(self, room, query):
         offset = number(query.get("offset"), 0, 0, 5000000, "offset")
@@ -687,12 +687,12 @@ class ProcessTrace:
             + " ORDER BY started DESC,rowid DESC LIMIT ? OFFSET ?",
             (*params, limit, offset),
         )
-        return dict(
-            items=[self._summary(r) for r in rows],
-            total=count,
-            offset=offset,
-            nextOffset=offset + limit if offset + limit < count else None,
-        )
+        return {
+            "items": [self._summary(r) for r in rows],
+            "total": count,
+            "offset": offset,
+            "nextOffset": offset + limit if offset + limit < count else None,
+        }
 
     def _legacy(self, room, key):
         job = self.sql.execute(
@@ -722,55 +722,55 @@ class ProcessTrace:
             detail = clean(t.get("detail", ""))[:DETAIL_LIMIT]
             steps.append(
                 (
-                    dict(
-                        id=sid,
-                        group="tools",
-                        kind="tool",
-                        title=clean(t.get("title", "工具")),
-                        status=t.get("status", "uncertain"),
-                        parentId=None,
-                        startedAt=None,
-                        finishedAt=None,
-                        updatedAt=None,
-                        durationMs=None,
-                        hasDetail=True,
-                        hasText=bool(detail),
-                        detailAvailability="text" if detail else "metadataOnly",
-                        detailLength=len(detail),
-                        truncated=False,
-                        defaultCollapsed=True,
-                        attributes={"toolKind": t.get("kind", "other")},
-                    ),
+                    {
+                        "id": sid,
+                        "group": "tools",
+                        "kind": "tool",
+                        "title": clean(t.get("title", "工具")),
+                        "status": t.get("status", "uncertain"),
+                        "parentId": None,
+                        "startedAt": None,
+                        "finishedAt": None,
+                        "updatedAt": None,
+                        "durationMs": None,
+                        "hasDetail": True,
+                        "hasText": bool(detail),
+                        "detailAvailability": "text" if detail else "metadataOnly",
+                        "detailLength": len(detail),
+                        "truncated": False,
+                        "defaultCollapsed": True,
+                        "attributes": {"toolKind": t.get("kind", "other")},
+                    },
                     detail,
                 )
             )
-        summary = dict(
-            turnKey=key,
-            roomId=room,
-            memberId=m["authorId"],
-            origin="message",
-            sourceId=job["source"] if job else m.get("replyToId"),
-            state=m["state"],
-            vendor=None,
-            model=None,
-            workspace=None,
-            startedAt=None,
-            finishedAt=None,
-            durationMs=None,
-            nativeTurnId=None,
-            attempt=None,
-            revision=1 if cancelled else 0,
-            limited=False,
-            availability="legacy" if available else "none",
-            defaultCollapsed=True,
-        )
+        summary = {
+            "turnKey": key,
+            "roomId": room,
+            "memberId": m["authorId"],
+            "origin": "message",
+            "sourceId": job["source"] if job else m.get("replyToId"),
+            "state": m["state"],
+            "vendor": None,
+            "model": None,
+            "workspace": None,
+            "startedAt": None,
+            "finishedAt": None,
+            "durationMs": None,
+            "nativeTurnId": None,
+            "attempt": None,
+            "revision": 1 if cancelled else 0,
+            "limited": False,
+            "availability": "legacy" if available else "none",
+            "defaultCollapsed": True,
+        }
         return summary, steps
 
     def view(self, room, key, device):
         row = self.sql.execute(
             "SELECT payload FROM process_views WHERE room=? AND run=? AND device=?", (room, key, device)
         ).fetchone()
-        return json.loads(row[0]) if row else dict(collapsed=True, groups={}, steps={})
+        return json.loads(row[0]) if row else {"collapsed": True, "groups": {}, "steps": {}}
 
     def get(self, room, key, device):
         row = self._row(room, key)
@@ -797,13 +797,13 @@ class ProcessTrace:
                     total += n
             if total:
                 groups.append(
-                    dict(
-                        id=group,
-                        title=title,
-                        count=total,
-                        states=counts,
-                        collapsed=prefs["groups"].get(group, True),
-                    )
+                    {
+                        "id": group,
+                        "title": title,
+                        "count": total,
+                        "states": counts,
+                        "collapsed": prefs["groups"].get(group, True),
+                    }
                 )
         source = None
         source_id = summary.get("sourceId")
@@ -848,29 +848,29 @@ class ProcessTrace:
         )
 
     def public_step(self, row, text=None, *, structured=False):
-        item = dict(
-            id=row["id"],
-            group=row["category"],
-            kind=row["kind"],
-            title=row["title"],
-            status=row["state"],
-            parentId=row["parent"],
-            startedAt=row["started"],
-            finishedAt=row["ended"],
-            updatedAt=row["updated"],
-            durationMs=duration(row["started"], row["ended"]),
-            attributes=json.loads(row["attributes"]),
-            hasDetail=bool(row["chars"] or json.loads(row["attributes"])),
-            hasText=bool(row["chars"]),
-            detailAvailability="text"
+        item = {
+            "id": row["id"],
+            "group": row["category"],
+            "kind": row["kind"],
+            "title": row["title"],
+            "status": row["state"],
+            "parentId": row["parent"],
+            "startedAt": row["started"],
+            "finishedAt": row["ended"],
+            "updatedAt": row["updated"],
+            "durationMs": duration(row["started"], row["ended"]),
+            "attributes": json.loads(row["attributes"]),
+            "hasDetail": bool(row["chars"] or json.loads(row["attributes"])),
+            "hasText": bool(row["chars"]),
+            "detailAvailability": "text"
             if row["chars"]
             else "metadataOnly"
             if json.loads(row["attributes"])
             else "none",
-            detailLength=row["chars"],
-            truncated=bool(row["truncated"]),
-            defaultCollapsed=True,
-        )
+            "detailLength": row["chars"],
+            "truncated": bool(row["truncated"]),
+            "defaultCollapsed": True,
+        }
 
         text = self.public_text(row["seq"]) if text is None else text
         item["textGeneration"] = row["text_generation"]
@@ -933,12 +933,12 @@ class ProcessTrace:
             ]
             total = len(values)
             items = values[offset : offset + limit]
-        return dict(
-            items=items,
-            total=total,
-            offset=offset,
-            nextOffset=offset + limit if offset + limit < total else None,
-        )
+        return {
+            "items": items,
+            "total": total,
+            "offset": offset,
+            "nextOffset": offset + limit if offset + limit < total else None,
+        }
 
     def detail(self, room, key, sid, query):
         structured = self.structured(query)
@@ -973,15 +973,15 @@ class ProcessTrace:
             off = max(0, len(text) - limit)
         step.pop("preview", None)
         step.pop("previewTail", None)
-        return dict(
-            step=step,
-            text=text[off : off + limit],
-            offset=off,
-            total=len(text),
-            endOffset=min(len(text), off + limit),
-            textGeneration=generation,
-            nextOffset=off + limit if off + limit < len(text) else None,
-        )
+        return {
+            "step": step,
+            "text": text[off : off + limit],
+            "offset": off,
+            "total": len(text),
+            "endOffset": min(len(text), off + limit),
+            "textGeneration": generation,
+            "nextOffset": off + limit if off + limit < len(text) else None,
+        }
 
     def set_view(self, room, key, device, data):
         if not self._row(room, key):
@@ -989,7 +989,7 @@ class ProcessTrace:
         if not data or set(data) - {"collapsed", "groups", "steps", "reset"}:
             raise ApiError(400, "invalid_view", "折叠设置无效")
         prefs = (
-            dict(collapsed=True, groups={}, steps={}) if data.get("reset") else self.view(room, key, device)
+            {"collapsed": True, "groups": {}, "steps": {}} if data.get("reset") else self.view(room, key, device)
         )
         if "collapsed" in data:
             if type(data["collapsed"]) is not bool:

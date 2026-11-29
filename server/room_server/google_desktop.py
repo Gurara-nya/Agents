@@ -15,8 +15,8 @@ from urllib.parse import unquote, urlsplit
 import aiohttp
 
 from .file_store import ApiError
-from .win_process import OwnedJob
 from .google_history import copy_history, publish, session_file
+from .win_process import OwnedJob
 
 
 def desktop_binary():

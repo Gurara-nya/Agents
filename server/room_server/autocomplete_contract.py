@@ -1,7 +1,15 @@
 """Public catalog, settings, predictions and telemetry schema for paired composer clients."""
 
-from .autocomplete_catalog import BOUNDS, DEFAULTS, EFFORTS, MODES, PRESETS, PROVIDERS, STYLES
-from .contract import B, I, N, NS, S, arr, enum, nullable, obj, param, ref
+from .autocomplete_catalog import (
+    BOUNDS,
+    DEFAULTS,
+    EFFORTS,
+    MODES,
+    PRESETS,
+    PROVIDERS,
+    STYLES,
+)
+from .contract import NS, B, I, N, S, arr, enum, nullable, obj, param, ref
 
 
 def strict(required="", **fields):
@@ -18,7 +26,7 @@ def types(s):
     effort = enum(*EFFORTS)
     s["AutocompleteCatalogModel"] = complete_object(id=S, tag=S, desc=S)
     catalog_models = arr(ref("AutocompleteCatalogModel"))
-    common = dict(label=S, docsUrl=S, defaultBaseUrl=S, defaultModel=S)
+    common = {"label": S, "docsUrl": S, "defaultBaseUrl": S, "defaultModel": S}
     s["AutocompletePreset"] = complete_object(label=S, baseUrl=S, docsUrl=S, models=catalog_models)
     standard = complete_object(**common, models=catalog_models)
     compatible = complete_object(
@@ -31,37 +39,37 @@ def types(s):
         styles=arr(style),
         reasoningEfforts=arr(effort),
     )
-    base = dict(
-        enabled=B,
-        provider=provider,
-        style=style,
-        reasoningEffort=effort,
-        includeWorkspaceFiles=B,
-        autoTriggerAfterAccept=B,
-        customPromptHint={**S, "maxLength": 2000},
-        proxyUrl=S,
-    )
+    base = {
+        "enabled": B,
+        "provider": provider,
+        "style": style,
+        "reasoningEffort": effort,
+        "includeWorkspaceFiles": B,
+        "autoTriggerAfterAccept": B,
+        "customPromptHint": {**S, "maxLength": 2000},
+        "proxyUrl": S,
+    }
     read = dict(base)
     write = dict(base)
     for name, (lo, hi) in BOUNDS.items():
         numeric = I if type(DEFAULTS[name]) is int else N
         read[name] = {**numeric, "minimum": lo, "maximum": hi, "default": DEFAULTS[name]}
         write[name] = {**numeric, "description": f"保存时限制在 {lo} 到 {hi}。"}
-    safe = dict(baseUrl=S, model=S, hasApiKey=B, apiKeyMasked=S)
+    safe = {"baseUrl": S, "model": S, "hasApiKey": B, "apiKeyMasked": S}
     credential = {
         "type": "string",
         "maxLength": 8192,
         "writeOnly": True,
         "description": "空字符串保留已保存的密钥。",
     }
-    writable = dict(
-        baseUrl=S,
-        model={**S, "minLength": 1, "maxLength": 256},
-        apiKey=credential,
-        clearApiKey=B,
-        hasApiKey={**B, "description": "表单回显，写入时忽略。"},
-        apiKeyMasked={**S, "description": "表单回显，写入时忽略。"},
-    )
+    writable = {
+        "baseUrl": S,
+        "model": {**S, "minLength": 1, "maxLength": 256},
+        "apiKey": credential,
+        "clearApiKey": B,
+        "hasApiKey": {**B, "description": "表单回显，写入时忽略。"},
+        "apiKeyMasked": {**S, "description": "表单回显，写入时忽略。"},
+    }
     s["AutocompleteSettings"] = complete_object(
         etag=S,
         revision=I,

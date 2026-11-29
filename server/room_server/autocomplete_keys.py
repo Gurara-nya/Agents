@@ -4,8 +4,8 @@ import ctypes
 import os
 import secrets
 import stat
-from pathlib import Path
 from ctypes import wintypes
+from pathlib import Path
 
 from .file_store import ApiError
 

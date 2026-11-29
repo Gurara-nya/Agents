@@ -1,7 +1,13 @@
 """Agents room-server: tracking board, dual-track time-aligned minutes, hooks, and MCP."""
 
 from .board_service import BoardService
-from .hooks import HookBus, HookContext, HookEvent, PlaceholderScribeRunner, ScribeRunner
+from .hooks import (
+    HookBus,
+    HookContext,
+    HookEvent,
+    PlaceholderScribeRunner,
+    ScribeRunner,
+)
 from .mcp_tools import McpRouter
 from .minutes_service import MinutesService
 from .models import (
