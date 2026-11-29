@@ -49,7 +49,10 @@ jobs:
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zip = [System.IO.Compression.ZipFile]::OpenRead("dist/agents-client-0.2.0-windows-x64.zip")
+          # The file name carries the pubspec version, so pick up whatever the build produced.
+          $file = @(Get-ChildItem -Path dist -Filter 'agents-client-*-windows-x64.zip' -File)
+          if ($file.Count -ne 1) { Write-Error "Expected one client zip in dist/, found $($file.Count)"; exit 1 }
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($file[0].FullName)
           try {
             $bad = $zip.Entries | Where-Object { $_.FullName -match '(^|/)server/|room_server|agy_acp|AgentsHost' }
             if ($bad.Count -gt 0) {
