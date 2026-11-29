@@ -2,8 +2,8 @@
 
 import json
 from pathlib import Path
-from agy_acp.paths import normalize_workspace_path
 
+from agy_acp.paths import normalize_workspace_path
 from aiohttp import web
 
 from .file_store import ApiError
@@ -40,7 +40,7 @@ class MemberApi:
     def roster(self, room, members, mid, action):
         self.s.sql.execute("UPDATE rooms SET member_ids_json=? WHERE id=?", (json.dumps(members), room))
         self.s.event(
-            "room.roster.updated", room, dict(roomId=room, memberId=mid, action=action, memberIds=members)
+            "room.roster.updated", room, {"roomId": room, "memberId": mid, "action": action, "memberIds": members}
         )
         self.s.event("room.updated", room, self.s.room(room))
 
@@ -198,7 +198,7 @@ class MemberApi:
                     self.profiles.removed_binding(*key, binding["native"], binding["model"], current)
                 self.s.sql.execute("DELETE FROM member_tokens WHERE room_id=? AND member_id=?", key)
                 self.profiles.set_location(*key, pid, sub, reset=True)
-                self.s.bind(*key, sid, prior["model"])
+                self.s.bind(*key, sid, prior["model"], source="seat" if prior["model"]!=self.profiles.profile(mid)["model"] else "profile")
                 self.s.sql.execute(
                     "UPDATE host_bindings SET last_seen=?,verified=0 WHERE room=? AND member=?",
                     (prior["last_seen"], *key),
@@ -244,12 +244,12 @@ class MemberApi:
                 for rec, mid in entries[offset : offset + limit]
             ]
             return web.json_response(
-                dict(
-                    items=rows,
-                    total=len(entries),
-                    offset=offset,
-                    nextOffset=offset + limit if offset + limit < len(entries) else None,
-                )
+                {
+                    "items": rows,
+                    "total": len(entries),
+                    "offset": offset,
+                    "nextOffset": offset + limit if offset + limit < len(entries) else None,
+                }
             )
         if len(parts) in (4, 5) and parts[:2] == ["host", "runtimes"] and parts[3] == "models":
             vendor = parts[2]
@@ -268,9 +268,12 @@ class MemberApi:
             p = self.profiles.profile(mid)
             if method in ("PATCH", "DELETE"):
                 with self.s.transaction():
+                    prior_model=p["model"]
                     p = self.profiles.patch(
                         mid, body if method == "PATCH" else {"archived": True}, req.headers.get("If-Match")
                     )
+                    if prior_model!=p["model"]:
+                        self.f.settings.profile_changed(mid)
             elif method != "GET":
                 return None
             return web.json_response(p, headers={"ETag": p["etag"]})
@@ -289,11 +292,11 @@ class MemberApi:
             )
         if sub == ["workspaces"] and method == "GET":
             return web.json_response(
-                dict(roomId=room, items=[self.f.workspace(room, m) for m in [*rec.member_ids, "scribe"]])
+                {"roomId": room, "items": [self.f.workspace(room, m) for m in [*rec.member_ids, "scribe"]]}
             )
         if sub == ["members"]:
             if method == "GET":
-                return web.json_response(dict(roomId=room, members=self.h.members(room)))
+                return web.json_response({"roomId": room, "members": self.h.members(room)})
             if method == "POST":
                 return self.invite(room, body)
         if len(sub) >= 2 and sub[0] == "members":
@@ -319,5 +322,5 @@ class MemberApi:
                 return await self.restore(room, mid, sub[3], req.headers.get("If-Match"))
             if sub[2:] == ["past-sessions"] and method == "GET":
                 self.profiles.profile(mid)
-                return web.json_response(dict(items=self.profiles.past(room, mid)))
+                return web.json_response({"items": self.profiles.past(room, mid)})
         return None

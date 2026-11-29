@@ -6,21 +6,21 @@ import argparse
 import hashlib
 import importlib.metadata as md
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import zipfile
-from packaging.requirements import Requirement
+from pathlib import Path
 
+import tomllib
 from export_api import export
+from packaging.requirements import Requirement
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 VERSION = tomllib.loads((HERE / "pyproject.toml").read_text(encoding="utf8"))["project"]["version"]
-DOCS = ("RELIABILITY.md", "COLLABORATION.md", "IMPROVEMENT_VALIDATION.md", "FLOW_AND_PROCESS.md", "AUTOCOMPLETE.md", "TIMELINE_API.md", "DESKTOP_AND_AGENTS.md", "MEMBERS_AND_PROCESS.md", "FRONTEND_HANDOFF.md", "openapi.json", "agents-client.mjs", "smoke.py")
+DOCS = ("AGENT_PAGE.md", "ORCHESTRATOR_HANDOFF.md", "RELIABILITY.md", "COLLABORATION.md", "IMPROVEMENT_VALIDATION.md", "FLOW_AND_PROCESS.md", "AUTOCOMPLETE.md", "TIMELINE_API.md", "DESKTOP_AND_AGENTS.md", "MEMBERS_AND_PROCESS.md", "FRONTEND_HANDOFF.md", "openapi.json", "agents-client.mjs", "smoke.py")
 
 
 def host_command(work):
@@ -45,6 +45,8 @@ def host_command(work):
         "pypdfium2",
         "--collect-data",
         "jsonschema_specifications",
+        "--collect-data",
+        "room_server.orchestrator",
         "--collect-binaries",
         "dulwich",
         "--copy-metadata",

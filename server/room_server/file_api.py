@@ -8,34 +8,43 @@ import hashlib
 import io
 import ipaddress
 import json
-import uuid
 import os
 import re
 import secrets
 import subprocess
 import time
+import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlencode
+
 from aiohttp import web
 
-from .version import HOST_VERSION
+from . import git_api
 from .attachments import Attachments
 from .file_store import (
-    ApiError,
     COPY_LIMIT,
     TEXT_LIMIT,
     UPLOAD_LIMIT,
+    ApiError,
     WorkspaceFiles,
     number,
     project_root,
     relative,
 )
 from .file_transport import io_job, receive, send_bytes, send_stream
-from .previews import DOCUMENT_LIMIT, ENCODINGS, FORMATS, IMAGE_PIXELS, classify, preview, read_text
+from .previews import (
+    DOCUMENT_LIMIT,
+    ENCODINGS,
+    FORMATS,
+    IMAGE_PIXELS,
+    classify,
+    preview,
+    read_text,
+)
 from .projects import initialize
-from . import git_api
+from .version import HOST_VERSION
 
 
 @dataclass(frozen=True)
@@ -153,34 +162,35 @@ class FileApi:
                 self.h.s.event(
                     "project.files.changed",
                     None,
-                    dict(projectId=pid, operation="refresh", paths=json.loads(paths)),
+                    {"projectId": pid, "operation": "refresh", "paths": json.loads(paths)},
                 )
             self.h.s.sql.execute("DELETE FROM file_pending_ops")
 
     def capabilities(self, req=None):
         import shutil
-        from .process_trace import STEP_LIMIT, DETAIL_LIMIT, TURN_LIMIT
 
-        return dict(
-            apiVersion="1",
-            localClient=is_local_client(req),
-            hostVersion=HOST_VERSION,
-            projectsHome=str(self.home),
-            git=dict(embedded=True, cliAvailable=shutil.which("git") is not None, defaultBranch="main"),
-            previewFormats={k: v.split() for k, v in FORMATS.items()},
-            limits=dict(
-                uploadBytes=UPLOAD_LIMIT,
-                textScanBytes=TEXT_LIMIT,
-                documentPreviewBytes=DOCUMENT_LIMIT,
-                copyBytes=COPY_LIMIT,
-                imagePixels=IMAGE_PIXELS,
-                attachmentsPerMessage=16,
-                viewLinkSeconds=300,
-                processSteps=STEP_LIMIT,
-                stepDetailChars=DETAIL_LIMIT,
-                turnDetailChars=TURN_LIMIT,
-            ),
-            features=sorted(
+        from .process_trace import DETAIL_LIMIT, STEP_LIMIT, TURN_LIMIT
+
+        return {
+            "apiVersion": "1",
+            "localClient": is_local_client(req),
+            "hostVersion": HOST_VERSION,
+            "projectsHome": str(self.home),
+            "git": {"embedded": True, "cliAvailable": shutil.which("git") is not None, "defaultBranch": "main"},
+            "previewFormats": {k: v.split() for k, v in FORMATS.items()},
+            "limits": {
+                "uploadBytes": UPLOAD_LIMIT,
+                "textScanBytes": TEXT_LIMIT,
+                "documentPreviewBytes": DOCUMENT_LIMIT,
+                "copyBytes": COPY_LIMIT,
+                "imagePixels": IMAGE_PIXELS,
+                "attachmentsPerMessage": 16,
+                "viewLinkSeconds": 300,
+                "processSteps": STEP_LIMIT,
+                "stepDetailChars": DETAIL_LIMIT,
+                "turnDetailChars": TURN_LIMIT,
+            },
+            "features": sorted(
                 {
                     "messagePatch.toolCall",
                     "messageEvents.live",
@@ -199,6 +209,12 @@ class FileApi:
                     "board.acceptanceGate",
                     "rooms.memory",
                     "host.usage",
+                    "orchestrator.checkIds",
+                    "orchestrator.v1",
+                    "orchestrator.controls",
+                    "orchestrator.multiRun",
+                    "members.aliases",
+                    "members.agentPage",
                     "runtimes.acpProfiles",
                     "host.automations",
                     "messages.deltaOffset",
@@ -250,7 +266,7 @@ class FileApi:
                     "openapi",
                 }
             ),
-        )
+        }
 
     @staticmethod
     def handles(parts):
@@ -405,15 +421,15 @@ class FileApi:
             value = asset.data.decode()
             off = number(q.get("offset"), 0, 0, 5000000, "offset")
             segment = value[off : off + 65536]
-            data = dict(
-                kind=asset.declared_kind,
-                mime="text/plain",
-                text=segment,
-                encoding="utf-8",
-                offset=off,
-                nextOffset=off + len(segment) if off + len(segment) < len(value) else None,
-                truncated=False,
-            )
+            data = {
+                "kind": asset.declared_kind,
+                "mime": "text/plain",
+                "text": segment,
+                "encoding": "utf-8",
+                "offset": off,
+                "nextOffset": off + len(segment) if off + len(segment) < len(value) else None,
+                "truncated": False,
+            }
         if asset.path and tag != self.revision(asset):
             raise ApiError(409, "file_changed", "生成预览期间文件已变化")
         if render:
@@ -464,7 +480,7 @@ class FileApi:
                 self.tickets.popitem(last=False)
             token = secrets.token_urlsafe(32)
             self.tickets[token] = (now + 300, device, scope, dict(asset.query), tag)
-            return web.json_response(dict(url="/api/v1/views/" + token, expiresIn=300, etag=tag), status=201)
+            return web.json_response({"url": "/api/v1/views/" + token, "expiresIn": 300, "etag": tag}, status=201)
         if op not in ("preview", "render") or req.method != "GET":
             raise ApiError(405, "method_not_allowed", "当前资源不支持该操作")
         async with self.preview_slots:
@@ -508,7 +524,7 @@ class FileApi:
                         self.h.s.event(
                             "project.files.changed",
                             None,
-                            dict(projectId=pid, operation="refresh", paths=hints),
+                            {"projectId": pid, "operation": "refresh", "paths": hints},
                         )
                     self.h.s.sql.execute("DELETE FROM file_pending_ops WHERE id=?", (opid,))
                 raise
@@ -516,7 +532,7 @@ class FileApi:
                 self.h.s.event(
                     "project.files.changed",
                     None,
-                    dict(projectId=pid, operation=operation, paths=hints or [result.get("path", "")]),
+                    {"projectId": pid, "operation": operation, "paths": hints or [result.get("path", "")]},
                 )
                 self.h.s.sql.execute("DELETE FROM file_pending_ops WHERE id=?", (opid,))
             await self.h.board.refresh_git_status(pid)
@@ -539,7 +555,7 @@ class FileApi:
                 self.ws_tickets.popitem(last=False)
             token = secrets.token_urlsafe(32)
             self.ws_tickets[token] = (now + 30, device)
-            return web.json_response(dict(ticket=token, expiresIn=30), status=201)
+            return web.json_response({"ticket": token, "expiresIn": 30}, status=201)
         if parts == ["capabilities"] and method == "GET":
             return web.json_response(self.capabilities(req))
         if method == "POST" and reveal_route(parts):
@@ -554,7 +570,7 @@ class FileApi:
                 root, created = await io_job(initialize, body, self.home)
                 project = await self.h.register_root(root, body.get("name"))
             return web.json_response(
-                dict(project=project, initialized=created), status=201 if created else 200
+                {"project": project, "initialized": created}, status=201 if created else 200
             )
         if len(parts) < 3:
             raise ApiError(405, "method_not_allowed", "方法不适用")
@@ -583,12 +599,12 @@ class FileApi:
                     return web.json_response(self.attachments.list(rid, offset, limit))
                 rows = self.h.s.objects("artifact", rid)
                 return web.json_response(
-                    dict(
-                        items=rows[offset : offset + limit],
-                        offset=offset,
-                        total=len(rows),
-                        nextOffset=offset + limit if offset + limit < len(rows) else None,
-                    )
+                    {
+                        "items": rows[offset : offset + limit],
+                        "offset": offset,
+                        "total": len(rows),
+                        "nextOffset": offset + limit if offset + limit < len(rows) else None,
+                    }
                 )
             if typ == "attachments" and method == "POST":
                 meta, created = await self.attachments.upload(rid, q.get("name"), req)
@@ -718,12 +734,12 @@ class FileApi:
             offset = number(q.get("offset"), 0, 0, 5000000, "offset")
             limit = number(q.get("limit"), 60, 1, 200, "limit")
             return web.json_response(
-                dict(
-                    items=rows[offset : offset + limit],
-                    offset=offset,
-                    total=len(rows),
-                    nextOffset=offset + limit if offset + limit < len(rows) else None,
-                )
+                {
+                    "items": rows[offset : offset + limit],
+                    "offset": offset,
+                    "total": len(rows),
+                    "nextOffset": offset + limit if offset + limit < len(rows) else None,
+                }
             )
         if len(sub) == 3 and sub[0] == "trash" and sub[2] == "restore" and method == "POST":
             body = await self.h.json_body(req)

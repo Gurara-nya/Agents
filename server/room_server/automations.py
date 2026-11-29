@@ -4,6 +4,7 @@ import json
 import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from .collaboration_fields import words
 from .file_store import ApiError
 from .ledger import digest
@@ -38,7 +39,7 @@ class Automations:
             "enabled",
         }:
             raise ApiError(400, "invalid_automation", "定时任务字段无效")
-        v = {**{"enabled": True, "mode": "direct"}, **old, **body}
+        v = {"enabled": True, "mode": "direct", **old, **body}
         room = v.get("roomId")
         if not self.s.db.get_room(room):
             raise ApiError(404, "room_not_found", "圆桌不存在")
@@ -64,8 +65,12 @@ class Automations:
             or not all(isinstance(m, str) for m in people)
             or len(people) != len(set(people))
             or type(v["enabled"]) != bool
-            or mode not in ("group", "direct", "fanout", "relay", "discuss")
-            or not {"group": len(people) == 0, "direct": len(people) == 1}.get(mode, 2 <= len(people) <= 32)
+            or mode not in ("group", "direct", "fanout", "relay", "discuss", "orchestrate_observe")
+            or not {
+                "orchestrate_observe": len(people) == 0,
+                "group": len(people) == 0,
+                "direct": len(people) == 1,
+            }.get(mode, 2 <= len(people) <= 32)
         ):
             raise ApiError(400, "invalid_automation", "收件人与发言方式不匹配")
         for m in people:
@@ -106,12 +111,15 @@ class Automations:
                     ).rowcount:
                         continue
                     self.s.save("scheduledRound", room, mid, {"automationId": a["id"], "slot": slot})
-                    self.h.q.send(
+                    observe = a["mode"] == "orchestrate_observe"
+                    send = self.h.orchestrator.e.send if observe else self.h.q.send
+                    send(
                         room,
                         {
                             "clientMessageId": mid,
                             "body": a["prompt"],
-                            "mode": a["mode"],
+                            "mode": "orchestrate" if observe else a["mode"],
+                            **({"orchestrate": {"observeOnly": True, "autoStart": True}} if observe else {}),
                             "recipients": a["recipients"],
                         },
                     )
@@ -142,7 +150,7 @@ class Automations:
         if mode == "auto" and not any(a.get("reviewed") for a in self.s.objects("suggestion", room)):
             raise ApiError(409, "observe_first", "请先复核一条观察建议")
         rev = old["revision"] + 1
-        data = dict(roomId=room, mode=mode, revision=rev, etag=f'"proactive-{rev}"')
+        data = {"roomId": room, "mode": mode, "revision": rev, "etag": f'"proactive-{rev}"'}
         with self.s.transaction():
             self.s.save("proactive", room, "settings", data, "proactive.updated")
         return data
@@ -153,36 +161,40 @@ class Automations:
         if mode == "off" or self.s.obj("suggestion", room, sid):
             return
         now = utc_now_iso()
-        data = dict(
-            id=sid,
-            roomId=room,
-            memberId=member,
-            kind=kind,
-            reason=reason[:500],
-            createdAt=now,
-            state="observed",
-            reviewed=False,
-        )
+        data = {
+            "id": sid,
+            "roomId": room,
+            "memberId": member,
+            "kind": kind,
+            "reason": reason[:500],
+            "createdAt": now,
+            "state": "observed",
+            "reviewed": False,
+        }
         self.s.save("suggestion", room, sid, data, "suggestion.updated")
-        if mode == "auto" and member and member in self.s.db.get_room(room).member_ids:
-            # Limit autonomous dispatch to one per room per hour even if multiple gates fail.
-            if self.s.sql.execute(
+        # Dispatch at most once per room and hour.
+        if (
+            mode == "auto"
+            and member
+            and member in self.s.db.get_room(room).member_ids
+            and self.s.sql.execute(
                 "INSERT OR IGNORE INTO automation_receipts VALUES(?,?,?)",
                 ("proactive_" + room, now[:13], sid),
-            ).rowcount:
-                mid = "auto_" + sid
-                self.s.save("scheduledRound", room, mid, {"suggestionId": sid})
-                self.h.q.send(
-                    room,
-                    {
-                        "mode": "direct",
-                        "recipients": [member],
-                        "clientMessageId": mid,
-                        "body": "请检查：" + data["reason"],
-                    },
-                )
-                data.update(state="dispatched", messageId=mid)
-                self.s.save("suggestion", room, sid, data, "suggestion.updated")
+            ).rowcount
+        ):
+            mid = "auto_" + sid
+            self.s.save("scheduledRound", room, mid, {"suggestionId": sid})
+            self.h.q.send(
+                room,
+                {
+                    "mode": "direct",
+                    "recipients": [member],
+                    "clientMessageId": mid,
+                    "body": "请检查：" + data["reason"],
+                },
+            )
+            data.update(state="dispatched", messageId=mid)
+            self.s.save("suggestion", room, sid, data, "suggestion.updated")
 
     def reviewed(self, room, sid):
         data = self.s.obj("suggestion", room, sid)

@@ -1,4 +1,7 @@
 from __future__ import annotations
+
+import logging
+
 from .work_state import transition
 
 
@@ -16,6 +19,11 @@ class Recovery:
                 with self.s.transaction():
                     transition(self.s, row["id"], "queued")
                     self.s.delivery(row["room"], row["source"], row["member"], "queued")
+                continue
+            if getattr(self, "orchestrator", None) and self.orchestrator.linked(row["room"], row["reply"]):
+                if await self.orchestrator.reconcile_turn(row):
+                    continue
+                self._failed(row, "uncertain", "指挥任务中断，等待核对执行证据")
                 continue
             try:
                 existing = self.s.binding(row["room"], row["member"])
@@ -49,12 +57,15 @@ class Recovery:
                     await peer.setup(peer.sid, peer.model, self.f.writable(row["room"], row["member"]))
                 raise ValueError("无法确认原生回合终态")
             except Exception:
+                logging.getLogger(__name__).debug("Could not verify the native turn during recovery", exc_info=True)
                 self._failed(row, "uncertain", "原生回合结果待核对，未自动重发")
         if getattr(self, "effects", None):
             self.effects.wake.set()
         with self.s.transaction():
             for room in self.s.db.list_rooms():
                 self.work_items.resume_room(room.id)
+        if orch := getattr(self, "orchestrator", None):
+            orch.recover()
         self.recovering = False
         self.kick()
         for room in self.s.db.list_rooms():

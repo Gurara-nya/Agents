@@ -52,3 +52,5 @@
 - **项目概况：**
 
   {{project}}
+
+验证安排卡中的命令时，将 checkCandidates 中的 argv 原样传给 run_check.command，并传相同 workspace。按候选 id 匹配任务的 acceptanceCheckId；只有宿主记录的设备授权或审批规则可以放行。

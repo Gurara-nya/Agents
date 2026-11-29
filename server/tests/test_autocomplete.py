@@ -9,7 +9,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aiohttp import ClientSession, web
-
 from room_server.autocomplete_catalog import PROVIDERS, defaults
 from room_server.autocomplete_context import scan_workspace
 from room_server.autocomplete_fim import (
@@ -353,7 +352,7 @@ class ComposerApi(unittest.IsolatedAsyncioTestCase):
         r = await self.ok("POST", "test")
         self.assertTrue(r["ok"])
         self.assertEqual(r["sample"], "边界条件")
-        m, path, q, h, first = self.requests[0]
+        _m, path, q, h, first = self.requests[0]
         self.assertEqual(
             (path, q, h["x-goog-api-key"]),
             ("/v1beta/models/gemini-2.5-flash-lite:generateContent", {}, self.fake_key),

@@ -7,10 +7,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+
 from aiohttp import ClientSession
-from room_server.http_api import create_default_server
 from room_server.file_store import ApiError
-from room_server.work_state import transition, native_started
+from room_server.http_api import create_default_server
+from room_server.work_state import native_started, transition
 from room_server.worktrees import git
 
 
@@ -75,7 +76,7 @@ class Platform(unittest.IsolatedAsyncioTestCase):
 
     async def test_gap_contract_and_single_tool_live_reconnect(self):
         caps = await self.call("GET", "capabilities")
-        expected = "snapshot.v2 approvals.rules questions messagePatch.toolCall messageEvents.live host.diagnostics host.health discussion.signal board.expectedVersion turn.context turns.steer attention board.collaboration plans.gate reviews rooms.fork workspaces.worktree board.acceptanceGate rooms.memory host.usage runtimes.acpProfiles host.automations".split()
+        expected = ["snapshot.v2", "approvals.rules", "questions", "messagePatch.toolCall", "messageEvents.live", "host.diagnostics", "host.health", "discussion.signal", "board.expectedVersion", "turn.context", "turns.steer", "attention", "board.collaboration", "plans.gate", "reviews", "rooms.fork", "workspaces.worktree", "board.acceptanceGate", "rooms.memory", "host.usage", "runtimes.acpProfiles", "host.automations"]
         self.assertTrue(set(expected) <= set(caps["features"]))
         self.assertEqual(caps["features"], sorted(set(caps["features"])))
         row = self.turn()

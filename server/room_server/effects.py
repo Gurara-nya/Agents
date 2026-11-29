@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import logging
 import time
+
 from .tool_activity import clean
 
 
@@ -20,7 +22,7 @@ class Effects:
 
     def status(self):
         failures = [
-            dict(kind=k, roomId=r, key=i, attempts=n, error=e)
+            {"kind": k, "roomId": r, "key": i, "attempts": n, "error": e}
             for k, r, i, n, e in self.sql.execute(
                 "SELECT kind,room,key,attempts,last_error FROM effects WHERE state='failed' ORDER BY rowid DESC LIMIT 100"
             )
@@ -170,6 +172,7 @@ class Effects:
                     )
             raise
         except Exception as exc:
+            logging.getLogger(__name__).debug("Durable effect failed", exc_info=True)
             errors = clean(str(exc))[:800]
             if kind == "search_index":
                 self.h.search.last_error = errors

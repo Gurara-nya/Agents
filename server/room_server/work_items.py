@@ -4,8 +4,9 @@ import asyncio
 import fnmatch
 import json
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
+
 from .approval_rules import inspect_request
 from .file_store import ApiError
 from .models import BoardItemStatus, utc_now_iso
@@ -105,6 +106,8 @@ class WorkItems:
                 assignment=(deps, paths, accept, mandate),
             )
             item = self.get(room, iid)
+            if item.get("runId"):
+                raise ApiError(409, "managed_item", "请通过指挥台操作运行任务")
             self.s.event("task.created", room, item)
             checkpoint(self.db, "task_create", item)
         return item
@@ -112,6 +115,8 @@ class WorkItems:
     def claim(self, room, iid, member, version):
         with self.s.transaction():
             item = self.get(room, iid)
+            if item.get("runId"):
+                raise ApiError(409, "managed_item", "请通过指挥台操作运行任务")
             if not item["mandate"] or member not in item["mandate"]["participantIds"]:
                 raise ApiError(403, "outside_mandate", "不在工作项授权名单中")
             if item["version"] != version:
@@ -147,7 +152,7 @@ class WorkItems:
         ids = body["recipients"]
         opts = body.get("board") or {}
         if not isinstance(opts, dict):
-            raise ValueError("看板配置无效")
+            raise TypeError("看板配置无效")
         budget = opts.get("budget", max(12, len(ids)))
         if type(budget) is not int or not 1 <= budget <= 100:
             raise ValueError("工作项预算范围为 1–100")
@@ -267,6 +272,8 @@ class WorkItems:
     def update(self, room, iid, member, status, summary, version, *, gated=False):
         with self.s.transaction():
             item = self.get(room, iid)
+            if item.get("runId"):
+                raise ApiError(409, "managed_item", "请通过指挥台操作运行任务")
             if type(version) is not int or version != item["version"]:
                 raise ApiError(
                     409,

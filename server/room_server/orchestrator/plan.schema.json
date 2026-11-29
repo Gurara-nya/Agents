@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agents/orchestrator/plan.schema.json",
+  "title": "工作安排",
+  "description": "指挥者把你的一段话编译成的工作安排。为便于用作模型的结构化输出约束，所有字段都必填，可选的值用 null 表示，且不允许额外字段。语义检查（负责人是否在名单里、依赖是否成环、锁定路径是否存在）见 reference/plan.py。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "source", "goal", "deliverables", "doneWhen", "roles", "tasks", "channels", "cycle", "reports", "checkpoints", "supervision", "budget", "worktreeMode", "readOnlyObserve", "proposedCheckCommands", "templateId", "locks", "assumptions", "questions"],
+  "properties": {
+    "version": {"type": "integer", "minimum": 1, "description": "每次修改加 1"},
+    "source": {"type": "string", "description": "你的原话，原样保留"},
+    "goal": {"type": "string"},
+    "deliverables": {"type": "array", "items": {"type": "string"}},
+    "doneWhen": {
+      "type": "array",
+      "description": "完成标准",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "member", "text"],
+        "properties": {
+          "id": {"type": "string"},
+          "kind": {"enum": ["testsPass", "approvedBy", "userApproves", "custom"]},
+          "member": {"type": ["string", "null"], "description": "approvedBy 时为认可人，否则为 null"},
+          "text": {"type": "string"}
+        }
+      }
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["member", "responsibility"],
+        "properties": {
+          "member": {"type": "string", "description": "成员 ID"},
+          "responsibility": {"type": "string"}
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "owner", "kind", "dependsOn", "access", "workspace", "worktree", "acceptanceCheckId", "computerUse", "inCycle", "instruction", "addedBy"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+          "title": {"type": "string"},
+          "owner": {"type": "string", "description": "成员 ID"},
+          "kind": {"enum": ["read", "design", "implement", "test", "review", "report", "other"]},
+          "dependsOn": {"type": "array", "items": {"type": "string"}, "description": "同一轮内的前置任务"},
+          "access": {"enum": ["read-only", "write"]},
+          "workspace": {"type": ["string", "null"], "description": "写入的子目录；null 表示项目根目录"},
+          "worktree": {"enum": ["inherit", "isolated", "shared"], "description": "隔离策略：默认 inherit 继承顶层 worktreeMode"},
+          "acceptanceCheckId": {"type": ["string", "null"], "description": "引用 proposedCheckCommands 的 id"},
+          "computerUse": {"type": "boolean", "description": "是否需要操作桌面；同一时间只允许一个"},
+          "inCycle": {"type": "boolean", "description": "是否每轮迭代都要做"},
+          "instruction": {"type": "string"},
+          "addedBy": {"enum": ["user", "conductor"], "description": "你明说的，还是指挥者补充的"}
+        }
+      }
+    },
+    "channels": {
+      "type": "array",
+      "description": "成员之间可以直接交流的渠道",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "members", "rounds", "scope", "purpose"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+          "members": {"type": "array", "items": {"type": "string"}, "minItems": 2},
+          "rounds": {"type": ["integer", "null"], "minimum": 1, "description": "一来一回算一轮；null 表示不限（宿主仍有安全上限）"},
+          "scope": {"enum": ["perIteration", "total"]},
+          "purpose": {"type": "string"}
+        }
+      }
+    },
+    "cycle": {
+      "description": "需要反复执行的部分；没有迭代时为 null",
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tasks", "maxIterations", "until", "onExhausted"],
+          "properties": {
+            "tasks": {"type": "array", "items": {"type": "string"}},
+            "maxIterations": {"type": "integer", "minimum": 1, "maximum": 10},
+            "until": {"type": "array", "items": {"type": "string"}, "description": "满足这些完成标准后停止迭代"},
+            "onExhausted": {"enum": ["askUser", "stop"]}
+          }
+        }
+      ]
+    },
+    "reports": {
+      "type": "array",
+      "description": "任务完成后，报告转给谁",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fromTask", "to", "format"],
+        "properties": {
+          "fromTask": {"type": "string"},
+          "to": {"type": "string"},
+          "format": {"enum": ["testReport", "summary", "review"]}
+        }
+      }
+    },
+    "checkpoints": {
+      "type": "array",
+      "description": "在哪些任务之后给你看或等你确认",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["after", "action"],
+        "properties": {
+          "after": {"type": "string"},
+          "action": {"enum": ["showUser", "askUser"]}
+        }
+      }
+    },
+    "supervision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stallMinutes", "followUpMinutes", "maxNudges"],
+      "properties": {
+        "stallMinutes": {"type": "integer", "minimum": 1, "description": "多久没有进展算卡住"},
+        "followUpMinutes": {"type": "integer", "minimum": 1, "description": "催过之后多久复查"},
+        "maxNudges": {"type": "integer", "minimum": 1, "description": "催几次之后交给你"}
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxTurns", "maxMinutes", "maxParallel"],
+      "properties": {
+        "maxTurns": {"type": "integer", "minimum": 1},
+        "maxMinutes": {"type": "integer", "minimum": 1},
+        "maxParallel": {"type": "integer", "minimum": 1}
+      }
+    },
+    "worktreeMode": {"enum": ["auto", "always", "serialize"], "description": "Git 写隔离策略：auto（重叠或并发多 Run 时自动 Worktree 隔离）、always（始终隔离）、serialize（串行排队）"},
+    "readOnlyObserve": {"type": "boolean", "description": "是否只读观察运行（定时巡检默认 true，此时禁止 write 任务）"},
+    "proposedCheckCommands": {"type": "array", "items": {"type":"object","additionalProperties":false,"required":["id","label","argv","workspace"],"properties":{"id":{"type":"string","minLength":1},"label":{"type":"string","minLength":1},"argv":{"type":"array","minItems":1,"items":{"type":"string","minLength":1}},"workspace":{"type":["string","null"]}}}, "description": "模型在安排卡建议的检查命令列表（仅提议，须经用户在设备确认后才写入宿主授权表）"},
+    "templateId": {"type": ["string", "null"], "description": "派生自常用安排模板时的模板 ID"},
+    "locks": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "你明确说过的内容，例如 tasks.backend.owner、channels.fe-be.rounds；指挥者要改必须先问你"
+    },
+    "assumptions": {"type": "array", "items": {"type": "string"}, "description": "指挥者替你补的假设，在安排卡上列出"},
+    "questions": {
+      "type": "array",
+      "description": "需要你确认的问题，每个都带默认值，不回答就按默认值执行",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "question", "default"],
+        "properties": {
+          "id": {"type": "string"},
+          "question": {"type": "string"},
+          "default": {"type": "string"}
+        }
+      }
+    }
+  }
+}

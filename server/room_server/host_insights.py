@@ -7,6 +7,7 @@ import socket
 import sys
 from collections import Counter
 from datetime import date
+
 from .file_store import ApiError
 from .models import utc_now_iso
 from .tool_activity import clean
@@ -74,13 +75,13 @@ class Insights:
                         text = clean(str(line))[-600:]
                         tail.append(text.replace(token, "[redacted]") if token else text)
             runtimes.append(
-                dict(
-                    vendor=r["id"],
-                    binary=r.get("path") or r["id"],
-                    version=r.get("version"),
-                    status="ok" if r.get("available") else "unavailable",
-                    recentStderr=tail[-12:],
-                )
+                {
+                    "vendor": r["id"],
+                    "binary": r.get("path") or r["id"],
+                    "version": r.get("version"),
+                    "status": "ok" if r.get("available") else "unavailable",
+                    "recentStderr": tail[-12:],
+                }
             )
         for room, payload in self.s.sql.execute(
             "SELECT room,payload FROM host_objects WHERE kind='runtimeFailure' ORDER BY rowid DESC LIMIT 40"
@@ -102,23 +103,23 @@ class Insights:
             self.s.sql.execute("PRAGMA page_count").fetchone()[0]
             * self.s.sql.execute("PRAGMA page_size").fetchone()[0]
         )
-        return dict(
-            generatedAt=utc_now_iso(),
-            host=dict(
-                name=socket.gethostname(),
-                version=HOST_VERSION,
-                python=platform.python_version(),
-                platform=sys.platform,
-            ),
-            runtimes=runtimes,
-            recentErrors=errors,
-            storage={"attachmentsBytes": size, "dbBytes": db},
-            loopLagMs=self.h.search.loop_lag_ms,
-            searchError=self.h.search.last_error,
-            hookFailures=self.h.hooks.failures,
-            runtimeFailures=[{"roomId": e["roomId"], "reason": e["message"], "at": e["at"]} for e in errors],
-            work=dict(self.s.sql.execute("SELECT state,count(*) FROM host_work GROUP BY state")),
-        )
+        return {
+            "generatedAt": utc_now_iso(),
+            "host": {
+                "name": socket.gethostname(),
+                "version": HOST_VERSION,
+                "python": platform.python_version(),
+                "platform": sys.platform,
+            },
+            "runtimes": runtimes,
+            "recentErrors": errors,
+            "storage": {"attachmentsBytes": size, "dbBytes": db},
+            "loopLagMs": self.h.search.loop_lag_ms,
+            "searchError": self.h.search.last_error,
+            "hookFailures": self.h.hooks.failures,
+            "runtimeFailures": [{"roomId": e["roomId"], "reason": e["message"], "at": e["at"]} for e in errors],
+            "work": dict(self.s.sql.execute("SELECT state,count(*) FROM host_work GROUP BY state")),
+        }
 
     def attention(self, room=None):
         if room and not self.s.db.get_room(room):
@@ -127,7 +128,7 @@ class Insights:
         for rec in [self.s.db.get_room(room)] if room else self.s.db.list_rooms():
             rid = rec.id
 
-            def add(kind, key, title, priority=2, **fields):
+            def add(kind, key, title, priority=2, *, rid=rid, **fields):
                 ident = kind + "_" + str(key)
                 if not self.s.obj("attentionSeen", rid, ident):
                     items.append(
@@ -141,6 +142,20 @@ class Insights:
                         )
                     )
 
+            for payload, run_id in self.s.sql.execute(
+                "SELECT payload,run_id FROM orchestrator_user_items WHERE room=? AND resolved=0", (rid,)
+            ):
+                item = json.loads(payload)
+                add(
+                    item["kind"],
+                    item["id"],
+                    item["title"],
+                    1 if item["blocking"] else 2,
+                    runId=run_id,
+                    userItemId=item["id"],
+                    blocking=item["blocking"],
+                    createdAt=item["createdAt"],
+                )
             for (payload,) in self.s.sql.execute(
                 "SELECT payload FROM approvals WHERE room=? AND resolved IS NULL", (rid,)
             ):
@@ -246,6 +261,7 @@ class Insights:
             "items": items,
             "counts": {
                 "total": len(items),
+                "orchestrator": sum("runId" in v for v in items),
                 "approvals": counts["approval"],
                 "questions": counts["question"],
                 "blockers": counts["blocker"],
@@ -270,14 +286,19 @@ class Insights:
                 params.append(d.isoformat())
         if query.get("from", "") > query.get("to", "9999"):
             raise ApiError(400, "invalid_filter", "日期范围无效")
+        if query.get("runId"):
+            where.append(
+                "EXISTS (SELECT 1 FROM orchestrator_turn_links l WHERE l.room=u.room AND l.turn_key=u.id AND l.run_id=?)"
+            )
+            params.append(query["runId"])
         condition = " WHERE " + " AND ".join(where) if where else ""
         groups = {}
         rows = self.s.sql.execute(
-            """SELECT room,id,member,model,started,ended,NULL AS retired_usage FROM process_runs"""
+            """SELECT room,id,member,model,started,ended,NULL AS retired_usage FROM process_runs u"""
             + condition
             + """ UNION ALL SELECT room,id,member,model,started,ended,retired_usage FROM (
             SELECT room,id,json_extract(summary,'$.memberId') AS member,json_extract(summary,'$.model') AS model,
-            json_extract(summary,'$.startedAt') AS started,json_extract(summary,'$.finishedAt') AS ended,json_extract(summary,'$.usage') AS retired_usage FROM retired_runs)"""
+            json_extract(summary,'$.startedAt') AS started,json_extract(summary,'$.finishedAt') AS ended,json_extract(summary,'$.usage') AS retired_usage FROM retired_runs) u"""
             + condition,
             (*params, *params),
         )
@@ -342,7 +363,14 @@ class Insights:
             except (RuntimeError, OSError, TimeoutError):
                 error = "rate_limits_unavailable"
         limits = self.s.obj("rateLimits", "", "openai")
+        from .orchestrator.usage import aggregate
+
+        owners = self.s.sql.execute(
+            "SELECT id FROM orchestrator_runs WHERE (? IS NULL OR room=?) AND (? IS NULL OR id=?)",
+            (room, room, query.get("runId"), query.get("runId")),
+        )
         return {
+            "byRun": [{"runId": rid, **aggregate(self.s.sql, rid, query)} for (rid,) in owners],
             "groups": list(groups.values()),
             "rateLimits": limits,
             "limitsStatus": error

@@ -1,8 +1,9 @@
 """OpenAPI 3.1 contract shared by the running host and the offline handoff."""
 
-from .version import HOST_VERSION
-from functools import lru_cache
 import re
+from functools import lru_cache
+
+from .version import HOST_VERSION
 
 S = {"type": "string"}
 I = {"type": "integer"}
@@ -365,42 +366,42 @@ def specification():
         ),
     )
     schemas["InitProject"]["anyOf"] = [{"required": ["name"]}, {"required": ["path"]}]
-    common = dict(name=S, size=I, mime=S, etag=S, links=r("Links"))
+    common = {"name": S, "size": I, "mime": S, "etag": S, "links": r("Links")}
     schemas["Preview"] = {"oneOf": [], "discriminator": {"propertyName": "kind", "mapping": {}}}
     preview_fields = {
-        "text": dict(text=S, encoding=S, offset=I, nextOffset=NI, truncated=B),
-        "code": dict(text=S, encoding=S, language=S, offset=I, nextOffset=NI, truncated=B),
-        "markdown": dict(text=S, encoding=S, offset=I, nextOffset=NI, truncated=B),
-        "diff": dict(text=S, encoding=S, offset=I, nextOffset=NI, truncated=B),
-        "table": dict(rows=arr(ids), encoding=S, offset=I, nextOffset=NI, truncated=B),
-        "document": dict(
-            blocks=arr(obj("type", type=enum("paragraph", "tableRow"), text=S, cells=ids)),
-            offset=I,
-            total=I,
-            nextOffset=NI,
-        ),
-        "workbook": dict(
-            sheet=I,
-            sheets=ids,
-            rows=arr(obj("number cells", number=I, cells=ids)),
-            offset=I,
-            nextOffset=NI,
-            total=I,
-        ),
-        "slides": dict(page=I, pages=I, paragraphs=ids, truncated=B),
-        "pdf": dict(page=I, pages=I, width=N, height=N, text=S, truncated=B),
-        "image": dict(width=I, height=I, format=S, frames=I),
-        "audio": dict(seekable=B, playback=S),
-        "video": dict(seekable=B, playback=S),
-        "archive": dict(
-            entries=arr(
+        "text": {"text": S, "encoding": S, "offset": I, "nextOffset": NI, "truncated": B},
+        "code": {"text": S, "encoding": S, "language": S, "offset": I, "nextOffset": NI, "truncated": B},
+        "markdown": {"text": S, "encoding": S, "offset": I, "nextOffset": NI, "truncated": B},
+        "diff": {"text": S, "encoding": S, "offset": I, "nextOffset": NI, "truncated": B},
+        "table": {"rows": arr(ids), "encoding": S, "offset": I, "nextOffset": NI, "truncated": B},
+        "document": {
+            "blocks": arr(obj("type", type=enum("paragraph", "tableRow"), text=S, cells=ids)),
+            "offset": I,
+            "total": I,
+            "nextOffset": NI,
+        },
+        "workbook": {
+            "sheet": I,
+            "sheets": ids,
+            "rows": arr(obj("number cells", number=I, cells=ids)),
+            "offset": I,
+            "nextOffset": NI,
+            "total": I,
+        },
+        "slides": {"page": I, "pages": I, "paragraphs": ids, "truncated": B},
+        "pdf": {"page": I, "pages": I, "width": N, "height": N, "text": S, "truncated": B},
+        "image": {"width": I, "height": I, "format": S, "frames": I},
+        "audio": {"seekable": B, "playback": S},
+        "video": {"seekable": B, "playback": S},
+        "archive": {
+            "entries": arr(
                 obj("name size compressedSize directory", name=S, size=I, compressedSize=I, directory=B)
             ),
-            offset=I,
-            total=I,
-            nextOffset=NI,
-        ),
-        "binary": dict(downloadOnly=B),
+            "offset": I,
+            "total": I,
+            "nextOffset": NI,
+        },
+        "binary": {"downloadOnly": B},
     }
     for kind, fields in preview_fields.items():
         key = kind.title() + "Preview"
@@ -409,10 +410,15 @@ def specification():
         )
         schemas["Preview"]["oneOf"].append(r(key))
         schemas["Preview"]["discriminator"]["mapping"][kind] = "#/components/schemas/" + key
-    from . import reliability_contract, collaboration_contract
-    from . import member_contract, desktop_contract, timeline_contract, flow_contract
-
-    from . import autocomplete_contract
+    from . import (
+        autocomplete_contract,
+        collaboration_contract,
+        desktop_contract,
+        flow_contract,
+        member_contract,
+        reliability_contract,
+        timeline_contract,
+    )
 
     member_contract.types(schemas)
     autocomplete_contract.types(schemas)
@@ -446,6 +452,9 @@ def specification():
     reliability_contract.events(events)
     collaboration_contract.events(events)
     events["turn.process.updated"]["properties"]["changed"]["items"]["properties"]["textGeneration"] = I
+    from .orchestrator import contract as orchestrator_contract
+
+    orchestrator_contract.extend(schemas, events)
     schemas["Event"] = {
         "oneOf": [
             obj("seq type data", seq=I, type={"const": name}, data=model, createdAt=S)
@@ -486,6 +495,8 @@ def specification():
             "listTurnFiles": (50, 200),
             "getTurnFilePatch": (4096, 16384),
             "searchRoom": (20, 100),
+            "listOrchestratorRuns": (30, 100),
+            "listOrchestratorLogs": (100, 500),
             "getEvents": (200, 500),
             "hostWorkspaces": (50, 200),
             "listProcessRuns": (50, 200),
@@ -523,13 +534,13 @@ def specification():
                     "gb18030",
                     "windows-1252",
                 ]
-        op = dict(
-            operationId=ident,
-            summary=summary,
-            tags=[("MCP" if path == "/mcp" else path.split("/")[0])],
-            parameters=params,
-            responses={},
-        )
+        op = {
+            "operationId": ident,
+            "summary": summary,
+            "tags": [("MCP" if path == "/mcp" else path.split("/")[0])],
+            "parameters": params,
+            "responses": {},
+        }
         if not auth:
             op["security"] = []
         elif auth == "member":
@@ -1127,6 +1138,7 @@ def specification():
     flow_contract.routes(add, paths)
     reliability_contract.routes(add, paths)
     collaboration_contract.routes(add, paths, schemas)
+    orchestrator_contract.routes(add, paths, schemas)
     paths["/api/v1/rooms/{roomId}/members/{memberId}/settings"]["patch"]["responses"].update(
         {str(n): {"$ref": "#/components/responses/HostError"} for n in (412, 428)}
     )
@@ -1172,14 +1184,14 @@ def specification():
             },
         },
         "x-error-codes": {
-            "400": "invalid_rules invalid_answer invalid_dependencies invalid_paths invalid_acceptance invalid_decision invalid_memory invalid_automation invalid_executable terms_required invalid_rule_prefix invalid_comment invalid_cursor invalid_filter invalid_search invalid_request invalid_json invalid_parameter invalid_path invalid_precondition invalid_project_name invalid_branch invalid_author invalid_profile invalid_member_id invalid_workspace invalid_view invalid_group not_git_repository page_out_of_range unsupported_encoding unsupported_setting scribe_read_only unsupported_model".split(),
-            "401": "unauthorized device_revoked stream_ticket_expired".split(),
-            "403": "local_only host_forbidden origin_forbidden protected_path workspace_project_mismatch".split(),
-            "404": "approval_not_found question_not_found plan_not_found review_not_found review_target_not_found worktree_not_found profile_not_found automation_not_found minute_not_found proposal_not_found suggestion_not_found item_not_found turn_file_not_found round_not_found message_not_found past_session_not_found not_found route_not_found project_not_found project_offline room_not_found file_not_found directory_not_found parent_not_found attachment_not_found artifact_not_found member_not_found step_not_found trash_not_found view_link_expired".split(),
+            "400": ["invalid_rules", "invalid_answer", "invalid_dependencies", "invalid_paths", "invalid_acceptance", "invalid_decision", "invalid_memory", "invalid_automation", "invalid_executable", "terms_required", "invalid_rule_prefix", "invalid_comment", "invalid_cursor", "invalid_filter", "invalid_search", "invalid_request", "invalid_json", "invalid_parameter", "invalid_path", "invalid_precondition", "invalid_project_name", "invalid_branch", "invalid_author", "invalid_profile", "invalid_member_id", "invalid_workspace", "invalid_view", "invalid_group", "not_git_repository", "page_out_of_range", "unsupported_encoding", "unsupported_setting", "scribe_read_only", "unsupported_model"],
+            "401": ["unauthorized", "device_revoked", "stream_ticket_expired"],
+            "403": ["local_only", "host_forbidden", "origin_forbidden", "protected_path", "workspace_project_mismatch"],
+            "404": ["approval_not_found", "question_not_found", "plan_not_found", "review_not_found", "review_target_not_found", "worktree_not_found", "profile_not_found", "automation_not_found", "minute_not_found", "proposal_not_found", "suggestion_not_found", "item_not_found", "turn_file_not_found", "round_not_found", "message_not_found", "past_session_not_found", "not_found", "route_not_found", "project_not_found", "project_offline", "room_not_found", "file_not_found", "directory_not_found", "parent_not_found", "attachment_not_found", "artifact_not_found", "member_not_found", "step_not_found", "trash_not_found", "view_link_expired"],
             "405": ["method_not_allowed"],
-            "409": "approval_closed question_closed board_version_conflict plan_closed plan_changed plan_scope_changed dependency_conflict turn_not_active readonly_unsupported profile_disabled profile_in_use worktree_in_use worktree_mismatch item_not_claimable observe_first no_local_file turn_file_changed step_text_changed session_already_bound unsupported_model native_workspace_mismatch conflict attachment_in_use bare_repository destination_exists detached_head directory_not_empty member_busy member_exists member_in_use member_unavailable session_rebind_required system_member workspace_not_registered workspace_project_mismatch workspace_unavailable file_busy file_changed filesystem_error git_busy git_commit_failed git_conflict invalid_destination invalid_repository nested_repository not_stageable not_staged nothing_staged storage_conflict unversioned_artifact wrong_entry_type".split(),
+            "409": ["ambiguous_run", "alias_conflict", "run_limit", "stale_task_attempt", "blocking_attention_item", "invalid_run_state", "tool_limit", "approval_closed", "question_closed", "board_version_conflict", "plan_closed", "plan_changed", "plan_scope_changed", "dependency_conflict", "turn_not_active", "readonly_unsupported", "profile_disabled", "profile_in_use", "worktree_in_use", "worktree_mismatch", "item_not_claimable", "observe_first", "no_local_file", "turn_file_changed", "step_text_changed", "session_already_bound", "unsupported_model", "native_workspace_mismatch", "conflict", "attachment_in_use", "bare_repository", "destination_exists", "detached_head", "directory_not_empty", "member_busy", "member_exists", "member_in_use", "member_unavailable", "session_rebind_required", "system_member", "workspace_not_registered", "workspace_project_mismatch", "workspace_unavailable", "file_busy", "file_changed", "filesystem_error", "git_busy", "git_commit_failed", "git_conflict", "invalid_destination", "invalid_repository", "nested_repository", "not_stageable", "not_staged", "nothing_staged", "storage_conflict", "unversioned_artifact", "wrong_entry_type"],
             "412": ["git_state_changed", "revision_conflict"],
-            "413": "copy_limit preview_limit request_too_large tree_limit upload_limit".split(),
+            "413": ["copy_limit", "preview_limit", "request_too_large", "tree_limit", "upload_limit"],
             "415": ["no_raster_preview", "not_text", "unsupported_git_entry"],
             "416": ["invalid_range"],
             "422": ["encoding_error", "invalid_document"],
@@ -1190,6 +1202,7 @@ def specification():
         "x-process-groups": ["run", "plan", "progress", "tools", "approvals", "changes", "usage"],
         "x-websocket-events": events,
         "x-mcp-tools": TOOLS_CATALOG,
+        "x-orchestrator-mcp-tools": orchestrator_contract.tool_catalogs(),
     }
 
 

@@ -2,11 +2,11 @@
 
 import asyncio
 import json
-from pathlib import Path
 import secrets
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 from aiohttp import ClientSession
 from room_server.http_api import create_default_server
@@ -17,10 +17,10 @@ async def main():
         root = Path(tmp)
         repo = root / "repo"
         repo.mkdir()
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        await asyncio.to_thread(subprocess.run, ["git", "init", "-q", str(repo)], check=True)
         (repo / "sample.txt").write_text("before\n", encoding="utf8")
-        subprocess.run(["git", "-C", str(repo), "add", "sample.txt"], check=True)
-        subprocess.run(
+        await asyncio.to_thread(subprocess.run, ["git", "-C", str(repo), "add", "sample.txt"], check=True)
+        await asyncio.to_thread(subprocess.run,
             [
                 "git",
                 "-C",

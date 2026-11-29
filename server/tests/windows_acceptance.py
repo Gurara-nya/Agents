@@ -2,18 +2,17 @@
 
 import asyncio
 import json
-from pathlib import Path
 import secrets
 import subprocess
 import tempfile
 import time
 import zipfile
+from pathlib import Path
 
 from aiohttp import ClientSession
-
 from live_windows import scenario
-from room_server.win_process import logon_environment
 from room_server.native import Agy, Codex
+from room_server.win_process import logon_environment
 
 
 async def wait_for(call, room, predicate, timeout=220):
@@ -35,13 +34,13 @@ async def main():
         root = Path(tmp)
         repo = root / "repo"
         repo.mkdir()
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        await asyncio.to_thread(subprocess.run, ["git", "init", "-q", str(repo)], check=True)
         (repo / "sample.txt").write_text("before\n", encoding="utf8")
         for args in (
             ["add", "sample.txt"],
             ["-c", "user.name=Agents QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "fixture"],
         ):
-            subprocess.run(["git", "-C", str(repo), *args], check=True)
+            await asyncio.to_thread(subprocess.run, ["git", "-C", str(repo), *args], check=True)
         with zipfile.ZipFile(release) as z:
             z.extractall(root / "app")
         exe = root / "app" / "AgentsHost" / "AgentsHost.exe"
@@ -49,8 +48,8 @@ async def main():
 
         async def start_host():
             receipt.unlink(missing_ok=True)
-            p = subprocess.Popen(
-                [
+            p = await asyncio.create_subprocess_exec(
+                *[
                     str(exe),
                     "serve",
                     "--no-tray",
@@ -68,11 +67,11 @@ async def main():
                 if receipt.exists() and len(receipt.read_text().split()) == 2:
                     port, code = receipt.read_text().split()
                     return p, f"http://127.0.0.1:{port}/api/v1/", code
-                if p.poll() is not None:
+                if p.returncode is not None:
                     raise RuntimeError(f"Packaged host stopped ({p.returncode})")
                 await asyncio.sleep(0.1)
             p.terminate()
-            p.wait(10)
+            await asyncio.wait_for(p.wait(), 10)
             raise TimeoutError("Packaged host did not start")
 
         host, base, code = await start_host()
@@ -144,7 +143,7 @@ async def main():
                 assert len(public) == 1 and private not in public[0]["body"]
                 print("PASS discover, handover, exact ID and selective quote", flush=True)
                 host.terminate()
-                host.wait(12)
+                await asyncio.wait_for(host.wait(), 12)
                 host, base, _ = await start_host()
                 assert (await call("GET", "rooms/" + transfer))["room"]["sessions"]["sol"] == sid
                 await call(
@@ -314,9 +313,9 @@ async def main():
                 )
 
         finally:
-            if host.poll() is None:
+            if host.returncode is None:
                 host.terminate()
-                host.wait(10)
+                await asyncio.wait_for(host.wait(), 10)
 
 
 if __name__ == "__main__":

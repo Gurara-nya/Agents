@@ -1,12 +1,14 @@
 """Paired-device routes for collaborative work and host-managed platform services."""
 
 import json
+
 from aiohttp import web
+
+from .automations import Automations
 from .file_store import ApiError
 from .host_insights import Insights
-from .room_history import RoomHistory
-from .automations import Automations
 from .models import utc_now_iso
+from .room_history import RoomHistory
 
 
 def response(value):
@@ -114,6 +116,8 @@ class CollaborationAPI:
         if len(sub) == 3 and sub[0] == "suggestions" and sub[2] == "review" and verb == "POST":
             return response(self.automations.reviewed(room, sub[1]))
         if len(sub) == 3 and sub[0] == "attention" and sub[2] == "ack" and verb == "POST":
+            if any(i["id"] == sub[1] and i.get("blocking") for i in self.insights.attention(room)["items"]):
+                raise ApiError(409, "blocking_attention_item", "请先裁决此运行待办")
             if any(
                 i["id"] == sub[1]
                 and (i["kind"] in ("approval", "question") or i.get("source") in ("plan", "memoryProposal"))

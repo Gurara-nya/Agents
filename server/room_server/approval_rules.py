@@ -5,6 +5,7 @@ import ntpath
 import re
 import shlex
 from pathlib import Path
+
 from .file_store import ApiError
 from .storage import new_id
 
@@ -30,7 +31,7 @@ READ_TOOLS = {
 SHELL_META = re.compile(r"[;&|<>\x00-\x1f\`$%!*?{}\[\]]")
 
 
-def room_tool(p):
+def room_tool(p, allowed=READ_TOOLS):
     if p.get("kind") in ("execute", "edit", "delete", "move"):
         return None
     name = p.get("name")
@@ -39,10 +40,10 @@ def room_tool(p):
     for prefix in ("mcp__roundtable__", "mcp_roundtable_", "roundtable.", "roundtable/", "roundtable:"):
         if name.startswith(prefix):
             tool = name[len(prefix) :]
-            return tool if tool in READ_TOOLS else None
+            return tool if tool in allowed else None
     server = p.get("server") or p.get("serverName")
     tool = name
-    return tool if server == "roundtable" and isinstance(tool, str) and tool in READ_TOOLS else None
+    return tool if server == "roundtable" and isinstance(tool, str) and tool in allowed else None
 
 
 def argv(command):
@@ -184,13 +185,20 @@ def inspect_request(action, p, workspace):
     }
 
 
+GUARDS={
+    "protected_write":"拒绝工作目录越界、向项目外写入及修改 .git 内部文件。",
+    "force_push":"拒绝强制 Git 推送（包括强制更新 refspec）。",
+    "protected_git":"拒绝通过删除命令移除 .git 元数据。",
+}
+
+
 class ApprovalRules:
     def __init__(self, store):
         self.s = store
 
     def get(self, room, member):
         obj = self.s.obj("approvalRules", room, member, {"revision": 1, "rules": []})
-        return {**obj, "roomId": room, "memberId": member, "etag": f'"rules-{obj["revision"]}"'}
+        return {**obj,"guards":[{"id":k,"text":v} for k,v in GUARDS.items()], "roomId": room, "memberId": member, "etag": f'"rules-{obj["revision"]}"'}
 
     def put(self, room, member, rules, tag):
         if not isinstance(rules, list) or len(rules) > 128:
@@ -209,9 +217,7 @@ class ApprovalRules:
                 kind == "commandPrefix"
                 and proposed_prefix({"proposedExecpolicyAmendment": r.get("prefix")})
                 and "glob" not in r
-            ):
-                pass
-            elif (
+            ) or (
                 kind == "pathGlob"
                 and isinstance(r.get("glob"), str)
                 and 0 < len(r["glob"]) <= 250

@@ -1,9 +1,10 @@
 # 指挥者 · 规格与参考实现
 
-本目录配合仓库根目录的 [ORCHESTRATOR_DESIGN.md](../ORCHESTRATOR_DESIGN.md) 使用。目前这里的内容都还没接进宿主和客户端；后端接入时，以本目录为准。
+本目录配合仓库根目录的 [ORCHESTRATOR_DESIGN.md](../ORCHESTRATOR_DESIGN.md)（第三版定稿）与前后端冻结契约 [CONTRACT.md](CONTRACT.md) 使用。
 
 | 文件 | 内容 |
 | --- | --- |
+| `CONTRACT.md` | **Host 0.9 / Client 0.4.0 前后端冻结契约**（REST/WS/SQLite/Worktree/MCP 全定义） |
 | `plan.schema.json` | 工作安排的 JSON Schema，可直接作为 Codex `turn/start` 的 `outputSchema` |
 | `tools.json` | 指挥者和成员的 MCP 工具定义，并标明每个工具在第几期上线 |
 | `prompts/conductor.md` | 指挥者的系统指令 |

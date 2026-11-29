@@ -15,11 +15,11 @@ class MemberDirectory:
     def __init__(self, store, seeds):
         self.s = store
         sql = store.sql
+        from .base_tables import PROFILE
+
+        sql.execute(PROFILE)
         sql.executescript("""
-        CREATE TABLE IF NOT EXISTS member_profiles(
-            id TEXT PRIMARY KEY,name TEXT NOT NULL,vendor TEXT NOT NULL,model TEXT NOT NULL,
-            description TEXT NOT NULL DEFAULT '',instructions TEXT NOT NULL DEFAULT '',color TEXT,
-            builtin INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0,version INTEGER NOT NULL DEFAULT 1);
+
         CREATE TABLE IF NOT EXISTS member_workspaces(
             room TEXT NOT NULL REFERENCES rooms(id),member TEXT NOT NULL REFERENCES member_profiles(id),
             project TEXT REFERENCES projects(id),subdir TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 1,
@@ -40,7 +40,7 @@ class MemberDirectory:
         return [
             r[0]
             for r in self.s.sql.execute(
-                "SELECT id FROM member_profiles WHERE id!='scribe' AND (archived=0 OR ?) ORDER BY rowid",
+                "SELECT id FROM member_profiles WHERE id!='scribe' AND NOT (builtin AND id IN ('orchestrator','@orchestrator')) AND (archived=0 OR ?) ORDER BY rowid",
                 (include_archived,),
             )
         ]
@@ -49,23 +49,24 @@ class MemberDirectory:
         r = self.s.sql.execute("SELECT * FROM member_profiles WHERE id=?", (mid,)).fetchone()
         if not r:
             raise ApiError(404, "member_not_found", "没有这个成员")
-        return dict(
-            id=r["id"],
-            name=r["name"],
-            vendor=r["vendor"],
-            model=r["model"],
-            description=r["description"],
-            instructions=r["instructions"],
-            color=r["color"],
-            builtin=bool(r["builtin"]),
-            archived=bool(r["archived"]),
-            revision=r["version"],
-            etag=f'"profile-{r["version"]}"',
-        )
+        return {
+            "id": r["id"],
+            "name": r["name"],
+            "aliases": json.loads(r["aliases"]),
+            "vendor": r["vendor"],
+            "model": r["model"],
+            "description": r["description"],
+            "instructions": r["instructions"],
+            "color": r["color"],
+            "builtin": bool(r["builtin"]),
+            "archived": bool(r["archived"]),
+            "revision": r["version"],
+            "etag": f'"profile-{r["version"]}"',
+        }
 
     def eligible(self, mid):
         p = self.profile(mid)
-        if mid == "scribe" or p["archived"]:
+        if mid == "scribe" or (p["builtin"] and mid in ("orchestrator", "@orchestrator")) or p["archived"]:
             raise ApiError(409, "member_unavailable", "请选择可参会成员")
         return p
 
@@ -76,7 +77,7 @@ class MemberDirectory:
 
     @staticmethod
     def _fields(data, creating):
-        allowed = {"name", "model", "description", "instructions", "color"} | (
+        allowed = {"name", "model", "description", "instructions", "color", "aliases"} | (
             {"id", "vendor"} if creating else {"archived"}
         )
         if not isinstance(data, dict) or not data or set(data) - allowed:
@@ -96,6 +97,18 @@ class MemberDirectory:
             if k in ("name", "model") and ("\n" in v or "\r" in v):
                 raise ApiError(400, "invalid_profile", "名称与模型须为单行", field=k)
             out[k] = v.strip()
+        if "aliases" in data:
+            values = data["aliases"]
+            if (
+                not isinstance(values, list)
+                or len(values) > 16
+                or any(not isinstance(v, str) or not 1 <= len(v.strip()) <= 40 for v in values)
+            ):
+                raise ApiError(400, "invalid_profile", "别名最多 16 条，每条 1–40 个字符")
+            unique={}
+            for alias in values:
+                unique.setdefault("".join(alias.casefold().split()),alias.strip())
+            out["aliases"]=json.dumps(list(unique.values()),ensure_ascii=False)
         if "color" in data:
             v = data["color"]
             if v is not None and (not isinstance(v, str) or not re.fullmatch("#[0-9a-fA-F]{6}", v)):
@@ -114,21 +127,36 @@ class MemberDirectory:
         if sent != current:
             raise ApiError(412, "revision_conflict", "配置已变化，请重新读取", etag=current)
 
+    def check_aliases(self,mid,fields):
+        if not {"name","aliases"}.intersection(fields):
+            return
+        def normalized(value):
+            return "".join(value.casefold().split())
+        aliases=json.loads(fields.get("aliases","[]"))
+        for row in self.s.sql.execute("SELECT id,name,aliases FROM member_profiles WHERE id<>? ORDER BY id",(mid,)):
+            others={normalized(v) for v in json.loads(row["aliases"])}
+            for alias in aliases:
+                if normalized(alias) in others or normalized(alias)==normalized(row["name"]):
+                    raise ApiError(409,"alias_conflict","别名与其他成员冲突",alias=alias,memberId=row["id"])
+            if "name" in fields and normalized(fields["name"]) in others:
+                raise ApiError(409,"alias_conflict","名称与其他成员别名冲突",alias=fields["name"],memberId=row["id"])
+
     def create(self, data):
         fields = self._fields(data, True)
         mid = data.get("id") if "id" in data else new_id("member")
         if (
             not isinstance(mid, str)
             or not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", mid)
-            or mid in ("user", "system", "all", "host", "scribe")
+            or mid in ("user", "system", "all", "host", "scribe", "orchestrator")
         ):
             raise ApiError(400, "invalid_member_id", "成员 ID 应为小写字母开头的稳定标识")
         if not (data.get("vendor") in ("openai","google") or isinstance(data.get("vendor"),str) and data["vendor"].startswith("acp:") and self.s.obj("acpProfile","",data["vendor"][4:],{}).get("enabled")) or not all(k in fields for k in ("name", "model")):
             raise ApiError(400, "invalid_profile", "请指定名称、运行时和模型")
         if self.s.sql.execute("SELECT 1 FROM member_profiles WHERE id=?", (mid,)).fetchone():
             raise ApiError(409, "member_exists", "该成员 ID 已存在")
+        self.check_aliases(mid,fields)
         self.s.sql.execute(
-            "INSERT INTO member_profiles(id,name,vendor,model,description,instructions,color) VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO member_profiles(id,name,vendor,model,description,instructions,color,aliases) VALUES(?,?,?,?,?,?,?,?)",
             (
                 mid,
                 fields["name"],
@@ -137,11 +165,12 @@ class MemberDirectory:
                 fields.get("description", ""),
                 fields.get("instructions", ""),
                 fields.get("color"),
+                fields.get("aliases", "[]"),
             ),
         )
         p = self.profile(mid)
         self.s.event(
-            "member.profile.updated", None, dict(memberId=mid, revision=p["revision"], archived=False,profile=self.summary(p))
+            "member.profile.updated", None, {"memberId": mid, "revision": p["revision"], "archived": False,"profile": self.summary(p)}
         )
         return p
 
@@ -149,13 +178,16 @@ class MemberDirectory:
         p = self.profile(mid)
         self.check_tag(tag, p["etag"])
         fields = self._fields(body, False)
-        if mid == "scribe" or (p["builtin"] and fields.get("archived")):
+        if mid == "scribe" or (
+            p["builtin"] and (mid in ("orchestrator", "@orchestrator") or fields.get("archived"))
+        ):
             raise ApiError(409, "system_member", "此系统成员操作不可用")
         if fields.get("archived"):
             rooms = [r.id for r in self.s.db.list_rooms() if mid in r.member_ids]
             if rooms:
                 raise ApiError(409, "member_in_use", "先将成员从使用中的圆桌移除", roomIds=rooms)
-        if fields and any(p[k] != v for k, v in fields.items()):
+        self.check_aliases(mid,fields)
+        if fields and any(p[k] != (json.loads(v) if k == "aliases" else v) for k, v in fields.items()):
             columns = ",".join(k + "=?" for k in fields)
             self.s.sql.execute(
                 "UPDATE member_profiles SET " + columns + ",version=version+1 WHERE id=?",
@@ -165,7 +197,7 @@ class MemberDirectory:
             self.s.event(
                 "member.profile.updated",
                 None,
-                dict(memberId=mid, revision=p["revision"], archived=p["archived"],profile=self.summary(p)),
+                {"memberId": mid, "revision": p["revision"], "archived": p["archived"],"profile": self.summary(p)},
             )
         return p
 
@@ -267,12 +299,12 @@ class MemberDirectory:
 
     def past(self, room, mid):
         return [
-            dict(
-                sessionId=r["native"],
-                model=r["model"],
-                workspace=json.loads(r["workspace"]),
-                endedAt=r["ended"],
-            )
+            {
+                "sessionId": r["native"],
+                "model": r["model"],
+                "workspace": json.loads(r["workspace"]),
+                "endedAt": r["ended"],
+            }
             for r in self.s.sql.execute(
                 "SELECT * FROM member_session_history WHERE room=? AND member=? ORDER BY seq DESC",
                 (room, mid),

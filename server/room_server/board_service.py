@@ -1,7 +1,6 @@
 """Tracking board service with project-shared Git status and optional read-only JSON mirror."""
 
 from __future__ import annotations
-from .errors import NotFound
 
 import asyncio
 import json
@@ -10,8 +9,16 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from .errors import NotFound
 from .hooks import HookBus, HookContext, HookEvent
-from .models import BoardItem, BoardItemStatus, BoardSnapshot, GitState, ProjectRecord, RoomRecord
+from .models import (
+    BoardItem,
+    BoardItemStatus,
+    BoardSnapshot,
+    GitState,
+    ProjectRecord,
+    RoomRecord,
+)
 from .storage import RoomDatabase, write_mirror
 
 
@@ -210,6 +217,7 @@ class BoardService:
             result = subprocess.run(
                 ["git", "-C", str(p), *args],
                 capture_output=True,
+                check=False,
                 encoding="utf8",
                 errors="replace",
                 timeout=5,

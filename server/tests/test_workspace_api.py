@@ -2,18 +2,17 @@ import asyncio
 import io
 import json
 import os
-from pathlib import Path
-import tempfile
 import re
+import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 from unittest.mock import patch
 
 from aiohttp import ClientSession
-from PIL import Image
 from dulwich.repo import Repo
 from jsonschema import Draft202012Validator
-
+from PIL import Image
 from room_server.contract import specification
 from room_server.http_api import create_default_server
 
@@ -339,7 +338,7 @@ class WorkspaceApi(unittest.IsolatedAsyncioTestCase):
         rel = '<Relationships><Relationship Id="r1" Target="{}"/></Relationships>'
         tests = {
             "a.md": (b"# Project", "markdown"),
-            "table.csv": ('"a,b",c\n1,2\n'.encode(), "table"),
+            "table.csv": (b'"a,b",c\n1,2\n', "table"),
             "icon.svg": (b'<svg xmlns="http://www.w3.org/2000/svg"></svg>', "code"),
             "a.png": (pix.getvalue(), "image"),
             "a.pdf": (pdf_fixture(), "pdf"),
@@ -442,9 +441,9 @@ class WorkspaceApi(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(p["text"], "original")
         self.check_schema("Attachment", a)
         _, r2, _ = await self.req("POST", self.proj + "/rooms", json={"name": "another"})
-        msg = dict(
-            clientMessageId="with-files", mode="group", body="", recipients=[], attachmentIds=[a["id"]]
-        )
+        msg = {
+            "clientMessageId": "with-files", "mode": "group", "body": "", "recipients": [], "attachmentIds": [a["id"]]
+        }
         self.assertEqual((await self.req("POST", "rooms/" + r2["id"] + "/messages", json=msg))[0], 404)
         with self.assertRaises(ValueError):
             await self.host.files.member_preview(self.rid, {"id": a["id"]})
@@ -461,15 +460,15 @@ class WorkspaceApi(unittest.IsolatedAsyncioTestCase):
                 "artifact",
                 self.rid,
                 "old",
-                dict(
-                    id="old", roomId=self.rid, kind="file", path="note.md", summary="SHA-256 " + a["sha256"]
-                ),
+                {
+                    "id": "old", "roomId": self.rid, "kind": "file", "path": "note.md", "summary": "SHA-256 " + a["sha256"]
+                },
             )
             self.host.s.save(
                 "artifact",
                 self.rid,
                 "patch",
-                dict(id="patch", roomId=self.rid, kind="patch", diff="+modified"),
+                {"id": "patch", "roomId": self.rid, "kind": "patch", "diff": "+modified"},
             )
         self.assertEqual((await self.req("GET", self.room + "/artifacts/old/preview"))[0], 412)
         self.assertEqual((await self.req("GET", self.room + "/artifacts/patch/preview"))[1]["kind"], "diff")
@@ -570,7 +569,7 @@ class WorkspaceApi(unittest.IsolatedAsyncioTestCase):
         if os.name == "nt":
             import subprocess
 
-            subprocess.run(
+            await asyncio.to_thread(subprocess.run,
                 ["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(external)],
                 capture_output=True,
                 check=True,

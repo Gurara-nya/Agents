@@ -5,7 +5,7 @@
   "description": "指挥者把你的一段话编译成的工作安排。为便于用作模型的结构化输出约束，所有字段都必填，可选的值用 null 表示，且不允许额外字段。语义检查（负责人是否在名单里、依赖是否成环、锁定路径是否存在）见 reference/plan.py。",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "source", "goal", "deliverables", "doneWhen", "roles", "tasks", "channels", "cycle", "reports", "checkpoints", "supervision", "budget", "locks", "assumptions", "questions"],
+  "required": ["version", "source", "goal", "deliverables", "doneWhen", "roles", "tasks", "channels", "cycle", "reports", "checkpoints", "supervision", "budget", "worktreeMode", "readOnlyObserve", "proposedCheckCommands", "templateId", "locks", "assumptions", "questions"],
   "properties": {
     "version": {"type": "integer", "minimum": 1, "description": "每次修改加 1"},
     "source": {"type": "string", "description": "你的原话，原样保留"},
@@ -43,7 +43,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "title", "owner", "kind", "dependsOn", "access", "workspace", "computerUse", "inCycle", "instruction", "addedBy"],
+        "required": ["id", "title", "owner", "kind", "dependsOn", "access", "workspace", "worktree", "acceptanceCheckId", "computerUse", "inCycle", "instruction", "addedBy"],
         "properties": {
           "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
           "title": {"type": "string"},
@@ -52,6 +52,8 @@
           "dependsOn": {"type": "array", "items": {"type": "string"}, "description": "同一轮内的前置任务"},
           "access": {"enum": ["read-only", "write"]},
           "workspace": {"type": ["string", "null"], "description": "写入的子目录；null 表示项目根目录"},
+          "worktree": {"enum": ["inherit", "isolated", "shared"], "description": "隔离策略：默认 inherit 继承顶层 worktreeMode"},
+          "acceptanceCheckId": {"type": ["string", "null"], "description": "引用 proposedCheckCommands 的 id"},
           "computerUse": {"type": "boolean", "description": "是否需要操作桌面；同一时间只允许一个"},
           "inCycle": {"type": "boolean", "description": "是否每轮迭代都要做"},
           "instruction": {"type": "string"},
@@ -139,6 +141,10 @@
         "maxParallel": {"type": "integer", "minimum": 1}
       }
     },
+    "worktreeMode": {"enum": ["auto", "always", "serialize"], "description": "Git 写隔离策略：auto（重叠或并发多 Run 时自动 Worktree 隔离）、always（始终隔离）、serialize（串行排队）"},
+    "readOnlyObserve": {"type": "boolean", "description": "是否只读观察运行（定时巡检默认 true，此时禁止 write 任务）"},
+    "proposedCheckCommands": {"type": "array", "items": {"type":"object","additionalProperties":false,"required":["id","label","argv","workspace"],"properties":{"id":{"type":"string","minLength":1},"label":{"type":"string","minLength":1},"argv":{"type":"array","minItems":1,"items":{"type":"string","minLength":1}},"workspace":{"type":["string","null"]}}}, "description": "模型在安排卡建议的检查命令列表（仅提议，须经用户在设备确认后才写入宿主授权表）"},
+    "templateId": {"type": ["string", "null"], "description": "派生自常用安排模板时的模板 ID"},
     "locks": {
       "type": "array",
       "items": {"type": "string"},

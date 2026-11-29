@@ -1,6 +1,6 @@
 """Versioned reliability/agent interaction extensions to the v1 contract."""
 
-from .contract import S, NS, I, NI, B, ANY, arr, obj, enum, nullable, param, ref
+from .contract import ANY, NI, NS, B, I, S, arr, enum, nullable, obj, param, ref
 
 
 def types(s):
@@ -16,12 +16,13 @@ def types(s):
         "additionalProperties": False,
     }
     s["ApprovalRules"] = obj(
-        "roomId memberId etag revision rules",
+        "roomId memberId etag revision rules guards",
         roomId=S,
         memberId=S,
         etag=S,
         revision=I,
         rules=arr(ref("ApprovalRule")),
+        guards=arr(obj("id text",id=S,text=S)),
     )
     s["Approval"]["properties"].update(risk=arr(S), suggestedRule=nullable(ref("ApprovalRule")), compact=B)
     s["Approval"]["properties"]["options"]["items"]["properties"]["prefix"] = arr(S)
@@ -37,18 +38,18 @@ def types(s):
             {
                 "type": "object",
                 "required": ["id", "type", "question", "required"],
-                "properties": dict(
-                    id=S,
-                    type=S,
-                    question=S,
-                    required=B,
-                    header=S,
-                    isSecret=B,
-                    isOther=B,
-                    options=arr(ANY),
-                    enum=arr({}),
-                    url=S,
-                ),
+                "properties": {
+                    "id": S,
+                    "type": S,
+                    "question": S,
+                    "required": B,
+                    "header": S,
+                    "isSecret": B,
+                    "isOther": B,
+                    "options": arr(ANY),
+                    "enum": arr({}),
+                    "url": S,
+                },
             }
         ),
         state=enum("pending", "answered", "cancelled", "expired"),

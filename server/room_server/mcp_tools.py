@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
-from .collaboration_tools import register as register_collaboration_tools
-from .write_receipts import WriteReceipts
-from .version import HOST_VERSION
 from .board_service import BoardService
+from .collaboration_tools import register as register_collaboration_tools
 from .minutes_service import MinutesService
 from .models import BoardItemStatus, MinuteKind
 from .storage import RoomDatabase
 from .tool_activity import clean
+from .version import HOST_VERSION
+from .write_receipts import WriteReceipts
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 
@@ -203,7 +204,13 @@ class McpRouter:
         - `server/discover` returns JSON-RPC -32601 (never HTTP 500).
         - Notifications (no `id`) return HTTP 202 with empty body.
         """
-        identity = self._authenticate(authorization)
+        engine = getattr(self.scheduler, "orchestrator", None)
+        scope = engine.conductor.identity(authorization) if engine else None
+        identity = (scope["room"], scope["member"]) if scope else self._authenticate(authorization)
+        if not scope and identity and engine and self.scheduler.active.get(identity):
+            active = self.scheduler.active[identity]
+            if engine.linked(identity[0], active["reply"]):
+                identity = None
         if identity is None:
             return 401, {"error": "Unauthorized: invalid or missing Bearer member token"}
         room_id, member_id = identity
@@ -234,42 +241,59 @@ class McpRouter:
                 },
             }
 
+        from .orchestrator.conductor import allowed
+
         if method == "tools/list":
-            return 200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS_CATALOG}}
+            return 200, {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"tools": allowed(scope["role"]) if scope else TOOLS_CATALOG},
+            }
 
         if method == "tools/call":
             tool_name = params.get("name")
             arguments = params.get("arguments") or {}
             try:
                 if not isinstance(arguments, dict):
-                    raise ValueError("arguments 必须是对象")
+                    raise TypeError("arguments 必须是对象")
 
                 async def execute():
                     return await self._dispatch_tool(
                         tool_name=str(tool_name), args=arguments, room_id=room_id, member_id=member_id
                     )
 
+                if scope:
+                    original = execute
+
+                    async def execute():
+                        return await engine.conductor.call(scope, tool_name, arguments, original)
+
                 row = self.scheduler.active.get((room_id, member_id)) if self.scheduler else None
                 meta = params.get("_meta") or {}
                 native = meta.get("toolCallId") if isinstance(meta, dict) else None
-                if tool_name in (
-                    "board_upsert_item",
-                    "board_set_focus",
-                    "minutes_append",
-                    "artifact_publish",
-                    "send_message",
-                    "discussion_signal",
-                    "task_create",
-                    "task_claim",
-                    "task_update",
-                    "plan_submit",
-                    "review_comment",
-                    "handoff",
-                ) and (row or native):
+                if (
+                    scope
+                    or tool_name
+                    in (
+                        "board_upsert_item",
+                        "board_set_focus",
+                        "minutes_append",
+                        "artifact_publish",
+                        "send_message",
+                        "discussion_signal",
+                        "task_create",
+                        "task_claim",
+                        "task_update",
+                        "plan_submit",
+                        "review_comment",
+                        "handoff",
+                    )
+                    and (row or native)
+                ):
                     result_obj = await self.receipts.call(
                         room_id,
                         member_id,
-                        row["reply"] if row else None,
+                        (scope.get("turn") or scope["token"]) if scope else (row["reply"] if row else None),
                         tool_name,
                         arguments,
                         native,
@@ -287,6 +311,7 @@ class McpRouter:
                     },
                 }
             except Exception as exc:
+                logging.getLogger(__name__).debug("Roundtable tool request failed", exc_info=True)
                 return 200, {
                     "jsonrpc": "2.0",
                     "id": req_id,
@@ -338,10 +363,10 @@ class McpRouter:
     async def _execute_tool(self, tool_name, args, room_id, member_id):
         if tool_name == "workspace_get" and self.scheduler:
             r = self.db.get_room(room_id)
-            return dict(
-                workspace=self.scheduler.f.workspace(room_id, member_id),
-                members=[dict(id=m, name=self.scheduler.s.profiles.profile(m)["name"]) for m in r.member_ids],
-            )
+            return {
+                "workspace": self.scheduler.f.workspace(room_id, member_id),
+                "members": [{"id": m, "name": self.scheduler.s.profiles.profile(m)["name"]} for m in r.member_ids],
+            }
         if self.scheduler and tool_name in (
             "task_create",
             "task_claim",

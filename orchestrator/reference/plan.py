@@ -18,10 +18,12 @@ import copy
 
 TASK_KINDS = {"read", "design", "implement", "test", "review", "report", "other"}
 ACCESS = {"read-only", "write"}
+WORKTREE_MODES = {"auto", "always", "serialize"}
+TASK_WORKTREE = {"inherit", "isolated", "shared"}
 DONE_KINDS = {"testsPass", "approvedBy", "userApproves", "custom"}
 REPORT_FORMATS = {"testReport", "summary", "review"}
 KEYED = ("tasks", "channels")
-LISTS = ("deliverables", "doneWhen", "roles", "reports", "checkpoints", "assumptions", "questions")
+LISTS = ("deliverables", "doneWhen", "roles", "reports", "checkpoints", "assumptions", "questions", "proposedCheckCommands")
 
 
 class PlanError(ValueError):
@@ -40,9 +42,27 @@ def validate(plan, roster):
     """返回问题列表，空列表表示合法。roster 是可用成员 ID 的集合或字典。"""
     problems = []
     roster = set(roster)
+    checks = plan.get("proposedCheckCommands", [])
+    ids = set()
+    for check in checks:
+        if not isinstance(check, dict) or not isinstance(check.get("id"), str) or not check["id"] or check["id"] in ids:
+            problems.append("验证命令需要唯一 id")
+            continue
+        ids.add(check["id"])
+        if not check.get("label") or not isinstance(check.get("argv"), list) or not check["argv"] or not all(isinstance(a,str) and a for a in check["argv"]):
+            problems.append("验证命令需要 label 和 argv")
+    for task in plan.get("tasks", []):
+        if "acceptanceCommand" in task or "acceptanceCheckId" not in task:
+            problems.append("新安排须使用 acceptanceCheckId")
+        if task.get("acceptanceCheckId") is not None and task["acceptanceCheckId"] not in ids:
+            problems.append("任务引用未知验证命令")
     tasks = index(plan, "tasks")
     if len(tasks) != len(plan.get("tasks") or []):
         problems.append("任务 ID 有重复")
+    wt_mode = plan.get("worktreeMode", "auto")
+    if wt_mode not in WORKTREE_MODES:
+        problems.append(f"worktreeMode 无效：{wt_mode}")
+    observe_only = bool(plan.get("readOnlyObserve", False))
     for tid, t in tasks.items():
         if "." in tid:
             problems.append(f"任务 ID {tid} 不能含“.”")
@@ -52,6 +72,10 @@ def validate(plan, roster):
             problems.append(f"任务 {tid} 的类型 {t.get('kind')} 无效")
         if t.get("access") not in ACCESS:
             problems.append(f"任务 {tid} 的权限 {t.get('access')} 无效")
+        if observe_only and t.get("access") == "write":
+            problems.append(f"只读观察模式下任务 {tid} 不允许 write 权限")
+        if t.get("worktree", "inherit") not in TASK_WORKTREE:
+            problems.append(f"任务 {tid} 的 worktree 策略无效")
         for dep in t.get("dependsOn") or []:
             if dep not in tasks:
                 problems.append(f"任务 {tid} 依赖的 {dep} 不存在")

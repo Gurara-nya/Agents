@@ -3,8 +3,8 @@
 import sqlite3
 import time
 import uuid
-from pathlib import Path
 from contextlib import closing
+from pathlib import Path
 
 TYPED = {"approval": "approvals", "artifact": "artifacts", "member": "member_states"}
 CONTROL = {"cancel", "depth"}
@@ -96,7 +96,24 @@ def collaboration_tables(conn):
     )
 
 
-MIGRATIONS = ((4, typed_state), (5, collaboration_tables))
+from .orchestrator.migration import install as orchestrator_tables
+
+
+def model_inheritance(conn):
+    from .base_tables import BINDINGS
+
+    conn.execute(BINDINGS)
+    if "model_source" not in {row[1] for row in conn.execute("PRAGMA table_info(host_bindings)")}:
+        conn.execute("ALTER TABLE host_bindings ADD COLUMN model_source TEXT NOT NULL DEFAULT 'profile' CHECK(model_source IN ('seat','profile'))")
+        conn.execute("""UPDATE host_bindings SET model_source='seat' WHERE NOT EXISTS(
+            SELECT 1 FROM member_profiles p WHERE p.id=host_bindings.member AND p.model=host_bindings.model)""")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS inherit_profile_model AFTER UPDATE OF model ON member_profiles
+        WHEN NEW.model<>OLD.model BEGIN
+          UPDATE host_bindings SET model=NEW.model,verified=0 WHERE member=NEW.id AND model_source='profile';
+        END""")
+
+
+MIGRATIONS = ((4, typed_state), (5, collaboration_tables), (6, orchestrator_tables), (7, model_inheritance))
 
 
 def migrate(conn, path, initial_backup=None):

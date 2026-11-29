@@ -55,7 +55,7 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
                 await update(
                     "process", progress("progress", "summary", "s", "公开摘要", "done", "已确认输入材料")
                 )
-                await update("tool", dict(id="tool-1", title="读取文件", kind="read", status="running"))
+                await update("tool", {"id": "tool-1", "title": "读取文件", "kind": "read", "status": "running"})
                 await update("process", progress("tools", "tool", "tool-1", text="line\n", append=True))
                 if "WAIT_FOR_TEST" in prompt:
                     await outer.gate.wait()
@@ -64,20 +64,20 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
                         "item/commandExecution/requestApproval",
                         {"itemId": "tool-1", "command": "git diff"},
                         [
-                            dict(id="ok", kind="allowOnce", label="允许"),
-                            dict(id="no", kind="rejectOnce", label="拒绝"),
+                            {"id": "ok", "kind": "allowOnce", "label": "允许"},
+                            {"id": "no", "kind": "rejectOnce", "label": "拒绝"},
                         ],
                     )
                 await update(
                     "tool",
-                    dict(
-                        id="tool-1",
-                        title="读取文件",
-                        kind="read",
-                        status="done",
-                        detail="public result",
-                        attributes={"exitCode": 0, "cwd": self.cwd},
-                    ),
+                    {
+                        "id": "tool-1",
+                        "title": "读取文件",
+                        "kind": "read",
+                        "status": "done",
+                        "detail": "public result",
+                        "attributes": {"exitCode": 0, "cwd": self.cwd},
+                    },
                 )
                 await update(
                     "process",
@@ -129,8 +129,8 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
         return await self.call(
             "POST",
             self.room + "/members",
-            dict(
-                profile={
+            {
+                "profile": {
                     "id": mid,
                     "name": "审阅员",
                     "vendor": "openai",
@@ -138,8 +138,8 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
                     "description": "接口复核",
                     "instructions": "USE_ROLE_SENTINEL",
                 },
-                workspace={"projectId": pid or self.pp[1], "relativePath": "sub"},
-            ),
+                "workspace": {"projectId": pid or self.pp[1], "relativePath": "sub"},
+            },
         )
 
     async def done(self, room=None):
@@ -274,13 +274,13 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
 
     async def test_custom_roster_defaults_and_archive(self):
         self.assertEqual((await self.call("GET", self.room + "/members"))[1]["members"], [])
-        code, bad = await self.call(
+        code, _bad = await self.call(
             "POST",
             self.room + "/members",
-            dict(
-                profile=dict(id="ghost", name="Ghost", vendor="google", model="x"),
-                workspace={"relativePath": "absent"},
-            ),
+            {
+                "profile": {"id": "ghost", "name": "Ghost", "vendor": "google", "model": "x"},
+                "workspace": {"relativePath": "absent"},
+            },
         )
         self.assertEqual(code, 404)
         self.assertEqual((await self.call("GET", "members/ghost"))[0], 404)
@@ -334,12 +334,12 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
         await self.call(
             "POST",
             self.room + "/messages",
-            dict(
-                clientMessageId="wait",
-                body="WAIT_FOR_TEST REQUEST_APPROVAL_FOR_TEST",
-                mode="direct",
-                recipients=["reader"],
-            ),
+            {
+                "clientMessageId": "wait",
+                "body": "WAIT_FOR_TEST REQUEST_APPROVAL_FOR_TEST",
+                "mode": "direct",
+                "recipients": ["reader"],
+            },
         )
         for _ in range(80):
             if self.prompts:
@@ -404,7 +404,7 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
         await self.call(
             "POST",
             self.room + "/messages",
-            dict(clientMessageId="go", body="go", mode="direct", recipients=["reader"]),
+            {"clientMessageId": "go", "body": "go", "mode": "direct", "recipients": ["reader"]},
         )
         snap = await self.done()
         reply = next(m for m in snap["messages"] if m["authorId"] == "reader")
@@ -442,7 +442,7 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
             self.h.s.change(
                 self.rid,
                 old["id"],
-                toolCalls=[dict(id="t", title="旧工具", kind="read", status="done", detail="old evidence")],
+                toolCalls=[{"id": "t", "title": "旧工具", "kind": "read", "status": "done", "detail": "old evidence"}],
             )
         legacy = (await self.call("GET", self.room + "/turns/" + old["id"] + "/process"))[1]
         self.assertEqual(legacy["availability"], "legacy")
@@ -490,13 +490,13 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("hidden-fixture", str(data))
         known = {}
         tool, patch_text = acp_tool(
-            dict(
-                toolCallId="t",
-                title="edit",
-                kind="edit",
-                status="in_progress",
-                content=[dict(type="diff", path="a", oldText="one\n", newText="two\n")],
-            ),
+            {
+                "toolCallId": "t",
+                "title": "edit",
+                "kind": "edit",
+                "status": "in_progress",
+                "content": [{"type": "diff", "path": "a", "oldText": "one\n", "newText": "two\n"}],
+            },
             known,
         )
         self.assertIsNone(patch_text)
@@ -542,21 +542,21 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
         c.request = request
 
         def frame(method, **p):
-            return dict(method=method, params=dict(threadId="s", turnId="t", **p))
+            return {"method": method, "params": dict(threadId="s", turnId="t", **p)}
 
         for f in [
-            frame("item/started", item=dict(type="agentMessage", id="a", phase="commentary")),
+            frame("item/started", item={"type": "agentMessage", "id": "a", "phase": "commentary"}),
             frame("item/agentMessage/delta", itemId="a", delta="checking"),
             frame(
                 "item/completed",
-                item=dict(type="agentMessage", id="a", phase="commentary", text="checking"),
+                item={"type": "agentMessage", "id": "a", "phase": "commentary", "text": "checking"},
             ),
             frame("item/reasoning/textDelta", itemId="r", delta="hidden-fixture"),
             frame("item/reasoning/summaryTextDelta", itemId="r", delta="public", summaryIndex=0),
             frame(
-                "item/completed", item=dict(type="agentMessage", id="b", phase="final_answer", text="final")
+                "item/completed", item={"type": "agentMessage", "id": "b", "phase": "final_answer", "text": "final"}
             ),
-            frame("turn/completed", turn=dict(id="t", status="completed")),
+            frame("turn/completed", turn={"id": "t", "status": "completed"}),
         ]:
             c.events.put_nowait(f)
         self.assertEqual(await c.run("prompt", sink, None), "final")
@@ -569,7 +569,7 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
         await self.call(
             "POST",
             self.room + "/messages",
-            dict(clientMessageId="one", body="go", mode="direct", recipients=["reader"]),
+            {"clientMessageId": "one", "body": "go", "mode": "direct", "recipients": ["reader"]},
         )
         snap = await self.done()
         original = snap["room"]["sessions"]["reader"]
@@ -598,7 +598,7 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
     async def test_trace_attempts_and_scribe_are_separate(self):
         await self.invite()
         await self.call(
-            "POST", self.room + "/minutes", dict(title="节点", bullets=["一个事实"], triggerScribe=True)
+            "POST", self.room + "/minutes", {"title": "节点", "bullets": ["一个事实"], "triggerScribe": True}
         )
         for _ in range(120):
             rows = (await self.call("GET", self.room + "/turns?memberId=scribe"))[1]["items"]
@@ -651,13 +651,13 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
         await self.call(
             "POST",
             self.room + "/messages",
-            dict(
-                clientMessageId="relay-custom",
-                mode="relay",
-                recipients=["one", "two"],
-                body="share",
-                relay={"handoffLimit": 2, "doneWhen": "汇总"},
-            ),
+            {
+                "clientMessageId": "relay-custom",
+                "mode": "relay",
+                "recipients": ["one", "two"],
+                "body": "share",
+                "relay": {"handoffLimit": 2, "doneWhen": "汇总"},
+            },
         )
         for _ in range(150):
             snap = (await self.call("GET", self.room))[1]

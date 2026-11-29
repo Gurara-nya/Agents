@@ -1,50 +1,49 @@
 """Loopback HTTP/WebSocket host. Device and native MCP credentials have distinct scopes."""
 
 from __future__ import annotations
-from .errors import NotFound
 
 import asyncio
 import hmac
+import json
 import logging
 import os
 import re
-import json
-import uuid
-from collections import defaultdict
-from urllib.parse import urlsplit
 import secrets
 import socket
 import time
+import uuid
+from collections import defaultdict
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from .version import HOST_VERSION
-from .board_service import BoardService
-from .fleet import Fleet, Conflict
-from .desktop_api import DesktopApi
-from .timeline_search import TimelineSearch
-from .message_events import LegacyMessages, event_mode
-from .file_api import FileApi, local_only, reveal_route
 from .autocomplete_api import AutocompleteApi
+from .board_service import BoardService
+from .collaboration_api import CollaborationAPI
+from .collaboration_service import Collaboration
+from .desktop_api import DesktopApi
+from .effects import Effects
+from .errors import NotFound
+from .file_api import FileApi, local_only, reveal_route
 from .file_store import ApiError, disk_error, number
-from .projects import discover
+from .fleet import Conflict, Fleet
 from .hooks import HookBus
 from .host_settings import HostSettings
-from .effects import Effects
-from .collaboration_service import Collaboration
-from .work_items import WorkItems
-from .collaboration_api import CollaborationAPI
-from .room_pages import minutes_page, approval_page, bounded_extras
 from .ledger import Ledger, digest
-from .member_api import MemberApi
 from .mcp_tools import McpRouter
+from .member_api import MemberApi
+from .message_events import LegacyMessages, event_mode
 from .minutes_service import MinutesService
 from .models import utc_now_iso
+from .projects import discover
+from .room_pages import approval_page, bounded_extras, minutes_page
 from .scheduler import Scheduler
 from .storage import RoomDatabase
 from .table_routes import TableRoutes
-
+from .timeline_search import TimelineSearch
+from .version import HOST_VERSION
+from .work_items import WorkItems
 
 REQUEST_ID = web.RequestKey("request_id", str) if hasattr(web, "RequestKey") else "request_id"
 CORS_ORIGIN = web.RequestKey("cors", str) if hasattr(web, "RequestKey") else "cors"
@@ -99,6 +98,10 @@ class RoomHttpServer(TableRoutes):
         self.collab = self.q.collab = Collaboration(self)
         self.steer_locks = defaultdict(asyncio.Lock)
         self.collaboration_api = CollaborationAPI(self)
+        from .orchestrator.api import OrchestratorAPI
+
+        self.orchestrator = OrchestratorAPI(self)
+        self.q.orchestrator = self.orchestrator.e
         self.member_api = MemberApi(self)
         self.desktop_api = DesktopApi(self)
         self.autocomplete = AutocompleteApi(self.s)
@@ -159,6 +162,7 @@ class RoomHttpServer(TableRoutes):
             await asyncio.sleep(30)
             await self.f.reap_idle(self.settings.get()["idleMinutes"] * 60)
             self.collaboration_api.automations.tick()
+            self.orchestrator.e.tick()
             self.settings.prune(self.q.trace)
             self.s.sql.execute("PRAGMA wal_checkpoint(PASSIVE)")
             self.f.native.refresh_desktop_registrations()
@@ -172,6 +176,7 @@ class RoomHttpServer(TableRoutes):
     async def stop(self):
         self.db.event_listener = None
         self.wake_streams()
+        await self.orchestrator.e.conductor.close()
         await self.autocomplete.close()
         await self.search.close()
         await self.f.native.close()
@@ -225,7 +230,7 @@ class RoomHttpServer(TableRoutes):
         if status == 416 and details and "size" in details:
             headers["Content-Range"] = f"bytes */{details['size']}"
         return web.json_response(
-            dict(error=message, code=code, requestId=req[REQUEST_ID], details=details or {}),
+            {"error": message, "code": code, "requestId": req[REQUEST_ID], "details": details or {}},
             status=status,
             headers=headers,
         )
@@ -271,13 +276,13 @@ class RoomHttpServer(TableRoutes):
             parts = req.path[len("/api/v1/") :].strip("/").split("/")
             if parts == ["health"] and req.method == "GET":
                 return web.json_response(
-                    dict(
-                        protocol=1,
-                        appId="agents-host",
-                        name=socket.gethostname(),
-                        version=HOST_VERSION,
-                        runtimes=["Codex App Server", "Agy ACP"],
-                    )
+                    {
+                        "protocol": 1,
+                        "appId": "agents-host",
+                        "name": socket.gethostname(),
+                        "version": HOST_VERSION,
+                        "runtimes": ["Codex App Server", "Agy ACP"],
+                    }
                 )
             if len(parts) == 2 and parts[0] == "views":
                 return await self.files.view(req, parts[1])
@@ -296,7 +301,7 @@ class RoomHttpServer(TableRoutes):
                         (device, str(body.get("deviceName", "Windows")), utc_now_iso()),
                     )
                 self.pair_code = None
-                return web.json_response(dict(deviceId=device[:12], deviceToken=secret))
+                return web.json_response({"deviceId": device[:12], "deviceToken": secret})
             auth = req.headers.get("Authorization", "")
             device = digest(auth[7:]) if auth.startswith("Bearer ") else ""
             if parts == ["stream"] and req.method == "GET" and req.query.get("ticket"):
@@ -323,9 +328,12 @@ class RoomHttpServer(TableRoutes):
                 and parts[4] == "approval-rules"
                 and req.method == "PUT"
             ):
-                self.q.participant(parts[1], parts[3], True)
+                self.approval_seat(parts[1], parts[3])
                 out = self.q.rules.put(parts[1], parts[3], body.get("rules"), req.headers.get("If-Match"))
                 return web.json_response(out, headers={"ETag": out["etag"]})
+            orchestrated = self.orchestrator.dispatch(req, parts, body)
+            if orchestrated is not None:
+                return orchestrated
             extra = await self.collaboration_api.dispatch(req, parts, body)
             if extra is not None:
                 return extra
@@ -343,7 +351,7 @@ class RoomHttpServer(TableRoutes):
         except NotFound as e:
             return self.error(req, 404, "not_found", str(e))
         except KeyError:
-            logging.exception("Unexpected host lookup failure, requestId=%s", req[REQUEST_ID])
+            logging.getLogger(__name__).exception("Unexpected host lookup failure, requestId=%s", req[REQUEST_ID])
             return self.error(req, 500, "internal_error", "宿主内部错误，请使用 requestId 核对日志")
         except (TypeError, ValueError, UnicodeError) as e:
             return self.error(req, 400, "invalid_request", str(e))
@@ -367,7 +375,7 @@ class RoomHttpServer(TableRoutes):
             error = disk_error(e)
             return self.error(req, error.status, error.code, str(error), error.details)
         except Exception as e:
-            logging.exception("Host request failed: %s", req.method)
+            logging.getLogger(__name__).exception("Host request failed: %s", req.method)
             return self.error(req, 502, "runtime_error", str(e) or type(e).__name__)
 
     def projects(self, device):
@@ -388,6 +396,13 @@ class RoomHttpServer(TableRoutes):
             ids = self.s.profiles.ids(include_archived)
         return [self.q.member(room, m) for m in ids]
 
+    def approval_seat(self, room, member):
+        if not self.db.get_room(room):
+            raise ApiError(404, "not_found", "圆桌不存在")
+        if member in ("orchestrator", "@orchestrator") and self.s.profiles.profile(member)["builtin"]:
+            return
+        self.q.participant(room, member, True)
+
     def snapshot(self, room, device, query):
         shape = query.get("shape", "v1")
         if shape not in ("v1", "v2"):
@@ -401,6 +416,9 @@ class RoomHttpServer(TableRoutes):
                 "approvals": self.s.objects("approval", room),
             }
         )
+        if shape == "v2":
+            page = self.orchestrator.e.page(room, "active", 10)
+            extras.update(activeRuns=page["runs"], runsNextBefore=page["nextBefore"])
         return dict(
             room=self.s.room(room, device),
             cursor=self.s.cursor(),
@@ -417,17 +435,17 @@ class RoomHttpServer(TableRoutes):
 
     async def route(self, method, path, query, body, device):
         if path == ["bootstrap"] and method == "GET":
-            return dict(
-                cursor=self.s.cursor(),
-                projects=self.projects(device),
-                members=self.members(),
-                approvals=[
+            return {
+                "cursor": self.s.cursor(),
+                "projects": self.projects(device),
+                "members": self.members(),
+                "approvals": [
                     a
                     for r in self.db.list_rooms()
                     for a in self.s.objects("approval", r.id)
                     if not a.get("resolvedOptionId")
                 ],
-            )
+            }
         if path == ["members"] and method == "GET":
             return {"members": self.members(query.get("roomId"), query.get("includeArchived") == "true")}
         if path == ["projects"] and method == "GET":
@@ -463,14 +481,14 @@ class RoomHttpServer(TableRoutes):
             floor = self.s.sql.execute("SELECT min(seq) FROM events").fetchone()[0] or 0
             head = self.s.cursor()
             if cursor > head or cursor < self.s.replay_epoch or floor and cursor < floor - 1:
-                return dict(events=[dict(type="resync", seq=head)], nextCursor=head, hasMore=False)
+                return {"events": [{"type": "resync", "seq": head}], "nextCursor": head, "hasMore": False}
             data = self.db.list_events_since(cursor, limit + 1)
             events = data[:limit]
             if legacy:
                 events = [legacy.frame(e) for e in events]
-            return dict(
-                events=events, nextCursor=events[-1]["seq"] if events else cursor, hasMore=len(data) > limit
-            )
+            return {
+                "events": events, "nextCursor": events[-1]["seq"] if events else cursor, "hasMore": len(data) > limit
+            }
         if path == ["device"] and method == "GET":
             return {"deviceId": device[:12]}
         if path == ["device"] and method == "DELETE":
@@ -559,7 +577,7 @@ class RoomHttpServer(TableRoutes):
                     ]
                 }
             if len(sub) == 3 and sub[0] == "members" and sub[2] == "approval-rules" and method == "GET":
-                self.q.participant(room, sub[1], True)
+                self.approval_seat(room, sub[1])
                 out = self.q.rules.get(room, sub[1])
                 return web.json_response(out, headers={"ETag": out["etag"]})
             if sub == ["turns"] and method == "GET":
@@ -679,7 +697,7 @@ class RoomHttpServer(TableRoutes):
                             model = body["model"]
                             old = self.s.binding(*key)
                             with self.s.transaction():
-                                self.s.bind(room, member, old["native"] if old else None, model)
+                                self.s.bind(room, member, old["native"] if old else None, model, source="seat")
                                 self.s.sql.execute(
                                     "UPDATE host_bindings SET verified=0 WHERE room=? AND member=?", key
                                 )

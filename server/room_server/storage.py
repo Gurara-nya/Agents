@@ -1,7 +1,6 @@
 """SQLite persistence layer (WAL mode) for projects, shared Git state, boards, dual-track minutes, and events."""
 
 from __future__ import annotations
-from .errors import NotFound
 
 import hashlib
 import json
@@ -13,8 +12,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .schema import MIGRATIONS, backup, migrate
-from .write_receipts import checkpoint
+from .base_tables import BOARD_ITEMS
+from .errors import NotFound
 from .file_store import ApiError
 from .models import (
     BoardItem,
@@ -28,8 +27,11 @@ from .models import (
     RoomRecord,
     utc_now_iso,
 )
+from .schema import MIGRATIONS, backup, migrate
+from .write_receipts import checkpoint
 
-SCHEMA_SQL = """
+SCHEMA_SQL = (
+    """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
@@ -61,19 +63,9 @@ CREATE TABLE IF NOT EXISTS board_meta (
     updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS board_items (
-    id TEXT PRIMARY KEY,
-    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'todo',
-    owner_id TEXT,
-    summary TEXT NOT NULL DEFAULT '',
-    priority INTEGER NOT NULL DEFAULT 0,
-    artifact_ids_json TEXT NOT NULL DEFAULT '[]',
-    updated_by TEXT NOT NULL DEFAULT 'system',
-    updated_at TEXT NOT NULL,
-    version INTEGER NOT NULL DEFAULT 1
-);
+"""
+    + BOARD_ITEMS
+    + """;
 
 CREATE INDEX IF NOT EXISTS idx_board_items_room ON board_items(room_id, priority DESC, updated_at DESC);
 
@@ -113,6 +105,7 @@ CREATE TABLE IF NOT EXISTS member_tokens (
     created_at TEXT NOT NULL
 );
 """
+)
 
 
 def new_id(prefix: str) -> str:
@@ -128,7 +121,7 @@ def write_mirror(path: Path, content: str, *, strict=False) -> None:
     except OSError:
         if strict:
             raise
-        logging.exception("Unable to refresh derived mirror %s", path.name)
+        logging.getLogger(__name__).exception("Unable to refresh derived mirror %s", path.name)
 
 
 class RoomDatabase:
@@ -500,7 +493,7 @@ class RoomDatabase:
                 "SELECT * FROM board_items WHERE id = ? AND room_id = ?", (iid, room_id)
             ).fetchone()
             version = existing["version"] if existing else 0
-            if existing and existing["mandate"]:
+            if existing and (existing["mandate"] or existing["run_id"]):
                 raise ApiError(409, "managed_item", "使用工作项认领或更新接口")
             if expected_version is not None and expected_version != version:
                 raise ApiError(
@@ -584,7 +577,7 @@ class RoomDatabase:
     def delete_board_item(self, room_id: str, item_id: str) -> BoardSnapshot:
         with self.transaction():
             if self._conn.execute(
-                "SELECT 1 FROM board_items WHERE room_id=? AND ((id=? AND claimed_by IS NOT NULL) OR EXISTS(SELECT 1 FROM json_each(depends_on) WHERE value=?))",
+                "SELECT 1 FROM board_items WHERE room_id=? AND ((id=? AND (claimed_by IS NOT NULL OR run_id IS NOT NULL)) OR EXISTS(SELECT 1 FROM json_each(depends_on) WHERE value=?))",
                 (room_id, item_id, item_id),
             ).fetchone():
                 raise ApiError(409, "item_in_use", "条目已被认领或有其他条目依赖")
@@ -659,18 +652,18 @@ class RoomDatabase:
             entry = self._row_to_minute(saved)
             self.insert_event("minutes.appended", room_id, entry.to_json())
             if queue_scribe:
-                job = dict(
-                    room=room_id,
-                    mid=milestone_id,
-                    at=aligned_at,
-                    kind=kind.value,
-                    title=title,
-                    bullets=bullets,
-                    refs=refs,
-                    item=board_item_id,
-                    git=git_ref,
-                    state="queued",
-                )
+                job = {
+                    "room": room_id,
+                    "mid": milestone_id,
+                    "at": aligned_at,
+                    "kind": kind.value,
+                    "title": title,
+                    "bullets": bullets,
+                    "refs": refs,
+                    "item": board_item_id,
+                    "git": git_ref,
+                    "state": "queued",
+                }
                 if self.effects:
                     self.effects.enqueue(
                         "scribe",
@@ -800,6 +793,9 @@ class RoomDatabase:
         return BoardItem(
             id=str(r["id"]),
             room_id=str(r["room_id"]),
+            run_id=r["run_id"],
+            orchestrator_task_id=r["orchestrator_task_id"],
+            iteration=r["iteration"],
             depends_on=json.loads(r["depends_on"]),
             claimed_by=r["claimed_by"],
             claimed_at=r["claimed_at"],

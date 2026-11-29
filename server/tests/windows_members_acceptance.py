@@ -4,11 +4,11 @@ import argparse
 import asyncio
 import json
 import os
-from pathlib import Path
 import secrets
 import subprocess
 import tempfile
 import zipfile
+from pathlib import Path
 
 from aiohttp import ClientSession, web
 from room_server.http_api import create_default_server
@@ -61,8 +61,8 @@ async def main(source=False):
                 ticket = base / "test-code"
                 ticket.unlink(missing_ok=True)
                 exe = base / "release/AgentsHost/AgentsHost.exe"
-                proc = subprocess.Popen(
-                    [
+                proc = await asyncio.create_subprocess_exec(
+                    *[
                         str(exe),
                         "serve",
                         "--data-dir",
@@ -79,7 +79,7 @@ async def main(source=False):
                 for _ in range(200):
                     if ticket.is_file() and len(ticket.read_text().split()) == 2:
                         break
-                    if proc.poll() is not None:
+                    if proc.returncode is not None:
                         raise RuntimeError("packaged host exited")
                     await asyncio.sleep(0.12)
                 port, code = ticket.read_text().split()
@@ -92,9 +92,9 @@ async def main(source=False):
                 host.db.close()
                 host = None
             if proc:
-                if proc.poll() is None:
+                if proc.returncode is None:
                     proc.terminate()
-                    proc.wait(15)
+                    await asyncio.wait_for(proc.wait(), 15)
                 proc = None
 
         try:
@@ -148,45 +148,45 @@ async def main(source=False):
                 )
                 room = "rooms/" + r["id"]
                 assert r["memberIds"] == []
-                first = dict(
-                    id="ui-review",
-                    name="界面审阅",
-                    vendor="openai",
-                    model="gpt-6.2-sol",
-                    instructions="本轮回复以角色代号 UI-QA 开头。",
-                )
-                second = dict(
-                    id="service-review",
-                    name="服务审阅",
-                    vendor="google",
-                    model="gemini-4-carbon",
-                    instructions="本轮回复以角色代号 SERVICE-QA 开头。",
-                )
+                first = {
+                    "id": "ui-review",
+                    "name": "界面审阅",
+                    "vendor": "openai",
+                    "model": "gpt-6.2-sol",
+                    "instructions": "本轮回复以角色代号 UI-QA 开头。",
+                }
+                second = {
+                    "id": "service-review",
+                    "name": "服务审阅",
+                    "vendor": "google",
+                    "model": "gemini-4-carbon",
+                    "instructions": "本轮回复以角色代号 SERVICE-QA 开头。",
+                }
                 await call("POST", "members", body=first, status=201)
                 await call(
                     "POST",
                     room + "/members",
-                    body=dict(memberId=first["id"], workspace=dict(relativePath="ui")),
+                    body={"memberId": first["id"], "workspace": {"relativePath": "ui"}},
                     status=201,
                 )
                 await call(
                     "POST",
                     room + "/members",
-                    body=dict(
-                        profile=second, workspace=dict(projectId=projects[1]["id"], relativePath="backend")
-                    ),
+                    body={
+                        "profile": second, "workspace": {"projectId": projects[1]["id"], "relativePath": "backend"}
+                    },
                     status=201,
                 )
                 await call(
                     "POST",
                     room + "/messages",
                     status=202,
-                    body=dict(
-                        clientMessageId="real-roles",
-                        mode="fanout",
-                        recipients=list(targets),
-                        body="请调用本桌 workspace_get 核对自己的目录，并使用原生读取工具读取该目录下的 workspace-proof.txt。回复仅写本角色指令里的代号、空格和文件内容。不要修改文件。",
-                    ),
+                    body={
+                        "clientMessageId": "real-roles",
+                        "mode": "fanout",
+                        "recipients": list(targets),
+                        "body": "请调用本桌 workspace_get 核对自己的目录，并使用原生读取工具读取该目录下的 workspace-proof.txt。回复仅写本角色指令里的代号、空格和文件内容。不要修改文件。",
+                    },
                 )
                 last = None
                 for _ in range(480):
@@ -301,7 +301,7 @@ async def main(source=False):
                         await c.setProcessView(room,key,{collapsed:false});
                         return [seats.items.length,before.view.collapsed,steps.total,detail.step.id===steps.items[0].id,folded.view.collapsed];
                     }""",
-                        dict(base=url.removesuffix("/api/v1/"), token=token, room=r["id"], key=key),
+                        {"base": url.removesuffix("/api/v1/"), "token": token, "room": r["id"], "key": key},
                     )
                     assert seen[0] == 3 and not seen[1] and seen[2] > 0 and seen[3:] == [True, True], seen
                     await browser.close()

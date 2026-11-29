@@ -2,15 +2,15 @@
 
 import asyncio
 import os
-from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 import sys
+import tempfile
 import zipfile
-from room_server.win_process import logon_environment
+from pathlib import Path
 
 from room_server.http_api import create_default_server
+from room_server.win_process import logon_environment
 
 
 async def main():
@@ -19,7 +19,7 @@ async def main():
         root = Path(tmp)
         repo = root / "repo"
         repo.mkdir()
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        await asyncio.to_thread(subprocess.run, ["git", "init", "-q", str(repo)], check=True)
         ui = root / "client"
         shutil.copytree(
             repo_root / "client",
@@ -34,7 +34,7 @@ async def main():
         flutter = shutil.which("flutter.bat") or str(
             Path(env.get("FLUTTER_ROOT", r"G:\dev\flutter")) / "bin/flutter.bat"
         )
-        subprocess.run([flutter, "pub", "get"], cwd=ui, env=env, check=True)
+        await asyncio.to_thread(subprocess.run, [flutter, "pub", "get"], cwd=ui, env=env, check=True)
         host = create_default_server(root / "state" / "db.sqlite", port=0)
         host.board.register_project(project_id="ui", name="Windows UI", path=str(repo))
         host.board.create_topic_room(
@@ -48,8 +48,8 @@ async def main():
             # The release stores its database as rooms.sqlite3.
             (root / "state/db.sqlite").rename(root / "state/rooms.sqlite3")
             receipt = root / "pair"
-            external = subprocess.Popen(
-                [
+            external = await asyncio.create_subprocess_exec(
+                *[
                     str(root / "release/AgentsHost/AgentsHost.exe"),
                     "serve",
                     "--no-tray",
@@ -66,12 +66,12 @@ async def main():
             for _ in range(150):
                 if receipt.is_file() and len(receipt.read_text().split()) == 2:
                     break
-                if external.poll() is not None:
+                if external.returncode is not None:
                     raise RuntimeError("Release host exited")
                 await asyncio.sleep(0.2)
             if not receipt.is_file():
                 external.terminate()
-                external.wait(10)
+                await asyncio.wait_for(external.wait(), 10)
                 raise RuntimeError("Release host unavailable")
             port, code = receipt.read_text().split()
         else:
@@ -96,9 +96,9 @@ async def main():
                 raise RuntimeError("Windows integration test failed")
         finally:
             if external:
-                if external.poll() is None:
+                if external.returncode is None:
                     external.terminate()
-                    external.wait(10)
+                    await asyncio.wait_for(external.wait(), 10)
             else:
                 await host.stop()
                 host.db.close()

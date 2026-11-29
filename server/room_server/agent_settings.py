@@ -10,6 +10,73 @@ POLICIES = ["untrusted", "on-request", "never"]
 REVIEWERS = ["user", "auto_review"]
 
 
+PRESETS = {
+    "readOnly": ("只读", "读取项目并回答，禁止修改文件。"),
+    "askFirst": ("可改项目，先问我", "本桌目录可写，原生审批请求交给你。"),
+    "autoRules": ("可改项目，常用命令自动放行", "命中宿主放行规则时自动处理，其余审批交给你。"),
+    "handsOff": ("放手做", "在本桌目录内执行，无交互式权限提升。"),
+    "fullAccess": ("完全访问", "允许访问项目外目录，网络能力取决于运行环境。"),
+}
+NATIVE_PERMISSION_FIELDS = {"accessMode", "approvalPolicy", "approvalsReviewer", "agyMode", "agyTurbo"}
+
+
+def preset_values(vendor, preset):
+    access = {"readOnly": "read-only", "fullAccess": "danger-full-access"}.get(preset, "workspace-write")
+    values = {"accessMode": access}
+    if vendor == "openai":
+        values.update(
+            approvalPolicy={"handsOff": "never", "readOnly": "never", "fullAccess": "on-request"}.get(
+                preset, "untrusted"
+            ),
+            approvalsReviewer="user",
+        )
+    elif vendor == "google":
+        values.update(agyMode="plan" if preset == "readOnly" else "default", agyTurbo=preset == "handsOff")
+    return values
+
+
+def permission_presets(options):
+    vendor = options["vendor"]
+    result = []
+    for key, (label, description) in PRESETS.items():
+        values = preset_values(vendor, key)
+        reason = None
+        if values["accessMode"] not in options.get("accessModes", ACCESS):
+            reason = "运行时不支持此访问范围"
+        elif key == "handsOff" and vendor != "openai" and not options.get("supportsTurbo"):
+            reason = "此运行时或模型不支持免询问模式"
+        elif any(
+            values[field] not in options.get(capability, [])
+            for field, capability in (
+                ("agyMode", "agyModes"),
+                ("approvalPolicy", "approvalPolicies"),
+                ("approvalsReviewer", "approvalsReviewers"),
+            )
+            if field in values
+        ):
+            reason = "当前模型缺少此档位所需的原生选项"
+        result.append(
+            {
+                "id": key,
+                "label": label,
+                "description": description,
+                "available": reason is None,
+                **({"reason": reason} if reason else {}),
+            }
+        )
+    return result
+
+
+def legacy_preset(requested):
+    if requested["accessMode"] == "read-only" or requested.get("agyMode") == "plan":
+        return "readOnly"
+    if requested["accessMode"] == "danger-full-access":
+        return "fullAccess"
+    if requested.get("agyTurbo") or requested.get("approvalPolicy") == "never":
+        return "handsOff"
+    return "askFirst"
+
+
 def model_option(options):
     return next((o for o in options if o.id == "model" or getattr(o, "category", None) == "model"), None)
 
@@ -93,8 +160,10 @@ class AgentSettings:
             access = "workspace-write"
         gate = requested["planGate"]
         turn = self.f.turn_policy.get((room, member))
-        if turn == "read-only" or (
-            turn != "execute" and (gate == "always" or gate == "onWrite" and access != "read-only")
+        if (
+            self.f.run_workspaces.get((room, member), {}).get("taskReadOnly")
+            or turn == "read-only"
+            or (turn != "execute" and (gate == "always" or gate == "onWrite" and access != "read-only"))
         ):
             access = "read-only"
         can_write = access != "read-only"
@@ -122,21 +191,111 @@ class AgentSettings:
         if vendor == "google" and last is not None:
             # Pre-Turbo hosts never passed the skip-permissions flag.
             last = {"agyTurbo": False, "skipPermissionsFlag": False, **last}
-        return dict(
-            roomId=room,
-            memberId=member,
-            vendor=vendor,
-            revision=rev,
-            etag=f'"settings-{rev}"',
-            requested=requested,
-            effective=effective,
-            applied=applied,
-            lastApplied=last,
-            writeLockHeld=False,
-            restrictedByWriteLock=False,
+        preset = stored.get("permissionPreset") or legacy_preset(requested)
+        if not stored.get("permissionPreset") and preset == "askFirst":
+            rules = self.s.obj("approvalRules", room, member, {}).get("rules", [])
+            if any(rule["decision"] == "allow" for rule in rules):
+                preset = "autoRules"
+        if member == "scribe":
+            preset = "readOnly"
+        policy = self.permission_view(
+            room, member, vendor, preset, requested, effective, turn, stored.get("permissionPreset")
         )
+        return {
+            "model": {
+                "value": model,
+                "source": binding["model_source"] if binding else "profile",
+                "profileDefault": profile["model"],
+                "verified": bool(binding and binding["verified"]),
+            },
+            "permission": policy,
+            "roomId": room,
+            "memberId": member,
+            "vendor": vendor,
+            "revision": rev,
+            "etag": f'"settings-{rev}"',
+            "requested": requested,
+            "effective": effective,
+            "applied": applied,
+            "lastApplied": last,
+            "writeLockHeld": False,
+            "restrictedByWriteLock": False,
+        }
+
+    def permission_view(self, room, member, vendor, preset, requested, effective, turn, explicit):
+        scoped = self.f.run_workspaces.get((room, member), {})
+        seat = self.s.profiles.workspace_row(room, member)
+        directory = scoped.get("configuredCwd") or (seat["subdir"] if seat else "") or "本桌工作目录"
+        readonly = effective["accessMode"] == "read-only" or effective.get("agyMode") == "plan"
+        scope = (
+            "只读，可读取：" + directory
+            if readonly
+            else (
+                "可改：系统账户可访问的目录"
+                if effective["accessMode"] == "danger-full-access"
+                else "可改：" + directory
+            )
+        )
+        if readonly:
+            approval = "只允许只读操作，禁止提升写权限"
+        elif effective.get("agyTurbo") or effective.get("approvalPolicy") == "never":
+            approval = "执行命令不弹出原生审批"
+        elif effective.get("approvalsReviewer") == "auto_review":
+            approval = "原生审批由自动审阅器处理"
+        elif explicit == "askFirst":
+            approval = "原生审批请求交给你"
+        else:
+            approval = "命令和改动触发审批时按宿主规则处理，未命中时询问你"
+        if vendor == "openai":
+            native = (
+                "Codex 实际策略："
+                + effective["accessMode"]
+                + " · "
+                + effective["approvalPolicy"]
+                + " · 审批人："
+                + ("你" if effective["approvalsReviewer"] == "user" else "自动审阅器")
+            )
+        elif vendor == "google":
+            native = (
+                "Agy 实际策略："
+                + effective["accessMode"]
+                + " · "
+                + effective["agyMode"]
+                + " · "
+                + ("免询问" if effective["agyTurbo"] else "保留审批")
+            )
+        else:
+            native = "ACP 启动策略：" + effective["accessMode"] + " · 审批请求由宿主处理"
+        restrictions = []
+        if member == "scribe":
+            restrictions.append({"source": "scribe", "text": "书记员固定只读"})
+        if (
+            scoped.get("planGateReadOnly", True)
+            and turn != "execute"
+            and (
+                requested["planGate"] == "always"
+                or requested["planGate"] == "onWrite"
+                and requested["accessMode"] != "read-only"
+            )
+        ):
+            restrictions.append({"source": "planGate", "text": "本轮须先审计划，目前只读"})
+        if scoped.get("taskReadOnly"):
+            restrictions.append({"source": "orchestratorTask", "text": "当前指挥任务限制为只读"})
+        if turn == "read-only" and not restrictions:
+            restrictions.append({"source": "hostGuard", "text": "宿主已将当前回合限制为只读"})
+        restrictions.append({"source": "hostGuard", "text": "进入宿主审批的操作须通过路径与 Git 安全守卫"})
+        return {
+            "preset": preset,
+            "effective": dict(effective),
+            "summary": [scope, approval, native],
+            "restrictions": restrictions,
+        }
 
     async def options(self, vendor, model, refresh=False):
+        options = await self.native_options(vendor, model, refresh)
+        return {**options, "permissionPresets": permission_presets(options)}
+
+    async def native_options(self, vendor, model, refresh=False):
         if vendor.startswith("acp:"):
             p = self.f.profiles.get(vendor[4:], True)
             if model not in p["models"]:
@@ -146,6 +305,10 @@ class AgentSettings:
                 "model": model,
                 "modelName": model,
                 "reasoningEfforts": [],
+                "defaultAgyMode": None,
+                "defaultReasoningEffort": None,
+                "agyModeDetails": [],
+                "extraConfigOptions": [],
                 "accessModes": ["inherit", "workspace-write"]
                 + (["read-only"] if p["readOnlyArgs"] is not None else []),
                 "approvalPolicies": [],
@@ -189,16 +352,31 @@ class AgentSettings:
                             self.s.save("catalog", "", vendor, state)
                     finally:
                         await peer.close()
+        if vendor == "google":
+            from .native import adapter, agy_supports_turbo
+
+            if self.f.factory is adapter and (refresh or "supportsTurbo" not in state):
+                async with self.f.catalog_locks[vendor]:
+                    state = self.s.obj("catalog", "", vendor, {})
+                    if refresh or "supportsTurbo" not in state:
+                        supported = await agy_supports_turbo()
+                        with self.s.transaction():
+                            state = self.s.obj("catalog", "", vendor, {})
+                            state["supportsTurbo"] = supported
+                            self.s.save("catalog", "", vendor, state)
         info = next((m for m in state.get("modelDetails", []) if m["id"] == model), {})
         return {
             "vendor": vendor,
             "model": model,
             "modelName": info.get("name") or model,
-            "supportsTurbo": vendor == "google",
+            "defaultReasoningEffort": None,
             "defaultAgyMode": None,
             "agyModeDetails": [],
             "extraConfigOptions": [],
             **state.get("details", {}).get(model, {}),
+            "supportsTurbo": vendor == "google"
+            and state.get("supportsTurbo", True)
+            and state.get("details", {}).get(model, {}).get("supportsTurbo", True),
             "accessModes": ACCESS,
             "approvalPolicies": POLICIES if vendor == "openai" else [],
             "approvalsReviewers": REVIEWERS if vendor == "openai" else [],
@@ -220,7 +398,14 @@ class AgentSettings:
             old = self.s.obj("agentSettings", room, member, {})
             previous = self.s.binding(*key)
             vendor = view["vendor"]
-            fields = {"model", "reasoningEffort", "accessMode", "planGate", "isolation"} | (
+            fields = {
+                "permissionPreset",
+                "model",
+                "reasoningEffort",
+                "accessMode",
+                "planGate",
+                "isolation",
+            } | (
                 {"approvalPolicy", "approvalsReviewer"}
                 if vendor == "openai"
                 else {"agyMode", "agyTurbo", "agentName"}
@@ -235,7 +420,18 @@ class AgentSettings:
                 raise ApiError(400, "scribe_read_only", "书记员使用只读工作目录")
             if not isinstance(body, dict) or not body or body.keys() - fields:
                 raise ApiError(400, "unsupported_setting", "设置字段不适用于此运行时")
-            requested = {**view["requested"], **body}
+            source = view["model"]["source"]
+            if "model" in body:
+                source = "profile" if body["model"] is None else "seat"
+            explicit = old.get("permissionPreset")
+            if body.keys() & NATIVE_PERMISSION_FIELDS:
+                explicit = None
+            preset = body.get("permissionPreset")
+            if "permissionPreset" in body and (not isinstance(preset, str) or preset not in PRESETS):
+                raise ApiError(400, "unsupported_setting", "未知权限档位", field="permissionPreset")
+            requested = {**view["requested"], **{k: v for k, v in body.items() if k != "permissionPreset"}}
+            if source == "profile":
+                requested["model"] = view["model"]["profileDefault"]
             if vendor == "google" and requested["agyTurbo"] is None:
                 requested["agyTurbo"] = False
             model = requested["model"]
@@ -250,6 +446,17 @@ class AgentSettings:
             ):
                 raise ApiError(409, "readonly_unsupported", "未配置此运行时的只读启动参数")
             opt = await self.options(vendor, model)
+            if preset:
+                choice = next(v for v in permission_presets({**opt, "vendor": vendor}) if v["id"] == preset)
+                if not choice["available"]:
+                    raise ApiError(400, "unsupported_setting", choice["reason"], field="permissionPreset")
+                mapped = preset_values(vendor, preset)
+                if any(body[k] != v for k, v in mapped.items() if k in body):
+                    raise ApiError(400, "unsupported_setting", "档位与原生设置冲突")
+                requested.update(mapped)
+                explicit = preset
+            if vendor == "google" and requested.get("agyTurbo") and opt.get("supportsTurbo") is False:
+                raise ApiError(400, "unsupported_setting", "当前模型不支持免询问模式", field="agyTurbo")
             for field, choices in (
                 ("reasoningEffort", opt["reasoningEfforts"]),
                 ("accessMode", opt.get("accessModes", ACCESS)),
@@ -274,7 +481,11 @@ class AgentSettings:
                 or requested.get("approvalsReviewer") == "auto_review"
             ):
                 raise ApiError(400, "scribe_read_only", "书记员使用只读工作目录")
-            if requested == view["requested"]:
+            if (
+                requested == view["requested"]
+                and source == view["model"]["source"]
+                and explicit == old.get("permissionPreset")
+            ):
                 return view
             moving = requested["isolation"] != view["requested"]["isolation"]
             old_ws = self.f.workspace(*key) if moving else None
@@ -285,6 +496,7 @@ class AgentSettings:
             await self.f.retire(*key)
             record = {
                 "revision": view["revision"] + 1,
+                "permissionPreset": explicit,
                 "overrides": {k: v for k, v in requested.items() if k != "model" and v is not None},
             }
             native = previous["native"] if previous else None
@@ -297,7 +509,8 @@ class AgentSettings:
                         "UPDATE member_workspaces SET native_cwd=NULL,launched=NULL,evidence=NULL WHERE room=? AND member=?",
                         key,
                     )
-                self.s.bind(*key, None if moving else native, model)
+                self.s.profiles.check_tag(match, self.view(*key)["etag"])
+                self.s.bind(*key, None if moving else native, model, source=source)
                 if moving:
                     self.s.sql.execute("UPDATE host_bindings SET last_seen=0 WHERE room=? AND member=?", key)
                 self.s.save("agentSettings", *key, record)
@@ -311,6 +524,7 @@ class AgentSettings:
                         *key,
                         native if moving else (current["native"] if current else native),
                         view["requested"]["model"],
+                        source=view["model"]["source"],
                     )
                     if moving:
                         if history_seq:
@@ -333,16 +547,34 @@ class AgentSettings:
                                     *key,
                                 ),
                             )
+                    latest = self.s.obj("agentSettings", *key, {})
+                    if latest.get("revision", 0) > record["revision"]:
+                        old = {**old, "revision": latest["revision"] + 1}
+                        if view["model"]["source"] == "profile":
+                            old.get("overrides", {}).pop("reasoningEffort", None)
                     self.s.save("agentSettings", *key, old)
                     self.s.sql.execute(
-                        "UPDATE host_bindings SET verified=? WHERE room=? AND member=?",
-                        (previous["verified"] if previous else 0, *key),
+                        "UPDATE host_bindings SET verified=(? AND model=?) WHERE room=? AND member=?",
+                        (previous["verified"] if previous else 0, view["model"]["value"], *key),
                     )
                 raise
             result = self.view(*key)
             with self.s.transaction():
                 self.s.event("member.settings.updated", room, result)
             return result
+
+    def profile_changed(self, member):
+        # Called inside the profile mutation. Migration 7 already updated inherited bindings.
+        for room in self.s.db.list_rooms():
+            if member not in room.member_ids and member != "scribe":
+                continue
+            binding = self.s.binding(room.id, member)
+            record = self.s.obj("agentSettings", room.id, member, {})
+            if not binding or binding["model_source"] == "profile":
+                record.get("overrides", {}).pop("reasoningEffort", None)
+            record["revision"] = record.get("revision", 1) + 1
+            self.s.save("agentSettings", room.id, member, record)
+            self.s.event("member.settings.updated", room.id, self.view(room.id, member))
 
     def observed(self, room, member, peer):
         if getattr(peer, "applied", None):

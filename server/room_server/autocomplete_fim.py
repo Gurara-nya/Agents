@@ -12,7 +12,7 @@ _TOKENS = re.compile(
 )
 _ASSISTANT = re.compile(
     r"^(?:好的[，,！!\s]*我|当然可以|当然[，,]\s*我|没问题[，,！!\s]*我|作为(?:一个)?(?:AI|助手)|(?:助手|assistant)\s*[:：]|sure\b[\s,!.]|certainly\b|of course\b|here(?:'s| is| are)\b|as an ai\b|i (?:can|will) help\b)",
-    re.I,
+    re.IGNORECASE,
 )
 _STYLE = {
     "concise": "只续写一个极短词组，约 3–12 个汉字或 2–8 个英文词。",
@@ -70,9 +70,7 @@ def clean_insertion(prefix, suffix, insertion):
     insertion = insertion.replace("\r\n", "\n")
     repeated = _overlap(prefix, insertion, 2, 90)
     insertion = insertion[repeated:]
-    if prefix[-1:].isspace():
-        insertion = insertion.lstrip(" \t")
-    elif re.search(rf"[{_CJK}]$", prefix) and re.match(rf"[ \t]+[{_CJK}]", insertion):
+    if prefix[-1:].isspace() or re.search(rf"[{_CJK}]$", prefix) and re.match(rf"[ \t]+[{_CJK}]", insertion):
         insertion = insertion.lstrip(" \t")
     insertion = _CJK_SPACE.sub("", insertion)
     if _ASSISTANT.match(insertion.lstrip(' \t\r\n，,。:：—"“')) or "[redacted]" in insertion:
@@ -89,7 +87,7 @@ def anchored_completion(raw, prefix, anchor, suffix):
     if not isinstance(raw, str) or not anchor:
         return ""
     raw = raw.strip()
-    fenced = re.fullmatch(r"\x60\x60\x60(?:json)?[ \t]*\r?\n(.*?)\r?\n\x60\x60\x60", raw, re.S | re.I)
+    fenced = re.fullmatch(r"\x60\x60\x60(?:json)?[ \t]*\r?\n(.*?)\r?\n\x60\x60\x60", raw, re.DOTALL | re.IGNORECASE)
     try:
         data = json.loads(fenced[1] if fenced else raw)
     except (ValueError, RecursionError):

@@ -5,6 +5,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+
 from .file_store import ApiError
 
 
@@ -12,8 +13,8 @@ def git(root, *args, check=True):
     result = subprocess.run(
         ["git", "-C", str(root), *args],
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        check=False,
+        capture_output=True,
         timeout=45,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"},
@@ -40,6 +41,7 @@ def bounded_diff(root, base):
             stdout=output,
             stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL,
+            check=False,
             timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -68,12 +70,12 @@ class Worktrees:
         if (
             Path(git(path, "rev-parse", "--show-toplevel")).resolve() == path
             and git(path, "symbolic-ref", "--short", "HEAD") == branch
-        ):
-            if (
+            and (
                 Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
                 == Path(git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
-            ):
-                return
+            )
+        ):
+            return
         raise ApiError(409, "worktree_mismatch", "项目、分支或工作树登记不符")
 
     def ensure(self, room, member):

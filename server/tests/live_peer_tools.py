@@ -13,14 +13,14 @@ from room_server.http_api import create_default_server
 async def exercise(host):
     repo = host.f.root / "peer-tools-repo"
     repo.mkdir(exist_ok=True)
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    await asyncio.to_thread(subprocess.run, ["git", "init", "-q", str(repo)], check=True)
     host.board.register_project(project_id="peer-tools", name="MCP QA", path=str(repo))
     room = host.board.create_topic_room(
         project_id="peer-tools", name="MCP", member_ids=["astra", "carbon", "sol"]
     ).id
     code = "MCP-" + secrets.token_hex(3)
     body = f"必须使用本桌 roundtable 的 send_message 工具点名 carbon。给 Carbon 的完整任务是：请使用本桌 send_message 点名 sol，把编号 {code} 交给 Sol 并要求 Sol 直接回复编号。你完成工具调用后回复已交接。仅做消息传递。"
-    host.q.send(room, dict(clientMessageId="direct", body=body, mode="direct", recipients=["astra"]))
+    host.q.send(room, {"clientMessageId": "direct", "body": body, "mode": "direct", "recipients": ["astra"]})
     until = time.monotonic() + 180
     while time.monotonic() < until:
         rows = host.s.messages(room)

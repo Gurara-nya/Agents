@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass
+
 from .ledger import digest
 from .models import utc_now_iso
 from .tool_activity import clean
@@ -122,9 +123,8 @@ class PromptBuilder:
             add("review", json.dumps(review, ensure_ascii=False), quota=budget // 5)
         if self.s.obj("planRequest", room, key):
             add("planGate", "本轮只读。使用 plan_submit 提交 steps、files 和 risks，等待设备审批。")
-        if warm := self.s.obj("forkSummary", room, member):
-            if not previous:
-                add("forkSource", warm.get("text", ""), warm.get("messageIds", []), budget // 8)
+        if not previous and (warm := self.s.obj("forkSummary", room, member)):
+            add("forkSource", warm.get("text", ""), warm.get("messageIds", []), budget // 8)
         recent = self.s.sql.execute(
             """SELECT seq,id,json_extract(payload,'$.authorId') AS author,substr(json_extract(payload,'$.body'),1,1800) AS body
             FROM host_messages WHERE room=? AND seq>? AND id!=? AND json_extract(payload,'$.state')='done'

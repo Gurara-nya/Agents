@@ -1,19 +1,19 @@
 """Durable host state. A queued delivery and the message that created it commit together."""
 
 from __future__ import annotations
-from .errors import NotFound
 
 import hashlib
 import json
 from contextlib import contextmanager
 
-from .models import utc_now_iso
+from .errors import NotFound
 from .members import MemberDirectory
-from .storage import RoomDatabase, new_id
-from .schema import TYPED, CONTROL, EFFECT_KINDS
-from .timeline import Timeline, excerpt, record_state
+from .models import utc_now_iso
 from .round_flow import RoundFlow
+from .schema import CONTROL, EFFECT_KINDS, TYPED
+from .storage import RoomDatabase, new_id
 from .stream_journal import StreamJournal
+from .timeline import Timeline, excerpt, record_state
 
 
 def digest(value):
@@ -24,11 +24,11 @@ class Ledger:
     def __init__(self, db: RoomDatabase):
         self.db = db
         self.sql = db._conn
+        from .base_tables import BINDINGS
+        self.sql.execute(BINDINGS)
         self.sql.executescript("""
         CREATE TABLE IF NOT EXISTS host_devices(hash TEXT PRIMARY KEY, name TEXT NOT NULL, created TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS host_bindings(room TEXT NOT NULL, member TEXT NOT NULL, vendor TEXT NOT NULL,
-            native TEXT, model TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, last_seen INTEGER DEFAULT 0,
-            PRIMARY KEY(room, member), UNIQUE(vendor, native));
+
         CREATE TABLE IF NOT EXISTS host_messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
             room TEXT NOT NULL, payload TEXT NOT NULL, request_hash TEXT);
         CREATE INDEX IF NOT EXISTS host_messages_room ON host_messages(room,seq);
@@ -211,12 +211,17 @@ class Ledger:
             "SELECT * FROM host_bindings WHERE room=? AND member=?", (room, member)
         ).fetchone()
 
-    def bind(self, room, member, native, model=None):
-        config = self.profiles.profile(member)
+    def bind(self, room, member, native, model=None, *, source=None):
+        profile=self.profiles.profile(member)
+        previous=self.binding(room,member)
+        if source is None:
+            source=previous["model_source"] if previous else ("seat" if model and model!=profile["model"] else "profile")
+        value=profile["model"] if source=="profile" else model or (previous["model"] if previous else profile["model"])
         self.sql.execute(
-            """INSERT INTO host_bindings(room,member,vendor,native,model) VALUES(?,?,?,?,?)
-            ON CONFLICT(room,member) DO UPDATE SET native=excluded.native,model=excluded.model""",
-            (room, member, config["vendor"], native, model or config["model"]),
+            """INSERT INTO host_bindings(room,member,vendor,native,model,model_source) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(room,member) DO UPDATE SET native=excluded.native,model=excluded.model,
+            model_source=excluded.model_source,verified=CASE WHEN host_bindings.model=excluded.model THEN host_bindings.verified ELSE 0 END""",
+            (room,member,profile["vendor"],native,value,source),
         )
 
     def room(self, room, device=""):
@@ -296,25 +301,25 @@ class Ledger:
             if author == "user" and not round_source
             else self.timeline.root_for(room, round_source or reply_to)
         )
-        msg = dict(
-            id=mid,
-            roomId=room,
-            authorId=author,
-            body=body,
-            to=list(to),
-            replyToId=reply_to,
-            createdAt=now,
-            updatedAt=now,
-            state=state,
-            kind=kind,
-            purpose="normal",
-            roundId=root,
-            revision=1,
-            excerpt=excerpt(body),
-            deliveries={},
-            deliveryRecords={},
-            attachmentIds=list(attachment_ids),
-        )
+        msg = {
+            "id": mid,
+            "roomId": room,
+            "authorId": author,
+            "body": body,
+            "to": list(to),
+            "replyToId": reply_to,
+            "createdAt": now,
+            "updatedAt": now,
+            "state": state,
+            "kind": kind,
+            "purpose": "normal",
+            "roundId": root,
+            "revision": 1,
+            "excerpt": excerpt(body),
+            "deliveries": {},
+            "deliveryRecords": {},
+            "attachmentIds": list(attachment_ids),
+        }
         if author == "system":
             msg["systemPurpose"] = (
                 "attention"
@@ -435,8 +440,8 @@ class Ledger:
 
 
 MEMBERS = {
-    "astra": dict(id="astra", name="Astra", vendor="openai", model="gpt-6.2-astra"),
-    "sol": dict(id="sol", name="Sol", vendor="openai", model="gpt-6.2-sol"),
-    "carbon": dict(id="carbon", name="Carbon", vendor="google", model="gemini-4-carbon"),
-    "scribe": dict(id="scribe", name="轻量书记员", vendor="openai", model="gpt-6-luna"),
+    "astra": {"id": "astra", "name": "Astra", "vendor": "openai", "model": "gpt-6.2-astra"},
+    "sol": {"id": "sol", "name": "Sol", "vendor": "openai", "model": "gpt-6.2-sol"},
+    "carbon": {"id": "carbon", "name": "Carbon", "vendor": "google", "model": "gemini-4-carbon"},
+    "scribe": {"id": "scribe", "name": "轻量书记员", "vendor": "openai", "model": "gpt-6-luna"},
 }

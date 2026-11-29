@@ -13,9 +13,11 @@ from simulate import DEFAULT_PLAN, ROSTER, Simulation
 PEOPLE = {"a": "A", "b": "B", "c": "C", "d": "D"}
 
 
-def task(tid, owner, deps=(), *, kind="implement", access="write", workspace=None, cycle=False, desktop=False):
+def task(tid, owner, deps=(), *, kind="implement", access="write", workspace=None, worktree="inherit",
+         acceptance=None, cycle=False, desktop=False):
     return {"id": tid, "title": tid, "owner": owner, "kind": kind, "dependsOn": list(deps), "access": access,
-            "workspace": workspace, "computerUse": desktop, "inCycle": cycle, "instruction": "", "addedBy": "user"}
+            "workspace": workspace, "worktree": worktree, "acceptanceCheckId": acceptance,
+            "computerUse": desktop, "inCycle": cycle, "instruction": "", "addedBy": "user"}
 
 
 def make_plan(tasks, **extra):
@@ -23,6 +25,7 @@ def make_plan(tasks, **extra):
             "tasks": tasks, "channels": [], "cycle": None, "reports": [], "checkpoints": [],
             "supervision": {"stallMinutes": 20, "followUpMinutes": 15, "maxNudges": 2},
             "budget": {"maxTurns": 40, "maxMinutes": 600, "maxParallel": 3},
+            "worktreeMode": "auto", "readOnlyObserve": False, "proposedCheckCommands": [], "templateId": None,
             "locks": [], "assumptions": [], "questions": []}
     plan.update(extra)
     return plan
@@ -98,6 +101,53 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             run.call("assign", task="y")
         run.call("assign", task="z")  # 不同目录可以并行
+
+    def test_git_worktree_allows_overlapping_writes_unless_serialized(self):
+        plan = make_plan([task("x", "a", workspace="server"), task("y", "b", workspace="server/room_server")])
+        run = Run(plan, PEOPLE, git_available=True)
+        run.call("assign", task="x")
+        run.call("assign", task="y")  # Git + auto worktree 允许隔离并行
+
+        ser_plan = make_plan(
+            [task("x", "a", workspace="server"), task("y", "b", workspace="server/room_server")],
+            worktreeMode="serialize",
+        )
+        ser_run = Run(ser_plan, PEOPLE, git_available=True)
+        ser_run.call("assign", task="x")
+        with self.assertRaises(ToolError):
+            ser_run.call("assign", task="y")
+
+    def test_observe_mode_rejects_write_tasks(self):
+        plan = make_plan([task("x", "a", access="write")], readOnlyObserve=True)
+        problems = "\n".join(plans.validate(plan, PEOPLE))
+        self.assertIn("只读观察模式", problems)
+
+    def test_open_discussion_run_check_and_external_busy(self):
+        plan = make_plan(
+            [task("x", "a", workspace="w1"), task("y", "b", workspace="w2")],
+            proposedCheckCommands=[{"id":"flutter","label":"测试","argv":["flutter","test"],"workspace":"client"}],
+        )
+        run = Run(plan, PEOPLE, external_busy=lambda m: m == "a")
+        with self.assertRaises(ToolError):
+            run.call("assign", task="x")  # a 正被另一个并发 Run 占用
+        disc = run.call("open_discussion", members=["a", "b"], topic="接口分页", rounds=2)
+        self.assertEqual(disc["state"], "active")
+        # 未经设备用户授予时，提案命令不应自动免审
+        unapproved = run.call("run_check", command="flutter test", workspace="client")
+        self.assertFalse(unapproved["preApproved"])
+        run.confirm_checks(["flutter"])
+        chk = run.call("run_check", command="flutter test", workspace="client")
+        self.assertTrue(chk["preApproved"])
+        self.assertTrue(chk["passed"])
+
+    def test_structured_check_reference_and_scoped_grant(self):
+        p=make_plan([task("x","a",acceptance="missing")],proposedCheckCommands=[{"id":"one","argv":["tool","two words"],"workspace":"client","label":"test"}])
+        self.assertTrue(plans.validate(p,PEOPLE))
+        p["tasks"][0]["acceptanceCheckId"]="one"
+        run=Run(p,PEOPLE)
+        run.confirm_checks(["one"])
+        self.assertFalse(run.tool_run_check(["tool","two words"],workspace="server")["preApproved"])
+        self.assertTrue(run.tool_run_check(["tool","two words"],workspace="client")["preApproved"])
 
     def test_computer_use_is_exclusive(self):
         plan = make_plan([task("x", "a", access="read-only", desktop=True), task("y", "b", access="read-only", desktop=True)])

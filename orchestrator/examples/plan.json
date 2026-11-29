@@ -17,37 +17,37 @@
   "tasks": [
     {
       "id": "read", "title": "阅读现有代码并写结构摘要", "owner": "sol61", "kind": "read",
-      "dependsOn": [], "access": "read-only", "workspace": null, "computerUse": false, "inCycle": false,
+      "dependsOn": [], "access": "read-only", "workspace": null, "worktree": "inherit", "acceptanceCheckId": null, "computerUse": false, "inCycle": false,
       "instruction": "通读 server/room_server 与 client/lib 中调度、消息和流程图相关的代码，给 Astra 写一份结构摘要：入口、关键类、可复用的部分、风险。不要修改文件。",
       "addedBy": "user"
     },
     {
       "id": "design", "title": "整体设计", "owner": "astra", "kind": "design",
-      "dependsOn": ["read"], "access": "write", "workspace": "docs/orchestrator", "computerUse": false, "inCycle": true,
+      "dependsOn": ["read"], "access": "write", "workspace": "docs/orchestrator", "worktree": "inherit", "acceptanceCheckId": null, "computerUse": false, "inCycle": true,
       "instruction": "第 1 轮：根据 Sol 6.1 的摘要，产出整体设计（数据结构、接口、前后端边界、测试要点），写到 docs/orchestrator。之后每轮：根据测试报告和你上一轮的审阅意见修订设计，只改需要改的部分，并标出改动。",
       "addedBy": "user"
     },
     {
       "id": "frontend", "title": "前端指挥面板", "owner": "sol", "kind": "implement",
-      "dependsOn": ["design"], "access": "write", "workspace": "client", "computerUse": false, "inCycle": true,
+      "dependsOn": ["design"], "access": "write", "workspace": "client", "worktree": "inherit", "acceptanceCheckId": "flutter", "computerUse": false, "inCycle": true,
       "instruction": "按最新设计实现或修改前端指挥面板。接口细节可以直接和 Neon 对齐（有交流额度）。",
       "addedBy": "user"
     },
     {
       "id": "backend", "title": "后端运行引擎", "owner": "carbon", "kind": "implement",
-      "dependsOn": ["design"], "access": "write", "workspace": "server", "computerUse": false, "inCycle": true,
+      "dependsOn": ["design"], "access": "write", "workspace": "server", "worktree": "inherit", "acceptanceCheckId": "server-tests", "computerUse": false, "inCycle": true,
       "instruction": "按最新设计实现或修改后端运行引擎和接口。接口细节可以直接和 Sol 对齐（有交流额度）。",
       "addedBy": "user"
     },
     {
       "id": "test", "title": "运行测试并写报告", "owner": "terra61", "kind": "test",
-      "dependsOn": ["frontend", "backend"], "access": "write", "workspace": null, "computerUse": false, "inCycle": true,
+      "dependsOn": ["frontend", "backend"], "access": "write", "workspace": null, "worktree": "inherit", "acceptanceCheckId": "server-tests", "computerUse": false, "inCycle": true,
       "instruction": "运行前后端测试，必要时启动客户端核对界面。报告写明通过数和失败数、每个失败项的复现步骤，以及你的判断。不要修改源码。",
       "addedBy": "user"
     },
     {
       "id": "review", "title": "审阅测试报告", "owner": "astra", "kind": "review",
-      "dependsOn": ["test"], "access": "read-only", "workspace": null, "computerUse": false, "inCycle": true,
+      "dependsOn": ["test"], "access": "read-only", "workspace": null, "worktree": "inherit", "acceptanceCheckId": null, "computerUse": false, "inCycle": true,
       "instruction": "阅读本轮测试报告。设计不需要再改时，回复认可（approved=true）；否则列出要优化的设计点，作为下一轮设计的输入。",
       "addedBy": "conductor"
     }
@@ -67,6 +67,13 @@
   "checkpoints": [],
   "supervision": {"stallMinutes": 20, "followUpMinutes": 15, "maxNudges": 2},
   "budget": {"maxTurns": 40, "maxMinutes": 300, "maxParallel": 3},
+  "worktreeMode": "auto",
+  "readOnlyObserve": false,
+  "proposedCheckCommands": [
+    {"id":"server-tests","label":"服务端测试","argv":["python","-m","unittest","discover","-s","server/tests"],"workspace":null},
+    {"id":"flutter","label":"客户端测试","argv":["flutter","test"],"workspace":"client"}
+  ],
+  "templateId": null,
   "locks": [
     "tasks.read.owner",
     "tasks.design.owner",
@@ -88,7 +95,6 @@
     "名单里的 Neon 是成员 carbon（模型 gemini-4-neon）；6.2 Sol 是 sol，6.1 Sol 是 sol61，6.1 Terra 是 terra61"
   ],
   "questions": [
-    {"id": "testCommand", "question": "测试用什么命令？", "default": "后端 python -m unittest discover -s server/tests；前端 cd client && flutter test"},
     {"id": "showDesign", "question": "第一版设计完成后，要不要先给你过目再开工？", "default": "不暂停，只通知你"}
   ]
 }

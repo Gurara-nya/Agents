@@ -8,14 +8,13 @@ import re
 from pathlib import Path
 
 from dulwich import porcelain
-from dulwich.errors import CommitError
+from dulwich.errors import CommitError, ObjectFormatException
 from dulwich.index import ConflictedIndexEntry
 from dulwich.object_store import tree_lookup_path
-from dulwich.repo import Repo
 from dulwich.objects import Blob
-from dulwich.errors import ObjectFormatException
+from dulwich.repo import Repo
 
-from .file_store import ApiError, TEXT_LIMIT, relative, number, iso_time
+from .file_store import TEXT_LIMIT, ApiError, iso_time, number, relative
 
 
 def _head(repo):
@@ -43,7 +42,7 @@ def _changes(repo):
 
     def row(k):
         path = k.decode("utf8", errors="replace").replace("\\", "/")
-        return rows.setdefault(path, dict(path=path, staged=None, working=None))
+        return rows.setdefault(path, {"path": path, "staged": None, "working": None})
 
     for kind, files in status.staged.items():
         for name in files:
@@ -62,15 +61,15 @@ def changes(root, q):
         branch, head = _head(repo)
         offset = number(q.get("offset"), 0, 0, 5000000, "offset")
         limit = number(q.get("limit"), 100, 1, 500, "limit")
-        return dict(
-            branch=branch,
-            head=head.decode() if head else None,
-            indexVersion=_index_tag(repo),
-            items=rows[offset : offset + limit],
-            offset=offset,
-            total=len(rows),
-            nextOffset=offset + limit if offset + limit < len(rows) else None,
-        )
+        return {
+            "branch": branch,
+            "head": head.decode() if head else None,
+            "indexVersion": _index_tag(repo),
+            "items": rows[offset : offset + limit],
+            "offset": offset,
+            "total": len(rows),
+            "nextOffset": offset + limit if offset + limit < len(rows) else None,
+        }
 
 
 def history(root, q):
@@ -85,17 +84,17 @@ def history(root, q):
             for entry in itertools.islice(repo.get_walker(max_entries=offset + limit + 1), offset, None):
                 c = entry.commit
                 items.append(
-                    dict(
-                        sha=c.id.decode(),
-                        parents=[p.decode() for p in c.parents],
-                        author=c.author.decode(errors="replace"),
-                        at=iso_time(c.commit_time),
-                        message=c.message.decode("utf8", errors="replace")[:8192],
-                    )
+                    {
+                        "sha": c.id.decode(),
+                        "parents": [p.decode() for p in c.parents],
+                        "author": c.author.decode(errors="replace"),
+                        "at": iso_time(c.commit_time),
+                        "message": c.message.decode("utf8", errors="replace")[:8192],
+                    }
                 )
-        return dict(
-            items=items[:limit], offset=offset, nextOffset=offset + limit if len(items) > limit else None
-        )
+        return {
+            "items": items[:limit], "offset": offset, "nextOffset": offset + limit if len(items) > limit else None
+        }
 
 
 def _object_bytes(repo, sha):
@@ -127,7 +126,10 @@ def diff(root, q):
     with Repo(str(root)) as repo:
         idx = repo.open_index()
         key = name.encode()
-        ent = idx[key] if key in idx else None
+        try:
+            ent=idx[key]
+        except KeyError:
+            ent=None
         if isinstance(ent, ConflictedIndexEntry):
             raise ApiError(409, "git_conflict", "请先处理索引冲突")
         if ent and ent.size > TEXT_LIMIT:
@@ -158,9 +160,9 @@ def diff(root, q):
                 raise UnicodeError()
             a, b = left.decode("utf8"), right.decode("utf8")
         except UnicodeError:
-            return dict(
-                path=name, scope=scope, binary=True, changed=left != right, diff=None, truncated=False
-            )
+            return {
+                "path": name, "scope": scope, "binary": True, "changed": left != right, "diff": None, "truncated": False
+            }
         left_lines, right_lines = a.splitlines(keepends=True), b.splitlines(keepends=True)
         if max(len(left_lines), len(right_lines)) > 20000:
             raise ApiError(413, "preview_limit", "差异超过行数上限", maxLines=20000)
@@ -175,14 +177,14 @@ def diff(root, q):
             used += len(line)
             if used > 131072:
                 break
-        return dict(
-            path=name,
-            scope=scope,
-            binary=False,
-            changed=left != right,
-            diff="".join(output),
-            truncated=used > 131072,
-        )
+        return {
+            "path": name,
+            "scope": scope,
+            "binary": False,
+            "changed": left != right,
+            "diff": "".join(output),
+            "truncated": used > 131072,
+        }
 
 
 def mutate(root, operation, body):
@@ -236,7 +238,7 @@ def mutate(root, operation, body):
                 if any(n not in staged for n in paths):
                     raise ApiError(409, "not_staged", "所选文件不在暂存更改中")
                 repo.get_worktree().unstage(paths)
-            return dict(head=actual, indexVersion=_index_tag(repo), paths=paths)
+            return {"head": actual, "indexVersion": _index_tag(repo), "paths": paths}
         if not branch:
             raise ApiError(409, "detached_head", "请先切换到本地分支")
         message = body.get("message")
@@ -262,4 +264,4 @@ def mutate(root, operation, body):
             key = repo.get_worktree().commit(message=message.encode(), author=identity, committer=identity)
         except CommitError as e:
             raise ApiError(409, "git_commit_failed", str(e)) from e
-        return dict(sha=key.decode(), head=key.decode(), branch=branch, indexVersion=_index_tag(repo))
+        return {"sha": key.decode(), "head": key.decode(), "branch": branch, "indexVersion": _index_tag(repo)}

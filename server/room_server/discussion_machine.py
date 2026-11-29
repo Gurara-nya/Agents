@@ -1,14 +1,15 @@
 from __future__ import annotations
-from .work_state import transition
 
 import asyncio
 import json
+
 from .fleet import Conflict
 from .ledger import digest
+from .models import BoardItemStatus, utc_now_iso
 from .process_trace import clean
 from .round_flow import handoff_meta
-from .models import BoardItemStatus, utc_now_iso
 from .storage import new_id
+from .work_state import transition
 
 
 class DiscussionMachine:
@@ -82,22 +83,22 @@ class DiscussionMachine:
                 if not 2 <= limit <= 32 or limit < len(to):
                     raise ValueError("轮次上限须覆盖全部参与者，且不超过 32")
                 goal = opts.get("doneWhen") or "汇总各方结论、分歧和待办，交回用户"
-                task = dict(
-                    id=new_id("task"),
-                    roomId=room,
-                    roundId=mid,
-                    mode=mode,
-                    goal=text,
-                    ownerId="user",
-                    participantIds=to,
-                    workItemId=body.get("workItemId"),
-                    handoffs=0,
-                    handoffLimit=limit,
-                    status="running",
-                    holderId=to[0],
-                    criteria=[dict(text=goal, done=False)],
-                    chain=[],
-                )
+                task = {
+                    "id": new_id("task"),
+                    "roomId": room,
+                    "roundId": mid,
+                    "mode": mode,
+                    "goal": text,
+                    "ownerId": "user",
+                    "participantIds": to,
+                    "workItemId": body.get("workItemId"),
+                    "handoffs": 0,
+                    "handoffLimit": limit,
+                    "status": "running",
+                    "holderId": to[0],
+                    "criteria": [{"text": goal, "done": False}],
+                    "chain": [],
+                }
                 task_id = task["id"]
                 recipients = to[:1]
                 self.s.save_task(room, task, select=True)
@@ -223,12 +224,14 @@ class DiscussionMachine:
             )
             self.s.delivery(room, row["source"], member, "done")
             transition(self.s, row["id"], "done")
-            self.s.sql.execute(
-                "UPDATE host_bindings SET verified=(model=?),last_seen=max(last_seen,?) WHERE room=? AND member=?",
-                (model, seen, room, member),
-            )
-            self.commit_context(room, member, mid)
-            requested = self.s.binding(room, member)["model"]
+            scoped = getattr(self, "orchestrator", None) and self.orchestrator.linked(room, mid)
+            if not scoped:
+                self.s.sql.execute(
+                    "UPDATE host_bindings SET verified=(model=?),last_seen=max(last_seen,?) WHERE room=? AND member=?",
+                    (model, seen, room, member),
+                )
+                self.commit_context(room, member, mid)
+            requested = model if scoped else self.s.binding(room, member)["model"]
             self.status(
                 room, member, "idle", None if requested == model else f"运行时将 {requested} 改派至 {model}"
             )
@@ -275,6 +278,8 @@ class DiscussionMachine:
                     meta=handoff_meta(task, hop, n, self.s.flow.target_reply(room, task["id"], hop)),
                 )
             self.trace.finish(room, mid, "done", model=model)
+            if scoped:
+                self.orchestrator.completed(room, mid, "done")
             assignment = self.s.obj("assignment", room, mid)
             if assignment and task.get("status") != "stopped" and not self.s.obj("planRequest", room, mid):
                 item = self.work_items.get(room, assignment["itemId"])
@@ -293,11 +298,11 @@ class DiscussionMachine:
                     "briefJob",
                     room,
                     mid,
-                    dict(
-                        room_id=room,
-                        author_id=member,
-                        title=f"{self.s.profiles.profile(member)['name']} → {next_member or '用户'}",
-                        bullets=(
+                    {
+                        "room_id": room,
+                        "author_id": member,
+                        "title": f"{self.s.profiles.profile(member)['name']} → {next_member or '用户'}",
+                        "bullets": (
                             [
                                 signal["summary"],
                                 *signal["agreements"],
@@ -307,11 +312,11 @@ class DiscussionMachine:
                             if signal
                             else [answer[:1800]]
                         ),
-                        kind="handoff" if next_member else "progress",
-                        milestone_id="ms_" + mid,
-                        ref_message_ids=list(dict.fromkeys([anchor, mid])),
-                        to_member_id=next_member,
-                    ),
+                        "kind": "handoff" if next_member else "progress",
+                        "milestone_id": "ms_" + mid,
+                        "ref_message_ids": list(dict.fromkeys([anchor, mid])),
+                        "to_member_id": next_member,
+                    },
                 )
         if structured:
             self.task_card(room, task, "doing" if next_member else "review", next_member or "user")
@@ -412,4 +417,4 @@ class DiscussionMachine:
                         if target != "user":
                             self.s.enqueue(room, mid, target)
         self.kick()
-        return dict(id=mid, accepted=True, to=to)
+        return {"id": mid, "accepted": True, "to": to}

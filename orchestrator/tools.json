@@ -140,7 +140,7 @@
       "name": "run_check",
       "phase": 2,
       "description": "由宿主在项目里运行一条检查命令（例如单元测试），结果作为证据保存。遵守审批规则。",
-      "inputSchema": {"type": "object", "required": ["command"], "properties": {"command": {"type": "string"}, "workspace": {"type": "string"}}}
+      "inputSchema": {"type": "object", "required": ["command"], "properties": {"command": {"oneOf": [{"type":"string"},{"type":"array","minItems":1,"items":{"type":"string","minLength":1}}]}, "workspace": {"type": "string"}}}
     }
   ],
   "member": [

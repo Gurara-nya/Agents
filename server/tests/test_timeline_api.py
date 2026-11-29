@@ -136,7 +136,7 @@ class TimelineApi(unittest.IsolatedAsyncioTestCase):
             e["data"] for e in events if e["type"] == "message.updated" and e["data"]["messageId"] == "root"
         ]
         self.assertTrue(changes and all("body" not in e["patch"] for e in changes))
-        self.assertEqual([e["revision"] for e in changes], sorted(set(e["revision"] for e in changes)))
+        self.assertEqual([e["revision"] for e in changes], sorted({e["revision"] for e in changes}))
         snap = [e for e in events if e["type"] == "round.updated" and e["data"]["id"] == "root"][-1]["data"]
         self.assertEqual(snap, rounds[0])
         old = (await self.api("GET", "events", query={"messageEvents": "legacy", "limit": 500}))[1][

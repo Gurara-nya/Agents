@@ -7,10 +7,11 @@ import sys
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch, AsyncMock
+from unittest.mock import AsyncMock, patch
+
 from room_server import schema
-from room_server.storage import RoomDatabase, SCHEMA_SQL
 from room_server.models import utc_now_iso
+from room_server.storage import SCHEMA_SQL, RoomDatabase
 from room_server.work_state import transition
 
 if __package__:
@@ -44,9 +45,8 @@ class Structure(unittest.IsolatedAsyncioTestCase):
                 c.execute("CREATE TABLE partial_upgrade(id)")
                 raise RuntimeError("fixture migration failure")
 
-            with patch.object(schema, "MIGRATIONS", ((4, schema.typed_state), (5, fail))):
-                with self.assertRaisesRegex(RuntimeError, "fixture migration"):
-                    RoomDatabase(path)
+            with patch.object(schema, "MIGRATIONS", ((4, schema.typed_state), (5, fail))), self.assertRaisesRegex(RuntimeError, "fixture migration"):
+                RoomDatabase(path)
             self.assertEqual(old.execute("PRAGMA user_version").fetchone()[0], 3)
             self.assertEqual(old.execute("SELECT id FROM host_objects").fetchone()[0], "ap")
             self.assertFalse(
@@ -78,7 +78,7 @@ class Structure(unittest.IsolatedAsyncioTestCase):
             keys.append(key)
             with self.s.transaction():
                 self.s.post("r", "system", "公开上下文" * 500, round_source=row["source"])
-                text, seen = self.q.prompt(row)
+                text, _seen = self.q.prompt(row)
                 rec = self.s.obj("turnContext", "r", key)
                 self.assertLessEqual(rec["estimatedTokens"], 512)
                 self.assertEqual(text, rec["text"])

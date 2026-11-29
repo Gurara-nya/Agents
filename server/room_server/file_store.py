@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -11,7 +12,6 @@ import tempfile
 import threading
 import time
 import uuid
-import json
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
@@ -25,7 +25,7 @@ MAX_ITEMS = 10000
 PRIVATE = ".git"
 CROSS_VOLUME_AREA = ".agents-host-private"
 _BAD = re.compile(r'[<>:"\\|?*\x00-\x1f]')
-_RESERVED = re.compile(r"^(?:CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])(?:\.|$)", re.I)
+_RESERVED = re.compile(r"^(?:CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])(?:\.|$)", re.IGNORECASE)
 
 
 class ApiError(ValueError):
@@ -204,14 +204,14 @@ class WorkspaceFiles:
     def meta(self, root, path, *, version=True):
         s = path.stat()
         is_dir = stat.S_ISDIR(s.st_mode)
-        return dict(
-            path=path.relative_to(root).as_posix() if path != root else "",
-            name=path.name,
-            type="directory" if is_dir else "file",
-            size=None if is_dir else s.st_size,
-            modifiedAt=iso_time(s.st_mtime),
-            etag=self.revision(path) if version else None,
-        )
+        return {
+            "path": path.relative_to(root).as_posix() if path != root else "",
+            "name": path.name,
+            "type": "directory" if is_dir else "file",
+            "size": None if is_dir else s.st_size,
+            "modifiedAt": iso_time(s.st_mtime),
+            "etag": self.revision(path) if version else None,
+        }
 
     def listing(self, root, path, offset, limit, query, entry_type=None):
         from .previews import classify
@@ -252,13 +252,13 @@ class WorkspaceFiles:
                 continue
             row["previewKind"] = "directory" if row["type"] == "directory" else classify(name)[0]
             rows.append(row)
-        return dict(
-            path=path.relative_to(root).as_posix() if path != root else "",
-            items=rows,
-            total=len(names),
-            offset=offset,
-            nextOffset=end if end < len(names) else None,
-        )
+        return {
+            "path": path.relative_to(root).as_posix() if path != root else "",
+            "items": rows,
+            "total": len(names),
+            "offset": offset,
+            "nextOffset": end if end < len(names) else None,
+        }
 
     def condition(self, path, match, none):
         if match and none:
@@ -414,7 +414,7 @@ class WorkspaceFiles:
         info = self.meta(root, source)
         slot = self.trash_dir(root) / uuid.uuid4().hex
         slot.mkdir()
-        record = dict(id=slot.name, entry=info, deletedAt=iso_time(time.time()))
+        record = {"id": slot.name, "entry": info, "deletedAt": iso_time(time.time())}
         try:
             (slot / "entry.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf8")
             source.rename(slot / "payload")

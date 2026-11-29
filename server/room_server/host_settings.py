@@ -3,8 +3,10 @@
 import json
 import os
 from pathlib import Path
+
 from .file_store import ApiError
 from .models import utc_now_iso
+from .orchestrator.settings import DEFAULTS, checked
 
 
 class HostSettings:
@@ -16,17 +18,17 @@ class HostSettings:
                     "hostSettings",
                     "",
                     "current",
-                    dict(
-                        revision=1,
-                        defaultMembers=["astra", "sol", "carbon"],
-                        scribeModel=store.profiles.profile("scribe")["model"],
-                        idleMinutes=30,
-                        contextBudgetTokens=4096,
-                        scribeBatchSeconds=25,
-                        retentionDays=0,
-                        retentionTurns=0,
-                        maxParallel=5,
-                    ),
+                    {
+                        "revision": 1,
+                        "defaultMembers": ["astra", "sol", "carbon"],
+                        "scribeModel": store.profiles.profile("scribe")["model"],
+                        "idleMinutes": 30,
+                        "contextBudgetTokens": 4096,
+                        "scribeBatchSeconds": 25,
+                        "retentionDays": 0,
+                        "retentionTurns": 0,
+                        "maxParallel": 5,
+                    },
                 )
         self.s.sql.execute(
             "CREATE TABLE IF NOT EXISTS retired_runs(room TEXT,id TEXT,summary TEXT,retired_at TEXT,PRIMARY KEY(room,id))"
@@ -34,7 +36,11 @@ class HostSettings:
 
     def get(self):
         item = self.s.obj("hostSettings", "", "current")
-        return {**item, "etag": f'"host-{item["revision"]}"'}
+        return {
+            **item,
+            "orchestrator": {**DEFAULTS, **item.get("orchestrator", {})},
+            "etag": f'"host-{item["revision"]}"',
+        }
 
     def patch(self, body, tag):
         limits = {
@@ -45,7 +51,7 @@ class HostSettings:
             "retentionTurns": (0, 100000),
             "maxParallel": (1, 32),
         }
-        if not body or body.keys() - (limits.keys() | {"defaultMembers", "scribeModel"}):
+        if not body or body.keys() - (limits.keys() | {"defaultMembers", "scribeModel", "orchestrator"}):
             raise ApiError(400, "invalid_host_settings", "配置字段无效")
         for k, (lo, hi) in limits.items():
             if k in body and (type(body[k]) is not int or not lo <= body[k] <= hi):
@@ -66,6 +72,11 @@ class HostSettings:
             prior = self.get()
             self.s.profiles.check_tag(tag, prior["etag"])
             prior.pop("etag")
+            if "orchestrator" in body:
+                body = {
+                    **body,
+                    "orchestrator": {**prior["orchestrator"], **checked(body["orchestrator"], store=self.s)},
+                }
             prior.update(body)
             prior["revision"] += 1
             self.s.save("hostSettings", "", "current", prior)
@@ -76,6 +87,8 @@ class HostSettings:
                 )
             out = self.get()
             self.s.event("host.settings.updated", None, out)
+            if "orchestrator" in body:
+                self.s.event("orchestrator.settings.updated", None, {"settings": out["orchestrator"]})
         return out
 
     def storage(self):
@@ -159,16 +172,16 @@ class HostSettings:
                 self.s.event(
                     "turn.process.updated",
                     room,
-                    dict(
-                        roomId=room,
-                        turnKey=key,
-                        memberId=row["member"],
-                        revision=summary["revision"],
-                        state=row["state"],
-                        group=None,
-                        stepId=None,
-                        summary=card,
-                        overflow=True,
-                    ),
+                    {
+                        "roomId": room,
+                        "turnKey": key,
+                        "memberId": row["member"],
+                        "revision": summary["revision"],
+                        "state": row["state"],
+                        "group": None,
+                        "stepId": None,
+                        "summary": card,
+                        "overflow": True,
+                    },
                 )
         return len(rows)

@@ -1,11 +1,12 @@
 from __future__ import annotations
-from .work_state import transition, Delivery
 
 import asyncio
 import logging
+
 from .fleet import Conflict
-from .process_trace import clean
 from .models import utc_now_iso
+from .process_trace import clean
+from .work_state import Delivery, transition
 
 
 class DeliveryQueue:
@@ -14,7 +15,8 @@ class DeliveryQueue:
             return
         for row in self.s.sql.execute("SELECT DISTINCT room,member FROM host_work WHERE state='queued'"):
             key = tuple(row)
-            if len(self.running) >= self.settings.get()["maxParallel"]:
+            conductors = len(self.orchestrator.conductor.active) if getattr(self, "orchestrator", None) else 0
+            if len(self.running) + conductors >= self.settings.get()["maxParallel"]:
                 break
             if key not in self.running:
                 task = self.s.obj("task", key[0], "current", {})
@@ -27,6 +29,15 @@ class DeliveryQueue:
             "SELECT * FROM host_work WHERE room=? AND member=? AND state='queued' ORDER BY id", key
         )
         for row in rows:
+            if getattr(self, "orchestrator", None):
+                lock = self.s.sql.execute(
+                    "SELECT run_id FROM orchestrator_member_locks WHERE room=? AND member=?", key
+                ).fetchone()
+                link = self.orchestrator.linked(row["room"], row["reply"])
+                if lock and (not link or lock[0] != link[0]["id"]):
+                    continue
+                if link and link[0]["state"] != "running":
+                    continue
             if row["task"] is None or self.s.task(key[0], row["task"]).get("status") == "running":
                 return Delivery(**dict(row))
         return None
@@ -48,7 +59,7 @@ class DeliveryQueue:
                             "SELECT state FROM host_work WHERE id=?", (row["id"],)
                         ).fetchone()
                         if recorded and recorded["state"] == "done":
-                            logging.exception(
+                            logging.getLogger(__name__).exception(
                                 "Native reply committed; post-processing needs reconciliation for work %s",
                                 row["id"],
                             )
@@ -87,6 +98,9 @@ class DeliveryQueue:
                         self._failed(row, state, msg)
                         await self.f.retire(*key)
                     finally:
+                        if key in self.f.run_workspaces:
+                            self.f.run_workspaces.pop(key, None)
+                            await self.f.retire(*key)
                         self.expire(key)
                         self.active.pop(key, None)
                         self.f.turn_policy.pop(key, None)
@@ -108,6 +122,8 @@ class DeliveryQueue:
             self.s.change(room, turn, state="cancelled")
         self.s.delivery(room, row["source"], member, "cancelled")
         self.trace.cancel_queued(room, turn)
+        if orch := getattr(self, "orchestrator", None):
+            orch.completed(room, turn, "cancelled")
         task = self.s.task(room, row["task"])
         if row["task"] and task.get("id") == row["task"] and task.get("status") in ("running", "paused"):
             remaining = self.s.sql.execute(

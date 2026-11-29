@@ -1,8 +1,8 @@
 from __future__ import annotations
-from .work_state import transition, native_started
 
-from .process_trace import clean
 from .models import utc_now_iso
+from .process_trace import clean
+from .work_state import native_started, transition
 
 
 class TurnRunner:
@@ -33,7 +33,14 @@ class TurnRunner:
             )
             self.s.delivery(room, row["source"], member, "working")
             self.status(room, member, "thinking")
-        peer = await self.f.ensure(room, member)
+        orch = getattr(self, "orchestrator", None)
+        scoped = orch and orch.linked(room, row["reply"])
+        if scoped:
+            from .orchestrator.member_runtime import launch
+
+            peer = await launch(orch, row)
+        else:
+            peer = await self.f.ensure(room, member)
         with self.s.transaction():
             self.trace.step(
                 room,
@@ -58,6 +65,10 @@ class TurnRunner:
         if self.s.obj("cancel", room, str(row["id"]), False):
             raise InterruptedError("回合已取消")
         text, seen = self.prompt(row)
+        if scoped:
+            from .orchestrator.member_runtime import prompt
+
+            text = prompt(orch, row, text)
         with self.s.transaction():
             transition(self.s, row["id"], "working")
         peer.question = lambda method, params: self.questions.ask(row, method, params)
@@ -195,20 +206,20 @@ class TurnRunner:
                     return
                 manifest = self.trace.files.evidence(room, mid)
                 applied = [f for f in manifest["items"] if f["changed"]]
-                item = dict(
-                    id=aid,
-                    roomId=room,
-                    kind="patch",
-                    projectId=self.f.workspace_project(room, row["member"]).id,
-                    workspaceCwd=self.f.workspace(room, row["member"])["configuredCwd"],
-                    title="本轮文件差异",
-                    authorId=row["member"],
-                    createdAt=prior.get("createdAt") or utc_now_iso(),
-                    diff=patch,
-                    additions=sum(f["additions"] or 0 for f in applied),
-                    deletions=sum(f["deletions"] or 0 for f in applied),
-                    statsComplete=manifest["complete"] and all(f["statsComplete"] for f in applied),
-                )
+                item = {
+                    "id": aid,
+                    "roomId": room,
+                    "kind": "patch",
+                    "projectId": self.f.workspace_project(room, row["member"]).id,
+                    "workspaceCwd": self.f.workspace(room, row["member"])["configuredCwd"],
+                    "title": "本轮文件差异",
+                    "authorId": row["member"],
+                    "createdAt": prior.get("createdAt") or utc_now_iso(),
+                    "diff": patch,
+                    "additions": sum(f["additions"] or 0 for f in applied),
+                    "deletions": sum(f["deletions"] or 0 for f in applied),
+                    "statsComplete": manifest["complete"] and all(f["statsComplete"] for f in applied),
+                }
                 self.s.save("artifact", room, aid, item, "artifact.created")
                 ids = self.s.message(room, mid).get("artifactIds", [])
                 if aid not in ids:
@@ -235,6 +246,8 @@ class TurnRunner:
             transition(self.s, row["id"], state)
             self.status(room, member, "idle" if state == "cancelled" else "error", error)
             self.collab.finish_turn(row, error, state)
+            if orch := getattr(self, "orchestrator", None):
+                orch.completed(room, row["reply"], state)
             task = self.s.task(room, row["task"])
             if row["task"] and task.get("id") == row["task"] and task.get("status") != "stopped":
                 task.update(status="awaitingUser", holderId="user")

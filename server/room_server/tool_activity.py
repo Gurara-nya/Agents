@@ -47,7 +47,7 @@ _SECRET_NAME = re.compile(
     r"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|"
     r"(?:client[_-]?)?secret|password|passwd|authorization|proxy[_-]?authorization|"
     r"(?:set[-_])?cookie|private[_-]?key|credential)",
-    re.I,
+    re.IGNORECASE,
 )
 _ASSIGNMENT = re.compile(
     r"(?i)(?<![\w-])((?:[\w.-]{1,64}[_-])?" + _SECRET_NAME.pattern + r"""["']?\s*[:=]\s*)"""
@@ -261,10 +261,10 @@ def tool_identity(server, tool):
         server = server[5:]
     elif server == "mcp_roundtable":
         server = "roundtable"
-    qualified = re.fullmatch(r"(?:run |call )?mcp__([\w.-]+)__([\w.-]+)", tool, re.I)
+    qualified = re.fullmatch(r"(?:run |call )?mcp__([\w.-]+)__([\w.-]+)", tool, re.IGNORECASE)
     if qualified:
         return server or qualified[1], qualified[2]
-    match = re.fullmatch(r"(?:run |call )?(?:mcp_roundtable_|roundtable[./:])([\w.-]+)", tool, re.I)
+    match = re.fullmatch(r"(?:run |call )?(?:mcp_roundtable_|roundtable[./:])([\w.-]+)", tool, re.IGNORECASE)
     if match:
         return server or "roundtable", match[1]
     return server, tool

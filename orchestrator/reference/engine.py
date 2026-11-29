@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import shlex
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
@@ -61,14 +62,16 @@ def overlaps(a, b):
 
 
 class Run:
-    def __init__(self, plan, roster, *, now=0.0):
-        """roster：成员 ID → 显示名。"""
+    def __init__(self, plan, roster, *, now=0.0, git_available=False, external_busy=None):
+        """roster：成员 ID → 显示名。external_busy 可选函数 (member)->bool 用于跨 Run 成员占用检查。"""
         problems = plans.validate(plan, roster)
         if problems:
             raise plans.PlanError("；".join(problems))
         self.plan = plan
         self.names = dict(roster)
         self.now = now
+        self.git_available = git_available
+        self.external_busy = external_busy
         self.iteration = 1
         self.state = "running"
         self.turns = 0  # 成员回合数（计入预算）
@@ -77,6 +80,8 @@ class Run:
         self.channel_use = Counter()  # (渠道 ID, 迭代或 0) → 已发消息数
         self.pending = defaultdict(list)  # 成员 → 还没处理的同伴消息
         self.inbox = defaultdict(list)  # 成员 → 转给他的报告
+        self.discussions = []
+        self.checks = []
         self.events = []
         self.log = []
         self.user_items = []
@@ -85,6 +90,7 @@ class Run:
         self.budget_warned = False
         self.user_approved = False
         self.custom_done = {}
+        self.approved_check_grants = set()  # 设备用户确认后才写入，与模型提议的 proposedCheckCommands 分离
         self._instantiate()
         self.emit("run.started")
 
@@ -153,14 +159,17 @@ class Run:
         if tid not in self.ready():
             raise ToolError(f"{tid} 的前置任务还没完成，或上游还有没处理完的交流")
         task, busy = self.tasks[tid], self.working()
-        if any(r.owner == tr.owner for r in busy):
+        if any(r.owner == tr.owner for r in busy) or (self.external_busy and self.external_busy(tr.owner)):
             raise ToolError(f"{self.name(tr.owner)} 正在做别的任务")
         if len(busy) >= self.plan["budget"]["maxParallel"]:
             raise ToolError("已到并行上限")
         if task["access"] == "write":
+            wt_mode = self.plan.get("worktreeMode", "auto")
+            task_wt = task.get("worktree", "inherit")
+            can_isolate = self.git_available and wt_mode != "serialize" and task_wt != "shared"
             for r in busy:
                 other = self.tasks[r.task]
-                if other["access"] == "write" and overlaps(task.get("workspace"), other.get("workspace")):
+                if not can_isolate and other["access"] == "write" and overlaps(task.get("workspace"), other.get("workspace")):
                     raise ToolError(f"{r.task} 正在写同一目录，写任务需要排队")
         if task.get("computerUse") and any(self.tasks[r.task].get("computerUse") for r in busy):
             raise ToolError("桌面正被另一个任务使用")
@@ -275,6 +284,51 @@ class Run:
 
     def tool_note(self, text):
         self.say("指挥者", f"笔记：{text}")
+
+    def tool_open_discussion(self, members, topic, rounds=2, goal=""):
+        unknown = [m for m in members if m not in self.names]
+        if unknown or len(set(members)) < 2:
+            raise ToolError("专题讨论至少需要两位名单内的不同成员")
+        effective = SAFETY_ROUNDS if rounds is None else max(1, int(rounds))
+        disc = {
+            "id": f"disc_{len(self.discussions) + 1}",
+            "members": list(members),
+            "topic": topic,
+            "roundsLimit": effective,
+            "goal": goal,
+            "state": "active",
+        }
+        self.discussions.append(disc)
+        self.say("指挥者", f"发起专题讨论「{topic}」（{'↔'.join(self.name(m) for m in members)}，上限 {effective} 轮）")
+        return disc
+
+    def confirm_checks(self,check_ids=()):
+        proposals={c["id"]:c for c in self.plan["proposedCheckCommands"]}
+        selected=[]
+        for key in check_ids:
+            c=proposals.get(key)
+            if not c or any(any(x in token for x in ";&|<>") for token in c["argv"]):
+                raise ToolError("命令不可授权")
+            selected.append((tuple(c["argv"]),c["workspace"]))
+        self.approved_check_grants.update(selected)
+
+    def tool_run_check(self, command, workspace=None, *, exit_code=0, output=""):
+        args=command if isinstance(command,list) else [s.strip(chr(34)).strip(chr(39)) for s in shlex.split(command,posix=False)]
+        approved=(tuple(args),workspace) in self.approved_check_grants
+        entry = {
+            "id": f"chk_{len(self.checks) + 1}",
+            "iteration": self.iteration,
+            "command": command,
+            "workspace": workspace,
+            "preApproved": approved,
+            "exitCode": exit_code,
+            "passed": exit_code == 0,
+            "outputExcerpt": output[:500],
+            "at": self.now,
+        }
+        self.checks.append(entry)
+        self.say("宿主", f"执行检查「{command}」：{'通过' if entry['passed'] else f'失败(exit={exit_code})'}")
+        return entry
 
     def tool_wait(self, reason=""):
         return None
@@ -473,8 +527,8 @@ class Run:
         """指挥者每次被唤醒时看到的状态摘要。重启或上下文压缩后，以它为准。"""
         b, cycle = self.plan["budget"], self.plan.get("cycle")
         rounds = f"第 {self.iteration}/{cycle['maxIterations']} 轮" if cycle else "不迭代"
-        lines = [f"[{clock(self.now)} · {rounds} · 回合 {self.turns}/{b['maxTurns']} · "
-                 f"已用 {int(self.now)}/{b['maxMinutes']} 分钟 · {STATE_NAMES[self.state]}]"]
+        lines = [(f"[{clock(self.now)} · {rounds} · 回合 {self.turns}/{b['maxTurns']} · "
+                 f"已用 {int(self.now)}/{b['maxMinutes']} 分钟 · {STATE_NAMES[self.state]}]")]
         lines.append("完成标准：" + "；".join(
             f"{c['text']}（{'已满足' if self.condition(c) else '未满足'}）" for c in self.plan["doneWhen"]))
         busy = [f"{self.name(tr.owner)}「{self.tasks[tr.task]['title']}」已做 {int(self.now - tr.started)} 分钟，"

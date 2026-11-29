@@ -221,6 +221,42 @@
           "modelName": {
             "type": "string"
           },
+          "permissionPresets": {
+            "items": {
+              "properties": {
+                "available": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "id": {
+                  "enum": [
+                    "readOnly",
+                    "askFirst",
+                    "autoRules",
+                    "handsOff",
+                    "fullAccess"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "description",
+                "available"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "reasoningEfforts": {
             "items": {
               "type": "string"
@@ -250,7 +286,8 @@
           "defaultAgyMode",
           "agyModeDetails",
           "supportsTurbo",
-          "extraConfigOptions"
+          "extraConfigOptions",
+          "permissionPresets"
         ],
         "type": "object"
       },
@@ -324,6 +361,19 @@
             "type": "string"
           },
           "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "permissionPreset": {
+            "enum": [
+              "readOnly",
+              "askFirst",
+              "autoRules",
+              "handsOff",
+              "fullAccess"
+            ],
             "type": "string"
           },
           "planGate": {
@@ -374,6 +424,87 @@
           "memberId": {
             "type": "string"
           },
+          "model": {
+            "properties": {
+              "profileDefault": {
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "seat",
+                  "profile"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              },
+              "verified": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "value",
+              "source",
+              "profileDefault",
+              "verified"
+            ],
+            "type": "object"
+          },
+          "permission": {
+            "properties": {
+              "effective": {
+                "$ref": "#/components/schemas/AgentValues"
+              },
+              "preset": {
+                "enum": [
+                  "readOnly",
+                  "askFirst",
+                  "autoRules",
+                  "handsOff",
+                  "fullAccess"
+                ],
+                "type": "string"
+              },
+              "restrictions": {
+                "items": {
+                  "properties": {
+                    "source": {
+                      "enum": [
+                        "planGate",
+                        "orchestratorTask",
+                        "scribe",
+                        "hostGuard"
+                      ],
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "summary": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "preset",
+              "summary",
+              "effective",
+              "restrictions"
+            ],
+            "type": "object"
+          },
           "requested": {
             "$ref": "#/components/schemas/AgentValues"
           },
@@ -408,7 +539,9 @@
           "applied",
           "lastApplied",
           "writeLockHeld",
-          "restrictedByWriteLock"
+          "restrictedByWriteLock",
+          "model",
+          "permission"
         ],
         "type": "object"
       },
@@ -823,6 +956,24 @@
           "etag": {
             "type": "string"
           },
+          "guards": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "memberId": {
             "type": "string"
           },
@@ -844,7 +995,8 @@
           "memberId",
           "etag",
           "revision",
-          "rules"
+          "rules",
+          "guards"
         ],
         "type": "object"
       },
@@ -1042,6 +1194,12 @@
               "blockers": {
                 "type": "integer"
               },
+              "decisions": {
+                "type": "integer"
+              },
+              "orchestrator": {
+                "type": "integer"
+              },
               "questions": {
                 "type": "integer"
               },
@@ -1065,6 +1223,9 @@
                     "string",
                     "null"
                   ]
+                },
+                "blocking": {
+                  "type": "boolean"
                 },
                 "createdAt": {
                   "type": [
@@ -1102,6 +1263,9 @@
                 "roomId": {
                   "type": "string"
                 },
+                "runId": {
+                  "type": "string"
+                },
                 "sourceId": {
                   "type": [
                     "string",
@@ -1109,6 +1273,9 @@
                   ]
                 },
                 "title": {
+                  "type": "string"
+                },
+                "userItemId": {
                   "type": "string"
                 }
               },
@@ -2486,7 +2653,8 @@
               "direct",
               "relay",
               "fanout",
-              "discuss"
+              "discuss",
+              "orchestrate_observe"
             ],
             "type": "string"
           },
@@ -2656,6 +2824,12 @@
           "id": {
             "type": "string"
           },
+          "iteration": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "mandate": {
             "anyOf": [
               {
@@ -2664,6 +2838,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "orchestratorTaskId": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "ownerId": {
@@ -2683,6 +2863,12 @@
           },
           "roomId": {
             "type": "string"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "enum": [
@@ -2880,6 +3066,15 @@
       "CreateProfile": {
         "additionalProperties": false,
         "properties": {
+          "aliases": {
+            "items": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
           "color": {
             "pattern": "^#[0-9a-fA-F]{6}$",
             "type": [
@@ -4557,6 +4752,517 @@
           },
           {
             "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "roomId": {
+                    "type": "string"
+                  },
+                  "run": {
+                    "$ref": "#/components/schemas/RunSummary"
+                  }
+                },
+                "required": [
+                  "roomId",
+                  "run"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "run.created"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "patch": {
+                    "type": "object"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "roomId": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "roomId",
+                  "runId",
+                  "revision",
+                  "patch"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "run.updated"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "actor": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "plan": {
+                    "$ref": "#/components/schemas/OrchestratorPlan"
+                  },
+                  "planEtag": {
+                    "type": "string"
+                  },
+                  "planVersion": {
+                    "type": "integer"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "roomId": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "roomId",
+                  "runId",
+                  "revision",
+                  "planVersion",
+                  "planEtag",
+                  "plan",
+                  "actor",
+                  "note"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "run.plan.updated"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "roomId": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  },
+                  "task": {
+                    "$ref": "#/components/schemas/RunTask"
+                  }
+                },
+                "required": [
+                  "roomId",
+                  "runId",
+                  "revision",
+                  "task"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "run.task.updated"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "channel": {
+                    "$ref": "#/components/schemas/RunChannel"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "roomId": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "roomId",
+                  "runId",
+                  "revision",
+                  "channel"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "run.channel.updated"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "check": {
+                    "$ref": "#/components/schemas/RunCheck"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "roomId": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "roomId",
+                  "runId",
+                  "revision",
+                  "check"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "run.check.recorded"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "conflicts": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "memberId": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "roomId": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  },
+                  "userItem": {
+                    "$ref": "#/components/schemas/RunUserItem"
+                  }
+                },
+                "required": [
+                  "roomId",
+                  "runId",
+                  "revision",
+                  "memberId",
+                  "branch",
+                  "conflicts",
+                  "userItem"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "run.worktree.conflict"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "item": {
+                    "$ref": "#/components/schemas/RunUserItem"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "roomId": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "roomId",
+                  "runId",
+                  "revision",
+                  "item"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "run.user_item.updated"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "entry": {
+                    "$ref": "#/components/schemas/RunLogEntry"
+                  },
+                  "roomId": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "roomId",
+                  "runId",
+                  "entry"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "run.log"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "habits": {
+                    "$ref": "#/components/schemas/OrchestratorHabits"
+                  },
+                  "roomId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "habits"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "orchestrator.habits.updated"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "deleted": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "roomId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "template": {
+                    "$ref": "#/components/schemas/OrchestratorTemplate"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "orchestrator.template.updated"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "createdAt": {
+                "type": "string"
+              },
+              "data": {
+                "properties": {
+                  "roomId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "settings": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "settings"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "type": "integer"
+              },
+              "type": {
+                "const": "orchestrator.settings.updated"
+              }
+            },
+            "required": [
+              "seq",
+              "type",
+              "data"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
               "seq": {
                 "type": "integer"
               },
@@ -5002,6 +5708,45 @@
         ],
         "type": "object"
       },
+      "HabitSuggestion": {
+        "properties": {
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "proposedText": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "roomId": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "runId",
+          "roomId",
+          "scope",
+          "proposedText",
+          "reason",
+          "state",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "HistoryEntry": {
         "properties": {
           "hash": {
@@ -5248,6 +5993,64 @@
           "maxParallel": {
             "type": "integer"
           },
+          "orchestrator": {
+            "additionalProperties": false,
+            "properties": {
+              "approvalWaitWarnMinutes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultFollowUpMinutes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultMaxIterations": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultMaxNudges": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultStallMinutes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultWorktreeMode": {
+                "enum": [
+                  "auto",
+                  "always",
+                  "serialize"
+                ],
+                "type": "string"
+              },
+              "maxActiveRunsPerRoom": {
+                "maximum": 3,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "planningEffort": {
+                "type": "string"
+              },
+              "planningModel": {
+                "type": "string"
+              },
+              "routineEffort": {
+                "type": "string"
+              },
+              "routineModel": {
+                "type": "string"
+              },
+              "unlimitedChannelSafetyCap": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "vendor": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
           "retentionDays": {
             "type": "integer"
           },
@@ -5476,6 +6279,15 @@
           "agentSettings": {
             "$ref": "#/components/schemas/AgentSettings"
           },
+          "aliases": {
+            "items": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
           "archived": {
             "type": "boolean"
           },
@@ -5568,6 +6380,15 @@
       },
       "MemberProfile": {
         "properties": {
+          "aliases": {
+            "items": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
           "archived": {
             "type": "boolean"
           },
@@ -5632,6 +6453,15 @@
               "string",
               "null"
             ]
+          },
+          "aliases": {
+            "items": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
           },
           "archived": {
             "type": "boolean"
@@ -6403,6 +7233,1196 @@
         ],
         "type": "object"
       },
+      "OrchestratorHabits": {
+        "properties": {
+          "etag": {
+            "type": "string"
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "roomId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "roomId",
+          "markdown",
+          "revision",
+          "etag",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "OrchestratorPlan": {
+        "additionalProperties": false,
+        "description": "指挥者把你的一段话编译成的工作安排。为便于用作模型的结构化输出约束，所有字段都必填，可选的值用 null 表示，且不允许额外字段。语义检查（负责人是否在名单里、依赖是否成环、锁定路径是否存在）见 reference/plan.py。",
+        "properties": {
+          "assumptions": {
+            "description": "指挥者替你补的假设，在安排卡上列出",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "budget": {
+            "additionalProperties": false,
+            "properties": {
+              "maxMinutes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxParallel": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxTurns": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "maxTurns",
+              "maxMinutes",
+              "maxParallel"
+            ],
+            "type": "object"
+          },
+          "channels": {
+            "description": "成员之间可以直接交流的渠道",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "type": "string"
+                },
+                "members": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "purpose": {
+                  "type": "string"
+                },
+                "rounds": {
+                  "description": "一来一回算一轮；null 表示不限（宿主仍有安全上限）",
+                  "minimum": 1,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "scope": {
+                  "enum": [
+                    "perIteration",
+                    "total"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "members",
+                "rounds",
+                "scope",
+                "purpose"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "checkpoints": {
+            "description": "在哪些任务之后给你看或等你确认",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "showUser",
+                    "askUser"
+                  ]
+                },
+                "after": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "after",
+                "action"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "cycle": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "maxIterations": {
+                    "maximum": 10,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "onExhausted": {
+                    "enum": [
+                      "askUser",
+                      "stop"
+                    ]
+                  },
+                  "tasks": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "until": {
+                    "description": "满足这些完成标准后停止迭代",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "tasks",
+                  "maxIterations",
+                  "until",
+                  "onExhausted"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "需要反复执行的部分；没有迭代时为 null"
+          },
+          "deliverables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "doneWhen": {
+            "description": "完成标准",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "testsPass",
+                    "approvedBy",
+                    "userApproves",
+                    "custom"
+                  ]
+                },
+                "member": {
+                  "description": "approvedBy 时为认可人，否则为 null",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "member",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "locks": {
+            "description": "你明确说过的内容，例如 tasks.backend.owner、channels.fe-be.rounds；指挥者要改必须先问你",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "proposedCheckCommands": {
+            "description": "模型在安排卡建议的检查命令列表（仅提议，须经用户在设备确认后才写入宿主授权表）",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "argv": {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "label": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "workspace": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "argv",
+                "workspace"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "questions": {
+            "description": "需要你确认的问题，每个都带默认值，不回答就按默认值执行",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "default": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "question": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "question",
+                "default"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "readOnlyObserve": {
+            "description": "是否只读观察运行（定时巡检默认 true，此时禁止 write 任务）",
+            "type": "boolean"
+          },
+          "reports": {
+            "description": "任务完成后，报告转给谁",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "format": {
+                  "enum": [
+                    "testReport",
+                    "summary",
+                    "review"
+                  ]
+                },
+                "fromTask": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fromTask",
+                "to",
+                "format"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "member": {
+                  "description": "成员 ID",
+                  "type": "string"
+                },
+                "responsibility": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "member",
+                "responsibility"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "你的原话，原样保留",
+            "type": "string"
+          },
+          "supervision": {
+            "additionalProperties": false,
+            "properties": {
+              "followUpMinutes": {
+                "description": "催过之后多久复查",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxNudges": {
+                "description": "催几次之后交给你",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "stallMinutes": {
+                "description": "多久没有进展算卡住",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "stallMinutes",
+              "followUpMinutes",
+              "maxNudges"
+            ],
+            "type": "object"
+          },
+          "tasks": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "acceptanceCheckId": {
+                  "description": "引用 proposedCheckCommands 的 id",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "access": {
+                  "enum": [
+                    "read-only",
+                    "write"
+                  ]
+                },
+                "addedBy": {
+                  "description": "你明说的，还是指挥者补充的",
+                  "enum": [
+                    "user",
+                    "conductor"
+                  ]
+                },
+                "computerUse": {
+                  "description": "是否需要操作桌面；同一时间只允许一个",
+                  "type": "boolean"
+                },
+                "dependsOn": {
+                  "description": "同一轮内的前置任务",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "type": "string"
+                },
+                "inCycle": {
+                  "description": "是否每轮迭代都要做",
+                  "type": "boolean"
+                },
+                "instruction": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "read",
+                    "design",
+                    "implement",
+                    "test",
+                    "review",
+                    "report",
+                    "other"
+                  ]
+                },
+                "owner": {
+                  "description": "成员 ID",
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "workspace": {
+                  "description": "写入的子目录；null 表示项目根目录",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "worktree": {
+                  "description": "隔离策略：默认 inherit 继承顶层 worktreeMode",
+                  "enum": [
+                    "inherit",
+                    "isolated",
+                    "shared"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "owner",
+                "kind",
+                "dependsOn",
+                "access",
+                "workspace",
+                "worktree",
+                "acceptanceCheckId",
+                "computerUse",
+                "inCycle",
+                "instruction",
+                "addedBy"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "templateId": {
+            "description": "派生自常用安排模板时的模板 ID",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "每次修改加 1",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "worktreeMode": {
+            "description": "Git 写隔离策略：auto（重叠或并发多 Run 时自动 Worktree 隔离）、always（始终隔离）、serialize（串行排队）",
+            "enum": [
+              "auto",
+              "always",
+              "serialize"
+            ]
+          }
+        },
+        "required": [
+          "version",
+          "source",
+          "goal",
+          "deliverables",
+          "doneWhen",
+          "roles",
+          "tasks",
+          "channels",
+          "cycle",
+          "reports",
+          "checkpoints",
+          "supervision",
+          "budget",
+          "worktreeMode",
+          "readOnlyObserve",
+          "proposedCheckCommands",
+          "templateId",
+          "locks",
+          "assumptions",
+          "questions"
+        ],
+        "title": "工作安排",
+        "type": "object"
+      },
+      "OrchestratorRun": {
+        "properties": {
+          "activeTaskCount": {
+            "type": "integer"
+          },
+          "approvedCheckGrants": {
+            "items": {
+              "$ref": "#/components/schemas/RunGrant"
+            },
+            "type": "array"
+          },
+          "budget": {
+            "properties": {
+              "conductorTurns": {
+                "type": "integer"
+              },
+              "elapsedMinutes": {
+                "type": "integer"
+              },
+              "maxMinutes": {
+                "type": "integer"
+              },
+              "maxParallel": {
+                "type": "integer"
+              },
+              "maxTurns": {
+                "type": "integer"
+              },
+              "turnsUsed": {
+                "type": "integer"
+              },
+              "warningIssued": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "turnsUsed",
+              "maxTurns",
+              "conductorTurns",
+              "elapsedMinutes",
+              "maxMinutes",
+              "maxParallel",
+              "warningIssued"
+            ],
+            "type": "object"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/RunChannel"
+            },
+            "type": "array"
+          },
+          "checkCandidates": {
+            "items": {
+              "properties": {
+                "argv": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "grantable": {
+                  "type": "boolean"
+                },
+                "granted": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workspace": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "argv",
+                "workspace",
+                "grantable",
+                "reason",
+                "granted"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/RunCheck"
+            },
+            "type": "array"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "discussions": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "members": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "roundsLimit": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "topic": {
+                  "type": "string"
+                },
+                "usedRounds": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "topic",
+                "members",
+                "roundsLimit",
+                "usedRounds",
+                "state",
+                "summary"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "doneTaskCount": {
+            "type": "integer"
+          },
+          "elapsedMinutes": {
+            "type": "integer"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "properties": {
+                  "turnsMax": {
+                    "type": "integer"
+                  },
+                  "turnsMin": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "turnsMin",
+                  "turnsMax"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimatedUsd": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "etag": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "integration": {
+            "properties": {
+              "branch": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "commit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "conflicts": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "branch",
+              "commit",
+              "state",
+              "conflicts"
+            ],
+            "type": "object"
+          },
+          "iteration": {
+            "type": "integer"
+          },
+          "iterations": {
+            "items": {
+              "properties": {
+                "approved": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "finishedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "iteration": {
+                  "type": "integer"
+                },
+                "reviewSummary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reviewerId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "testsFailed": {
+                  "type": "integer"
+                },
+                "testsPassed": {
+                  "type": "integer"
+                },
+                "testsTotal": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "iteration",
+                "startedAt",
+                "finishedAt",
+                "testsPassed",
+                "testsTotal",
+                "testsFailed",
+                "reviewerId",
+                "approved",
+                "reviewSummary"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "maxIterations": {
+            "type": "integer"
+          },
+          "maxMinutes": {
+            "type": "integer"
+          },
+          "maxTurns": {
+            "type": "integer"
+          },
+          "memorySyncState": {
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "at",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "observeOnly": {
+            "type": "boolean"
+          },
+          "pendingUserItemCount": {
+            "type": "integer"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrchestratorPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "planCardMessageId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "planEtag": {
+            "type": "string"
+          },
+          "planVersion": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "roomId": {
+            "type": "string"
+          },
+          "rootMessageId": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "compiling",
+              "draft",
+              "running",
+              "waiting_user",
+              "paused",
+              "done",
+              "stopped",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/RunTask"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "totalTaskCount": {
+            "type": "integer"
+          },
+          "totalTokens": {
+            "type": "integer"
+          },
+          "turnsUsed": {
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/RunUsage"
+          },
+          "userItems": {
+            "items": {
+              "$ref": "#/components/schemas/RunUserItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "roomId",
+          "title",
+          "state",
+          "observeOnly",
+          "iteration",
+          "maxIterations",
+          "planVersion",
+          "activeTaskCount",
+          "doneTaskCount",
+          "totalTaskCount",
+          "pendingUserItemCount",
+          "estimate",
+          "turnsUsed",
+          "maxTurns",
+          "elapsedMinutes",
+          "maxMinutes",
+          "totalTokens",
+          "estimatedUsd",
+          "rootMessageId",
+          "planCardMessageId",
+          "createdAt",
+          "updatedAt",
+          "finishedAt",
+          "revision",
+          "etag",
+          "plan",
+          "planEtag",
+          "approvedCheckGrants",
+          "checkCandidates",
+          "integration",
+          "tasks",
+          "channels",
+          "checks",
+          "discussions",
+          "iterations",
+          "userItems",
+          "notes",
+          "budget",
+          "usage",
+          "summary",
+          "memorySyncState"
+        ],
+        "type": "object"
+      },
+      "OrchestratorSettings": {
+        "properties": {
+          "effective": {
+            "properties": {
+              "approvalWaitWarnMinutes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultFollowUpMinutes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultMaxIterations": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultMaxNudges": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultStallMinutes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultWorktreeMode": {
+                "enum": [
+                  "auto",
+                  "always",
+                  "serialize"
+                ],
+                "type": "string"
+              },
+              "maxActiveRunsPerRoom": {
+                "maximum": 3,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "planningEffort": {
+                "type": "string"
+              },
+              "planningModel": {
+                "type": "string"
+              },
+              "routineEffort": {
+                "type": "string"
+              },
+              "routineModel": {
+                "type": "string"
+              },
+              "unlimitedChannelSafetyCap": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "vendor": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "vendor",
+              "planningModel",
+              "planningEffort",
+              "routineModel",
+              "routineEffort",
+              "defaultWorktreeMode",
+              "maxActiveRunsPerRoom",
+              "approvalWaitWarnMinutes",
+              "defaultMaxIterations",
+              "unlimitedChannelSafetyCap",
+              "defaultStallMinutes",
+              "defaultFollowUpMinutes",
+              "defaultMaxNudges"
+            ],
+            "type": "object"
+          },
+          "etag": {
+            "type": "string"
+          },
+          "overrides": {
+            "properties": {
+              "approvalWaitWarnMinutes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultFollowUpMinutes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultMaxIterations": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultMaxNudges": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultStallMinutes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "defaultWorktreeMode": {
+                "enum": [
+                  "auto",
+                  "always",
+                  "serialize"
+                ],
+                "type": "string"
+              },
+              "planningEffort": {
+                "type": "string"
+              },
+              "planningModel": {
+                "type": "string"
+              },
+              "routineEffort": {
+                "type": "string"
+              },
+              "routineModel": {
+                "type": "string"
+              },
+              "unlimitedChannelSafetyCap": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "vendor": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "roomId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "roomId",
+          "overrides",
+          "effective",
+          "revision",
+          "etag"
+        ],
+        "type": "object"
+      },
+      "OrchestratorTemplate": {
+        "properties": {
+          "createdAt": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "etag": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "planSkeleton": {
+            "$ref": "#/components/schemas/OrchestratorPlan"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "roomId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceRunId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "useCount": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "roomId",
+          "sourceRunId",
+          "planSkeleton",
+          "tags",
+          "useCount",
+          "revision",
+          "etag",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "PairRequest": {
         "properties": {
           "code": {
@@ -6485,6 +8505,15 @@
         "additionalProperties": false,
         "minProperties": 1,
         "properties": {
+          "aliases": {
+            "items": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
           "archived": {
             "type": "boolean"
           },
@@ -8103,6 +10132,794 @@
         ],
         "type": "object"
       },
+      "RunChannel": {
+        "properties": {
+          "effectiveLimit": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "rounds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "unreadByMember": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "usedMessages": {
+            "type": "integer"
+          },
+          "usedRounds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "members",
+          "rounds",
+          "effectiveLimit",
+          "scope",
+          "usedMessages",
+          "usedRounds",
+          "unreadByMember",
+          "purpose"
+        ],
+        "type": "object"
+      },
+      "RunCheck": {
+        "properties": {
+          "argv": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "at": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "iteration": {
+            "type": "integer"
+          },
+          "outputExcerpt": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "preApproved": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "iteration",
+          "argv",
+          "command",
+          "workspace",
+          "preApproved",
+          "exitCode",
+          "passed",
+          "summary",
+          "outputExcerpt",
+          "at"
+        ],
+        "type": "object"
+      },
+      "RunGrant": {
+        "properties": {
+          "argv": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "grantedAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "argv",
+          "workspace",
+          "grantedAt"
+        ],
+        "type": "object"
+      },
+      "RunLogEntry": {
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "iteration": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "toolArgs": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "seq",
+          "id",
+          "runId",
+          "at",
+          "actor",
+          "kind",
+          "title",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "RunSummary": {
+        "properties": {
+          "activeTaskCount": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "doneTaskCount": {
+            "type": "integer"
+          },
+          "elapsedMinutes": {
+            "type": "integer"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "properties": {
+                  "turnsMax": {
+                    "type": "integer"
+                  },
+                  "turnsMin": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "turnsMin",
+                  "turnsMax"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimatedUsd": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "etag": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "iteration": {
+            "type": "integer"
+          },
+          "maxIterations": {
+            "type": "integer"
+          },
+          "maxMinutes": {
+            "type": "integer"
+          },
+          "maxTurns": {
+            "type": "integer"
+          },
+          "observeOnly": {
+            "type": "boolean"
+          },
+          "pendingUserItemCount": {
+            "type": "integer"
+          },
+          "planCardMessageId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "planVersion": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "roomId": {
+            "type": "string"
+          },
+          "rootMessageId": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "compiling",
+              "draft",
+              "running",
+              "waiting_user",
+              "paused",
+              "done",
+              "stopped",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "totalTaskCount": {
+            "type": "integer"
+          },
+          "totalTokens": {
+            "type": "integer"
+          },
+          "turnsUsed": {
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "roomId",
+          "title",
+          "state",
+          "observeOnly",
+          "iteration",
+          "maxIterations",
+          "planVersion",
+          "activeTaskCount",
+          "doneTaskCount",
+          "totalTaskCount",
+          "pendingUserItemCount",
+          "estimate",
+          "turnsUsed",
+          "maxTurns",
+          "elapsedMinutes",
+          "maxMinutes",
+          "totalTokens",
+          "estimatedUsd",
+          "rootMessageId",
+          "planCardMessageId",
+          "createdAt",
+          "updatedAt",
+          "finishedAt",
+          "revision",
+          "etag"
+        ],
+        "type": "object"
+      },
+      "RunTask": {
+        "properties": {
+          "attempt": {
+            "type": "integer"
+          },
+          "boardItemId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "iteration": {
+            "type": "integer"
+          },
+          "lastActivityAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastNudgeAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nudges": {
+            "type": "integer"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "properties": {
+                  "approved": {
+                    "type": "boolean"
+                  },
+                  "artifacts": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "evidenceStatus": {
+                    "type": "string"
+                  },
+                  "evidenceWarnings": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "failures": {
+                    "type": "integer"
+                  },
+                  "needs": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "risks": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  },
+                  "total": {
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stallFlagged": {
+            "type": "boolean"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "planned",
+              "waiting_member",
+              "working",
+              "done",
+              "blocked",
+              "failed",
+              "skipped",
+              "uncertain"
+            ],
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "turnKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree": {
+            "anyOf": [
+              {
+                "properties": {
+                  "baseCommit": {
+                    "type": "string"
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "conflicts": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "dirty": {
+                    "type": "boolean"
+                  },
+                  "headCommit": {
+                    "type": "string"
+                  },
+                  "isolated": {
+                    "type": "boolean"
+                  },
+                  "mergeState": {
+                    "type": "string"
+                  },
+                  "worktreeRoot": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "taskId",
+          "iteration",
+          "attempt",
+          "ownerId",
+          "state",
+          "startedAt",
+          "finishedAt",
+          "lastActivityAt",
+          "lastNudgeAt",
+          "nudges",
+          "stallFlagged",
+          "turnKey",
+          "boardItemId",
+          "worktree",
+          "report"
+        ],
+        "type": "object"
+      },
+      "RunUsage": {
+        "properties": {
+          "byIteration": {
+            "items": {
+              "properties": {
+                "cachedInputTokens": {
+                  "type": "integer"
+                },
+                "conductorTurns": {
+                  "type": "integer"
+                },
+                "durationMs": {
+                  "type": "integer"
+                },
+                "estimatedUsd": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "inputTokens": {
+                  "type": "integer"
+                },
+                "iteration": {
+                  "type": "integer"
+                },
+                "measuredTurns": {
+                  "type": "integer"
+                },
+                "outputTokens": {
+                  "type": "integer"
+                },
+                "reasoningOutputTokens": {
+                  "type": "integer"
+                },
+                "totalTokens": {
+                  "type": "integer"
+                },
+                "turns": {
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "byMember": {
+            "items": {
+              "properties": {
+                "actorRole": {
+                  "type": "string"
+                },
+                "cachedInputTokens": {
+                  "type": "integer"
+                },
+                "durationMs": {
+                  "type": "integer"
+                },
+                "estimatedUsd": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "inputTokens": {
+                  "type": "integer"
+                },
+                "measuredTurns": {
+                  "type": "integer"
+                },
+                "memberId": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "outputTokens": {
+                  "type": "integer"
+                },
+                "reasoningOutputTokens": {
+                  "type": "integer"
+                },
+                "totalTokens": {
+                  "type": "integer"
+                },
+                "turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "turns",
+                "measuredTurns",
+                "durationMs",
+                "inputTokens",
+                "outputTokens",
+                "totalTokens",
+                "cachedInputTokens",
+                "reasoningOutputTokens",
+                "estimatedUsd",
+                "memberId",
+                "actorRole",
+                "model"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "byTask": {
+            "items": {
+              "properties": {
+                "cachedInputTokens": {
+                  "type": "integer"
+                },
+                "durationMs": {
+                  "type": "integer"
+                },
+                "estimatedUsd": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "inputTokens": {
+                  "type": "integer"
+                },
+                "iteration": {
+                  "type": "integer"
+                },
+                "measuredTurns": {
+                  "type": "integer"
+                },
+                "outputTokens": {
+                  "type": "integer"
+                },
+                "ownerId": {
+                  "type": "string"
+                },
+                "reasoningOutputTokens": {
+                  "type": "integer"
+                },
+                "taskId": {
+                  "type": "string"
+                },
+                "totalTokens": {
+                  "type": "integer"
+                },
+                "turns": {
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "cachedInputTokens": {
+            "type": "integer"
+          },
+          "conductorTurns": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "estimatedUsd": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "inputTokens": {
+            "type": "integer"
+          },
+          "measuredTurns": {
+            "type": "integer"
+          },
+          "outputTokens": {
+            "type": "integer"
+          },
+          "reasoningOutputTokens": {
+            "type": "integer"
+          },
+          "totalTokens": {
+            "type": "integer"
+          },
+          "turns": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "turns",
+          "measuredTurns",
+          "durationMs",
+          "inputTokens",
+          "outputTokens",
+          "totalTokens",
+          "cachedInputTokens",
+          "reasoningOutputTokens",
+          "estimatedUsd",
+          "conductorTurns",
+          "byMember",
+          "byTask",
+          "byIteration"
+        ],
+        "type": "object"
+      },
+      "RunUserItem": {
+        "properties": {
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blocking": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "question": {
+            "type": "string"
+          },
+          "resolved": {
+            "type": "boolean"
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "question",
+          "options",
+          "blocking",
+          "resolved",
+          "answer",
+          "metadata",
+          "createdAt",
+          "resolvedAt"
+        ],
+        "type": "object"
+      },
       "Runtime": {
         "properties": {
           "available": {
@@ -8384,9 +11201,42 @@
               "fanout",
               "discuss",
               "relay",
-              "board"
+              "board",
+              "orchestrate"
             ],
             "type": "string"
+          },
+          "orchestrate": {
+            "additionalProperties": false,
+            "properties": {
+              "autoStart": {
+                "type": "boolean"
+              },
+              "observeOnly": {
+                "type": "boolean"
+              },
+              "runId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "templateId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "worktreeMode": {
+                "enum": [
+                  "auto",
+                  "always",
+                  "serialize"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
           },
           "recipients": {
             "items": {
@@ -8473,6 +11323,13 @@
       },
       "Snapshot": {
         "properties": {
+          "activeRuns": {
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
           "approvals": {
             "items": {
               "$ref": "#/components/schemas/Approval"
@@ -8541,6 +11398,12 @@
           },
           "room": {
             "$ref": "#/components/schemas/Room"
+          },
+          "runsNextBefore": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "scribe": {
             "$ref": "#/components/schemas/Scribe"
@@ -9133,6 +11996,27 @@
       },
       "Usage": {
         "properties": {
+          "byRun": {
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/RunUsage"
+                },
+                {
+                  "properties": {
+                    "runId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "runId"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
           "groups": {
             "items": {
               "properties": {
@@ -9638,7 +12522,7 @@
   "info": {
     "description": "API v1，路径均在 Windows 宿主上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
     "title": "AgentsHost Windows Local API",
-    "version": "0.8.0"
+    "version": "0.9.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -10321,7 +13205,8 @@
                       "direct",
                       "relay",
                       "fanout",
-                      "discuss"
+                      "discuss",
+                      "orchestrate_observe"
                     ],
                     "type": "string"
                   },
@@ -10566,7 +13451,8 @@
                       "direct",
                       "relay",
                       "fanout",
-                      "discuss"
+                      "discuss",
+                      "orchestrate_observe"
                     ],
                     "type": "string"
                   },
@@ -12627,6 +15513,630 @@
         "summary": "本机接口规范",
         "tags": [
           "openapi.json"
+        ]
+      }
+    },
+    "/api/v1/orchestrator/habits": {
+      "get": {
+        "operationId": "getHostHabits",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorHabits"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "getHostHabits",
+        "tags": [
+          "orchestrator"
+        ]
+      },
+      "put": {
+        "operationId": "setHostHabits",
+        "parameters": [
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "markdown": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "markdown"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorHabits"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "setHostHabits",
+        "tags": [
+          "orchestrator"
+        ]
+      }
+    },
+    "/api/v1/orchestrator/habits/suggestions": {
+      "get": {
+        "operationId": "listHabitSuggestions",
+        "parameters": [
+          {
+            "description": "",
+            "in": "query",
+            "name": "roomId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "suggestions": {
+                      "items": {
+                        "$ref": "#/components/schemas/HabitSuggestion"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "suggestions"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "listHabitSuggestions",
+        "tags": [
+          "orchestrator"
+        ]
+      }
+    },
+    "/api/v1/orchestrator/habits/suggestions/{suggestionId}/resolve": {
+      "post": {
+        "operationId": "resolveHabitSuggestion",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "suggestionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "decision": {
+                    "enum": [
+                      "accept",
+                      "dismiss"
+                    ],
+                    "type": "string"
+                  },
+                  "scope": {
+                    "enum": [
+                      "room",
+                      "host"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "decision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HabitSuggestion"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "resolveHabitSuggestion",
+        "tags": [
+          "orchestrator"
+        ]
+      }
+    },
+    "/api/v1/orchestrator/templates": {
+      "get": {
+        "operationId": "listOrchestratorTemplates",
+        "parameters": [
+          {
+            "description": "",
+            "in": "query",
+            "name": "roomId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "templates": {
+                      "items": {
+                        "$ref": "#/components/schemas/OrchestratorTemplate"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "templates"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "listOrchestratorTemplates",
+        "tags": [
+          "orchestrator"
+        ]
+      },
+      "post": {
+        "operationId": "createOrchestratorTemplate",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "planSkeleton": {
+                    "$ref": "#/components/schemas/OrchestratorPlan"
+                  },
+                  "roomId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "sourceRunId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "tags": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorTemplate"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "createOrchestratorTemplate",
+        "tags": [
+          "orchestrator"
+        ]
+      }
+    },
+    "/api/v1/orchestrator/templates/{templateId}": {
+      "delete": {
+        "operationId": "deleteOrchestratorTemplate",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "templateId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "deleteOrchestratorTemplate",
+        "tags": [
+          "orchestrator"
+        ]
+      },
+      "patch": {
+        "operationId": "editOrchestratorTemplate",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "templateId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "planSkeleton": {
+                    "$ref": "#/components/schemas/OrchestratorPlan"
+                  },
+                  "roomId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "tags": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorTemplate"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "editOrchestratorTemplate",
+        "tags": [
+          "orchestrator"
         ]
       }
     },
@@ -22628,6 +26138,9 @@
                   "properties": {
                     "id": {
                       "type": "string"
+                    },
+                    "run": {
+                      "$ref": "#/components/schemas/RunSummary"
                     }
                   },
                   "required": [
@@ -23157,6 +26670,443 @@
           }
         },
         "summary": "导出 Markdown",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/orchestrator/habits": {
+      "get": {
+        "operationId": "getRoomHabits",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorHabits"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "getRoomHabits",
+        "tags": [
+          "rooms"
+        ]
+      },
+      "put": {
+        "operationId": "setRoomHabits",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "markdown": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "markdown"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorHabits"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "setRoomHabits",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/orchestrator/settings": {
+      "get": {
+        "operationId": "getRoomOrchestratorSettings",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorSettings"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "getRoomOrchestratorSettings",
+        "tags": [
+          "rooms"
+        ]
+      },
+      "patch": {
+        "operationId": "setRoomOrchestratorSettings",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "approvalWaitWarnMinutes": {
+                    "anyOf": [
+                      {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "defaultFollowUpMinutes": {
+                    "anyOf": [
+                      {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "defaultMaxIterations": {
+                    "anyOf": [
+                      {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "defaultMaxNudges": {
+                    "anyOf": [
+                      {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "defaultStallMinutes": {
+                    "anyOf": [
+                      {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "defaultWorktreeMode": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "auto",
+                          "always",
+                          "serialize"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "planningEffort": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "planningModel": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "routineEffort": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "routineModel": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "unlimitedChannelSafetyCap": {
+                    "anyOf": [
+                      {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "vendor": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorSettings"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "setRoomOrchestratorSettings",
         "tags": [
           "rooms"
         ]
@@ -24188,6 +28138,1544 @@
           }
         },
         "summary": "读取有向交接图、排队席位和成员卡片",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs": {
+      "get": {
+        "operationId": "listOrchestratorRuns",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "active",
+                "finished"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "nextBefore": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "runs": {
+                      "items": {
+                        "$ref": "#/components/schemas/RunSummary"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "runs",
+                    "nextBefore"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "listOrchestratorRuns",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}": {
+      "get": {
+        "operationId": "getOrchestratorRun",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorRun"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "getOrchestratorRun",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/answers": {
+      "post": {
+        "operationId": "orchestrator-answers",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "approve": {
+                    "type": "boolean"
+                  },
+                  "extendIterations": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "extendMinutes": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "extendTurns": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "option": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "userItemId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userItemId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "item": {
+                      "$ref": "#/components/schemas/RunUserItem"
+                    },
+                    "run": {
+                      "$ref": "#/components/schemas/OrchestratorRun"
+                    }
+                  },
+                  "required": [
+                    "run",
+                    "item"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "orchestrator-answers",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/confirm": {
+      "post": {
+        "operationId": "orchestrator-confirm",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "answers": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "approvedCheckGrants": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "argv": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "workspace": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "argv"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "checkIds": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array",
+                    "uniqueItems": true
+                  },
+                  "worktreeMode": {
+                    "enum": [
+                      "auto",
+                      "always",
+                      "serialize"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorRun"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "orchestrator-confirm",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/logs": {
+      "get": {
+        "operationId": "listOrchestratorLogs",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "beforeSeq",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "logs": {
+                      "items": {
+                        "$ref": "#/components/schemas/RunLogEntry"
+                      },
+                      "type": "array"
+                    },
+                    "nextBeforeSeq": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "logs",
+                    "nextBeforeSeq"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "listOrchestratorLogs",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/pause": {
+      "post": {
+        "operationId": "orchestrator-pause",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorRun"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "orchestrator-pause",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/plan": {
+      "patch": {
+        "operationId": "orchestrator-plan",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "note": {
+                    "type": "string"
+                  },
+                  "ops": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "op": {
+                          "enum": [
+                            "set",
+                            "add",
+                            "remove"
+                          ],
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "value": {}
+                      },
+                      "required": [
+                        "op",
+                        "path"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "ops"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorRun"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "orchestrator-plan",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/resume": {
+      "post": {
+        "operationId": "orchestrator-resume",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorRun"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "orchestrator-resume",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/stop": {
+      "post": {
+        "operationId": "orchestrator-stop",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "cancelActiveTurns": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestratorRun"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "orchestrator-stop",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/sync-memory": {
+      "post": {
+        "operationId": "orchestrator-sync-memory",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "markdown": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "propose",
+                      "append"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "memorySyncState": {
+                      "type": "string"
+                    },
+                    "proposalId": {
+                      "type": "string"
+                    },
+                    "run": {
+                      "$ref": "#/components/schemas/OrchestratorRun"
+                    }
+                  },
+                  "required": [
+                    "run",
+                    "memorySyncState"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "orchestrator-sync-memory",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/tasks/{taskId}/action": {
+      "post": {
+        "operationId": "orchestrator-task-action",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "taskId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "skip",
+                      "retry",
+                      "nudge",
+                      "reassign",
+                      "cancel"
+                    ],
+                    "type": "string"
+                  },
+                  "attempt": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "instruction": {
+                    "type": "string"
+                  },
+                  "iteration": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "ownerId": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action",
+                  "iteration"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "run": {
+                      "$ref": "#/components/schemas/OrchestratorRun"
+                    },
+                    "task": {
+                      "$ref": "#/components/schemas/RunTask"
+                    }
+                  },
+                  "required": [
+                    "run",
+                    "task"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "orchestrator-task-action",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/usage": {
+      "get": {
+        "operationId": "getRunUsage",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunUsage"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "getRunUsage",
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/runs/{runId}/worktrees/merge": {
+      "post": {
+        "operationId": "orchestrator-worktrees-merge",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "preview",
+                      "merge",
+                      "abandon"
+                    ],
+                    "type": "string"
+                  },
+                  "memberId": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "enum": [
+                      "integration",
+                      "workspace"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "integrationCommit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "results": {
+                      "items": {
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          },
+                          "conflicts": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "dirty": {
+                            "type": "boolean"
+                          },
+                          "error": {
+                            "type": "string"
+                          },
+                          "memberId": {
+                            "type": "string"
+                          },
+                          "ok": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "run": {
+                      "$ref": "#/components/schemas/OrchestratorRun"
+                    },
+                    "target": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "run",
+                    "target",
+                    "integrationCommit",
+                    "results"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "412": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "428": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "orchestrator-worktrees-merge",
         "tags": [
           "rooms"
         ]
@@ -26057,6 +31545,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "runId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -26765,6 +32262,13 @@
       "method_not_allowed"
     ],
     "409": [
+      "ambiguous_run",
+      "alias_conflict",
+      "run_limit",
+      "stale_task_attempt",
+      "blocking_attention_item",
+      "invalid_run_state",
+      "tool_limit",
       "approval_closed",
       "question_closed",
       "board_version_conflict",
@@ -27458,6 +32962,1049 @@
       "name": "review_comment"
     }
   ],
+  "x-orchestrator-mcp-tools": {
+    "conductor": [
+      {
+        "description": "提交或修订工作安排（开工前）。plan 必须符合 plan.schema.json。宿主校验后生成安排卡给你确认。",
+        "inputSchema": {
+          "properties": {
+            "plan": {
+              "$id": "agents/orchestrator/plan.schema.json",
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "description": "指挥者把你的一段话编译成的工作安排。为便于用作模型的结构化输出约束，所有字段都必填，可选的值用 null 表示，且不允许额外字段。语义检查（负责人是否在名单里、依赖是否成环、锁定路径是否存在）见 reference/plan.py。",
+              "properties": {
+                "assumptions": {
+                  "description": "指挥者替你补的假设，在安排卡上列出",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "budget": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "maxMinutes": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxParallel": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxTurns": {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "maxTurns",
+                    "maxMinutes",
+                    "maxParallel"
+                  ],
+                  "type": "object"
+                },
+                "channels": {
+                  "description": "成员之间可以直接交流的渠道",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "pattern": "^[A-Za-z0-9_-]+$",
+                        "type": "string"
+                      },
+                      "members": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 2,
+                        "type": "array"
+                      },
+                      "purpose": {
+                        "type": "string"
+                      },
+                      "rounds": {
+                        "description": "一来一回算一轮；null 表示不限（宿主仍有安全上限）",
+                        "minimum": 1,
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "scope": {
+                        "enum": [
+                          "perIteration",
+                          "total"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "members",
+                      "rounds",
+                      "scope",
+                      "purpose"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "checkpoints": {
+                  "description": "在哪些任务之后给你看或等你确认",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "showUser",
+                          "askUser"
+                        ]
+                      },
+                      "after": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "after",
+                      "action"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "cycle": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "maxIterations": {
+                          "maximum": 10,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "onExhausted": {
+                          "enum": [
+                            "askUser",
+                            "stop"
+                          ]
+                        },
+                        "tasks": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "until": {
+                          "description": "满足这些完成标准后停止迭代",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "tasks",
+                        "maxIterations",
+                        "until",
+                        "onExhausted"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "description": "需要反复执行的部分；没有迭代时为 null"
+                },
+                "deliverables": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "doneWhen": {
+                  "description": "完成标准",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "testsPass",
+                          "approvedBy",
+                          "userApproves",
+                          "custom"
+                        ]
+                      },
+                      "member": {
+                        "description": "approvedBy 时为认可人，否则为 null",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind",
+                      "member",
+                      "text"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "goal": {
+                  "type": "string"
+                },
+                "locks": {
+                  "description": "你明确说过的内容，例如 tasks.backend.owner、channels.fe-be.rounds；指挥者要改必须先问你",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "proposedCheckCommands": {
+                  "description": "模型在安排卡建议的检查命令列表（仅提议，须经用户在设备确认后才写入宿主授权表）",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "argv": {
+                        "items": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      "id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "label": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "workspace": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "argv",
+                      "workspace"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "questions": {
+                  "description": "需要你确认的问题，每个都带默认值，不回答就按默认值执行",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "default": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "question": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "question",
+                      "default"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "readOnlyObserve": {
+                  "description": "是否只读观察运行（定时巡检默认 true，此时禁止 write 任务）",
+                  "type": "boolean"
+                },
+                "reports": {
+                  "description": "任务完成后，报告转给谁",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "format": {
+                        "enum": [
+                          "testReport",
+                          "summary",
+                          "review"
+                        ]
+                      },
+                      "fromTask": {
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "fromTask",
+                      "to",
+                      "format"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "roles": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "member": {
+                        "description": "成员 ID",
+                        "type": "string"
+                      },
+                      "responsibility": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "member",
+                      "responsibility"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "source": {
+                  "description": "你的原话，原样保留",
+                  "type": "string"
+                },
+                "supervision": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "followUpMinutes": {
+                      "description": "催过之后多久复查",
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxNudges": {
+                      "description": "催几次之后交给你",
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "stallMinutes": {
+                      "description": "多久没有进展算卡住",
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "stallMinutes",
+                    "followUpMinutes",
+                    "maxNudges"
+                  ],
+                  "type": "object"
+                },
+                "tasks": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "acceptanceCheckId": {
+                        "description": "引用 proposedCheckCommands 的 id",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "access": {
+                        "enum": [
+                          "read-only",
+                          "write"
+                        ]
+                      },
+                      "addedBy": {
+                        "description": "你明说的，还是指挥者补充的",
+                        "enum": [
+                          "user",
+                          "conductor"
+                        ]
+                      },
+                      "computerUse": {
+                        "description": "是否需要操作桌面；同一时间只允许一个",
+                        "type": "boolean"
+                      },
+                      "dependsOn": {
+                        "description": "同一轮内的前置任务",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "id": {
+                        "pattern": "^[A-Za-z0-9_-]+$",
+                        "type": "string"
+                      },
+                      "inCycle": {
+                        "description": "是否每轮迭代都要做",
+                        "type": "boolean"
+                      },
+                      "instruction": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "read",
+                          "design",
+                          "implement",
+                          "test",
+                          "review",
+                          "report",
+                          "other"
+                        ]
+                      },
+                      "owner": {
+                        "description": "成员 ID",
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "workspace": {
+                        "description": "写入的子目录；null 表示项目根目录",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "worktree": {
+                        "description": "隔离策略：默认 inherit 继承顶层 worktreeMode",
+                        "enum": [
+                          "inherit",
+                          "isolated",
+                          "shared"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title",
+                      "owner",
+                      "kind",
+                      "dependsOn",
+                      "access",
+                      "workspace",
+                      "worktree",
+                      "acceptanceCheckId",
+                      "computerUse",
+                      "inCycle",
+                      "instruction",
+                      "addedBy"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "templateId": {
+                  "description": "派生自常用安排模板时的模板 ID",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "description": "每次修改加 1",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "worktreeMode": {
+                  "description": "Git 写隔离策略：auto（重叠或并发多 Run 时自动 Worktree 隔离）、always（始终隔离）、serialize（串行排队）",
+                  "enum": [
+                    "auto",
+                    "always",
+                    "serialize"
+                  ]
+                }
+              },
+              "required": [
+                "version",
+                "source",
+                "goal",
+                "deliverables",
+                "doneWhen",
+                "roles",
+                "tasks",
+                "channels",
+                "cycle",
+                "reports",
+                "checkpoints",
+                "supervision",
+                "budget",
+                "worktreeMode",
+                "readOnlyObserve",
+                "proposedCheckCommands",
+                "templateId",
+                "locks",
+                "assumptions",
+                "questions"
+              ],
+              "title": "工作安排",
+              "type": "object"
+            }
+          },
+          "required": [
+            "plan"
+          ],
+          "type": "object"
+        },
+        "name": "propose_plan",
+        "phase": 1
+      },
+      {
+        "description": "运行中调整安排。动到你锁定的内容会被拒绝，需要先 ask_user。",
+        "inputSchema": {
+          "properties": {
+            "ops": {
+              "items": {
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "set",
+                      "add",
+                      "remove"
+                    ]
+                  },
+                  "path": {
+                    "description": "如 tasks.backend.instruction、channels.fe-be.rounds、tasks（add）",
+                    "type": "string"
+                  },
+                  "value": {}
+                },
+                "required": [
+                  "op",
+                  "path"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ops",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "name": "update_plan",
+        "phase": 1
+      },
+      {
+        "description": "派出一个就绪的任务。宿主检查依赖、成员是否空闲、并行上限、写冲突、桌面独占和预算，再把任务连同上游报告投递给负责人。",
+        "inputSchema": {
+          "properties": {
+            "instruction": {
+              "description": "本次补充说明，例如上游结论和本轮要改的点",
+              "type": "string"
+            },
+            "task": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "task"
+          ],
+          "type": "object"
+        },
+        "name": "assign",
+        "phase": 1
+      },
+      {
+        "description": "给成员发消息。kind=followUp 记为一次催办；成员正在工作时插话（Codex 用 turn/steer），空闲且 wake=true 时新开一个回合。",
+        "inputSchema": {
+          "properties": {
+            "kind": {
+              "enum": [
+                "info",
+                "followUp",
+                "answer"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "wake": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "to",
+            "text"
+          ],
+          "type": "object"
+        },
+        "name": "message",
+        "phase": 1
+      },
+      {
+        "description": "请成员用 task_report 汇报当前进展，计为一次催办。",
+        "inputSchema": {
+          "properties": {
+            "about": {
+              "type": "string"
+            },
+            "member": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "member"
+          ],
+          "type": "object"
+        },
+        "name": "request_report",
+        "phase": 1
+      },
+      {
+        "description": "开始下一轮迭代。本轮还有任务在进行，或已到迭代上限时会被拒绝。",
+        "inputSchema": {
+          "properties": {
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        "name": "start_iteration",
+        "phase": 1
+      },
+      {
+        "description": "向你提问，进入“需要你处理”。blocking=true 时运行暂停，直到你回答。",
+        "inputSchema": {
+          "properties": {
+            "blocking": {
+              "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "question": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "type": "object"
+        },
+        "name": "ask_user",
+        "phase": 1
+      },
+      {
+        "description": "向你汇报进展。两次汇报间隔不少于 10 分钟；紧急情况用 level=warning。",
+        "inputSchema": {
+          "properties": {
+            "level": {
+              "enum": [
+                "milestone",
+                "warning"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "name": "report_to_user",
+        "phase": 1
+      },
+      {
+        "description": "到点后再唤醒指挥者一次，用于定时回访。",
+        "inputSchema": {
+          "properties": {
+            "minutes": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "minutes",
+            "note"
+          ],
+          "type": "object"
+        },
+        "name": "set_timer",
+        "phase": 1
+      },
+      {
+        "description": "写一条工作笔记，例如待定的分歧、对成员的承诺。笔记显示在指挥面板上，下次唤醒时也会出现在摘要里。",
+        "inputSchema": {
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "name": "note",
+        "phase": 1
+      },
+      {
+        "description": "给出证据，标记一条自定义完成标准已满足。只适用于 kind=custom 的标准。",
+        "inputSchema": {
+          "properties": {
+            "condition": {
+              "type": "string"
+            },
+            "evidence": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "condition",
+            "evidence"
+          ],
+          "type": "object"
+        },
+        "name": "mark_done",
+        "phase": 1
+      },
+      {
+        "description": "收尾并向你交付总结。完成标准未满足或还有任务在进行时会被拒绝，除非 force=true 并写明原因。",
+        "inputSchema": {
+          "properties": {
+            "force": {
+              "type": "boolean"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "summary"
+          ],
+          "type": "object"
+        },
+        "name": "finish",
+        "phase": 1
+      },
+      {
+        "description": "本次唤醒不需要做任何事。每次唤醒都必须以一个动作结束，这个动作表示“继续等待”。",
+        "inputSchema": {
+          "properties": {
+            "reason": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "wait",
+        "phase": 1
+      },
+      {
+        "description": "召集一场有主题、有轮次上限的讨论（例如设计分歧），由宿主计数，结束后由你或指挥者总结。",
+        "inputSchema": {
+          "properties": {
+            "goal": {
+              "type": "string"
+            },
+            "members": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "type": "array"
+            },
+            "rounds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "topic": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "members",
+            "topic",
+            "rounds"
+          ],
+          "type": "object"
+        },
+        "name": "open_discussion",
+        "phase": 2
+      },
+      {
+        "description": "由宿主在项目里运行一条检查命令（例如单元测试），结果作为证据保存。遵守审批规则。",
+        "inputSchema": {
+          "properties": {
+            "command": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
+            },
+            "workspace": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        "name": "run_check",
+        "phase": 2
+      }
+    ],
+    "member": [
+      {
+        "description": "汇报自己任务的进展或结果。完成任务时必须调用一次 status=done。测试任务要填 failures 和 total；审阅任务要填 approved。",
+        "inputSchema": {
+          "properties": {
+            "approved": {
+              "type": "boolean"
+            },
+            "artifacts": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "failures": {
+              "type": "integer"
+            },
+            "needs": {
+              "description": "需要谁做什么",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "risks": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "status": {
+              "enum": [
+                "progress",
+                "done",
+                "blocked",
+                "failed"
+              ]
+            },
+            "summary": {
+              "description": "结论，而不是过程",
+              "type": "string"
+            },
+            "task": {
+              "type": "string"
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "task",
+            "status",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "name": "task_report",
+        "phase": 1
+      },
+      {
+        "description": "向指挥者提问或报告阻碍，例如交流轮次用完、需求不清、与他人冲突。",
+        "inputSchema": {
+          "properties": {
+            "question": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "type": "object"
+        },
+        "name": "ask_conductor",
+        "phase": 1
+      },
+      {
+        "description": "现有工具。在运行中，只能发给与你同在一个交流渠道的成员，并受轮次上限约束；超出上限时会被拒绝，请改用 ask_conductor。",
+        "inputSchema": {
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "to": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "to",
+            "body"
+          ],
+          "type": "object"
+        },
+        "name": "send_message",
+        "phase": 1
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Pin a project file reference or a real terminal tool result from your current turn on this table.",
+        "inputSchema": {
+          "properties": {
+            "boardItemId": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "file",
+                "tests"
+              ],
+              "type": "string"
+            },
+            "path": {
+              "description": "Project-relative existing file for kind=file.",
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "toolCallId": {
+              "description": "Native terminal tool id for kind=tests.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "name": "artifact_publish"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Read a public message from this roundtable by message ID.",
+        "inputSchema": {
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "get_message"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Read the preview of an attachment published on your current table.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "limit": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "offset": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "page": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "attachment_preview"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Read your assigned working directory, runtime confirmation and effective file access, plus the table roster.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "workspace_get"
+      }
+    ]
+  },
   "x-process-groups": [
     "run",
     "plan",
@@ -27662,6 +34209,63 @@
     "native.project.updated": {
       "$ref": "#/components/schemas/NativeProject"
     },
+    "orchestrator.habits.updated": {
+      "properties": {
+        "habits": {
+          "$ref": "#/components/schemas/OrchestratorHabits"
+        },
+        "roomId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "habits"
+      ],
+      "type": "object"
+    },
+    "orchestrator.settings.updated": {
+      "properties": {
+        "roomId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "settings": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "settings"
+      ],
+      "type": "object"
+    },
+    "orchestrator.template.updated": {
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "roomId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "template": {
+          "$ref": "#/components/schemas/OrchestratorTemplate"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "ownership.conflict": {
       "type": "object"
     },
@@ -27739,6 +34343,232 @@
     },
     "round.updated": {
       "$ref": "#/components/schemas/Round"
+    },
+    "run.channel.updated": {
+      "properties": {
+        "channel": {
+          "$ref": "#/components/schemas/RunChannel"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "roomId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "roomId",
+        "runId",
+        "revision",
+        "channel"
+      ],
+      "type": "object"
+    },
+    "run.check.recorded": {
+      "properties": {
+        "check": {
+          "$ref": "#/components/schemas/RunCheck"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "roomId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "roomId",
+        "runId",
+        "revision",
+        "check"
+      ],
+      "type": "object"
+    },
+    "run.created": {
+      "properties": {
+        "roomId": {
+          "type": "string"
+        },
+        "run": {
+          "$ref": "#/components/schemas/RunSummary"
+        }
+      },
+      "required": [
+        "roomId",
+        "run"
+      ],
+      "type": "object"
+    },
+    "run.log": {
+      "properties": {
+        "entry": {
+          "$ref": "#/components/schemas/RunLogEntry"
+        },
+        "roomId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "roomId",
+        "runId",
+        "entry"
+      ],
+      "type": "object"
+    },
+    "run.plan.updated": {
+      "properties": {
+        "actor": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "plan": {
+          "$ref": "#/components/schemas/OrchestratorPlan"
+        },
+        "planEtag": {
+          "type": "string"
+        },
+        "planVersion": {
+          "type": "integer"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "roomId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "roomId",
+        "runId",
+        "revision",
+        "planVersion",
+        "planEtag",
+        "plan",
+        "actor",
+        "note"
+      ],
+      "type": "object"
+    },
+    "run.task.updated": {
+      "properties": {
+        "revision": {
+          "type": "integer"
+        },
+        "roomId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "task": {
+          "$ref": "#/components/schemas/RunTask"
+        }
+      },
+      "required": [
+        "roomId",
+        "runId",
+        "revision",
+        "task"
+      ],
+      "type": "object"
+    },
+    "run.updated": {
+      "properties": {
+        "patch": {
+          "type": "object"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "roomId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "roomId",
+        "runId",
+        "revision",
+        "patch"
+      ],
+      "type": "object"
+    },
+    "run.user_item.updated": {
+      "properties": {
+        "item": {
+          "$ref": "#/components/schemas/RunUserItem"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "roomId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "roomId",
+        "runId",
+        "revision",
+        "item"
+      ],
+      "type": "object"
+    },
+    "run.worktree.conflict": {
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "conflicts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "roomId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "userItem": {
+          "$ref": "#/components/schemas/RunUserItem"
+        }
+      },
+      "required": [
+        "roomId",
+        "runId",
+        "revision",
+        "memberId",
+        "branch",
+        "conflicts",
+        "userItem"
+      ],
+      "type": "object"
     },
     "runtime.profile.updated": {
       "type": "object"

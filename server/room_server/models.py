@@ -109,13 +109,29 @@ class BoardItem:
     acceptance:Any=None
     paths:list[str]=field(default_factory=list)
     mandate:dict|None=None
+    run_id: str | None = None
+    orchestrator_task_id: str | None = None
+    iteration: int | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "roomId": self.room_id,
-            "dependsOn":self.depends_on,"claimedBy":self.claimed_by,"claimedAt":self.claimed_at,
-            "acceptance":self.acceptance,"paths":self.paths,"mandate":self.mandate,
+            **(
+                {
+                    "runId": self.run_id,
+                    "orchestratorTaskId": self.orchestrator_task_id,
+                    "iteration": self.iteration,
+                }
+                if self.run_id
+                else {}
+            ),
+            "dependsOn": self.depends_on,
+            "claimedBy": self.claimed_by,
+            "claimedAt": self.claimed_at,
+            "acceptance": self.acceptance,
+            "paths": self.paths,
+            "mandate": self.mandate,
             "title": self.title,
             "status": self.status.value,
             "ownerId": self.owner_id,

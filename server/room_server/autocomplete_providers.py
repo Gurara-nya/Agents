@@ -368,7 +368,7 @@ class Providers:
                             not isinstance(mid, str)
                             or not mid.strip()
                             or any(s in mid.lower() for s in NON_CHAT)
-                            or re.search(r"[-_/]image($|[-_/])", mid, re.I)
+                            or re.search(r"[-_/]image($|[-_/])", mid, re.IGNORECASE)
                         ):
                             continue
                         name = row.get("displayName") or row.get("name") or mid

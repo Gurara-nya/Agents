@@ -1,14 +1,15 @@
 """Exact native desktop project registration and project-scoped membership reconciliation."""
 
 import asyncio
+import logging
 import uuid
 from collections import defaultdict
 from pathlib import Path
 
+from .codex_desktop import desktop_project, sidebar_assignment
 from .file_store import ApiError
 from .google_desktop import GoogleDesktop
 from .models import utc_now_iso
-from .codex_desktop import desktop_project, sidebar_assignment
 
 
 def codex_roots(project):
@@ -240,20 +241,20 @@ class NativeProjects:
                     and saved["nativeProjectId"] not in previous
                 ):
                     previous.append(saved["nativeProjectId"])
-                saved = dict(
-                    projectId=project.id,
-                    vendor=vendor,
-                    nativeProjectId=info["id"],
-                    name=info["name"],
-                    roots=info["roots"],
-                    status="ready",
-                    checkedAt=utc_now_iso(),
-                    previousNativeProjectIds=previous,
-                    desktopProjectId=info.get("desktopProjectId") if vendor == "openai" else info["id"],
-                    desktopStatus="registered"
+                saved = {
+                    "projectId": project.id,
+                    "vendor": vendor,
+                    "nativeProjectId": info["id"],
+                    "name": info["name"],
+                    "roots": info["roots"],
+                    "status": "ready",
+                    "checkedAt": utc_now_iso(),
+                    "previousNativeProjectIds": previous,
+                    "desktopProjectId": info.get("desktopProjectId") if vendor == "openai" else info["id"],
+                    "desktopStatus": "registered"
                     if vendor == "google" or info.get("desktopProjectId")
                     else "awaitingDesktopRegistration",
-                )
+                }
                 self.verified.add(key)
             except Exception as exc:
                 self.verified.discard(key)
@@ -409,6 +410,7 @@ class NativeProjects:
                         return None
                     return await self.prepare_member(room, mid)
             except Exception as exc:
+                logging.getLogger(__name__).debug("Native project preparation failed", exc_info=True)
                 return self.record(
                     room,
                     mid,

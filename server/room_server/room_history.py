@@ -2,12 +2,13 @@
 
 import difflib
 import json
-from .file_store import ApiError
-from .storage import new_id, write_mirror
-from .models import utc_now_iso
+
 from .collaboration_fields import words
+from .file_store import ApiError
 from .ledger import digest
 from .message_events import LegacyMessages
+from .models import utc_now_iso
+from .storage import new_id, write_mirror
 
 
 class RoomHistory:
@@ -53,15 +54,15 @@ class RoomHistory:
         pid = "memory_" + digest(mid + text)[:24]
         if old := self.s.obj("memoryProposal", room, pid):
             return old
-        p = dict(
-            id=pid,
-            roomId=room,
-            markdown=text,
-            reason=reason,
-            baseEtag=current["etag"],
-            state="pending",
-            createdAt=utc_now_iso(),
-            diff="\n".join(
+        p = {
+            "id": pid,
+            "roomId": room,
+            "markdown": text,
+            "reason": reason,
+            "baseEtag": current["etag"],
+            "state": "pending",
+            "createdAt": utc_now_iso(),
+            "diff": "\n".join(
                 difflib.unified_diff(
                     current["markdown"].splitlines(),
                     text.splitlines(),
@@ -70,7 +71,7 @@ class RoomHistory:
                     lineterm="",
                 )
             ),
-        )
+        }
         self.s.save("memoryProposal", room, pid, p, "memory.proposed")
         return p
 
@@ -89,6 +90,10 @@ class RoomHistory:
                 self.save_memory(room, p, p["baseEtag"])
             p.update(state=decision, resolvedAt=utc_now_iso())
             self.s.save("memoryProposal", room, pid, p, "memory.resolved")
+            if link := self.s.obj("orchestratorMemory", room, pid):
+                run = self.h.orchestrator.e.get(room, link["runId"])
+                run["memorySyncState"] = "synced" if decision == "approve" else "none"
+                self.h.orchestrator.e.save(run)
         return p
 
     def at_cut(self, room, key, moment):
@@ -226,7 +231,7 @@ class RoomHistory:
                 if st and st["project"]:
                     self.s.profiles.set_location(target, member, st["project"], st["subdir"])
                 bind = self.s.binding(room, member)
-                self.s.bind(target, member, None, bind["model"] if bind else None)
+                self.s.bind(target, member, None, bind["model"] if bind else None, source=bind["model_source"] if bind else "profile")
                 self.s.save(
                     "forkSummary",
                     target,
@@ -235,15 +240,15 @@ class RoomHistory:
                 )
                 if member in native:
                     self.s.save("forkNative", target, member, native[member])
-            result = dict(
-                roomId=target,
-                sourceRoomId=room,
-                fromMessageId=cut,
-                messageId=mapping[cut],
-                copiedMessages=len(mapping),
-                partialMessageIds=partial,
-                signature=signature,
-            )
+            result = {
+                "roomId": target,
+                "sourceRoomId": room,
+                "fromMessageId": cut,
+                "messageId": mapping[cut],
+                "copiedMessages": len(mapping),
+                "partialMessageIds": partial,
+                "signature": signature,
+            }
             self.s.save("forkReceipt", room, key, result)
             self.s.event("room.updated", target, self.s.room(target))
             return result

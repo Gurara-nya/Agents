@@ -1,0 +1,180 @@
+{
+  "description": "指挥者与成员使用的 MCP 工具。宿主按成员身份裁剪 tools/list：conductor 组只给指挥者，member 组给所有执行成员。phase 表示计划在第几期上线。",
+  "conductor": [
+    {
+      "name": "propose_plan",
+      "phase": 1,
+      "description": "提交或修订工作安排（开工前）。plan 必须符合 plan.schema.json。宿主校验后生成安排卡给你确认。",
+      "inputSchema": {"type": "object", "required": ["plan"], "properties": {"plan": {"$ref": "plan.schema.json"}}}
+    },
+    {
+      "name": "update_plan",
+      "phase": 1,
+      "description": "运行中调整安排。动到你锁定的内容会被拒绝，需要先 ask_user。",
+      "inputSchema": {
+        "type": "object",
+        "required": ["ops", "reason"],
+        "properties": {
+          "ops": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["op", "path"],
+              "properties": {
+                "op": {"enum": ["set", "add", "remove"]},
+                "path": {"type": "string", "description": "如 tasks.backend.instruction、channels.fe-be.rounds、tasks（add）"},
+                "value": {}
+              }
+            }
+          },
+          "reason": {"type": "string"}
+        }
+      }
+    },
+    {
+      "name": "assign",
+      "phase": 1,
+      "description": "派出一个就绪的任务。宿主检查依赖、成员是否空闲、并行上限、写冲突、桌面独占和预算，再把任务连同上游报告投递给负责人。",
+      "inputSchema": {
+        "type": "object",
+        "required": ["task"],
+        "properties": {
+          "task": {"type": "string"},
+          "instruction": {"type": "string", "description": "本次补充说明，例如上游结论和本轮要改的点"}
+        }
+      }
+    },
+    {
+      "name": "message",
+      "phase": 1,
+      "description": "给成员发消息。kind=followUp 记为一次催办；成员正在工作时插话（Codex 用 turn/steer），空闲且 wake=true 时新开一个回合。",
+      "inputSchema": {
+        "type": "object",
+        "required": ["to", "text"],
+        "properties": {
+          "to": {"type": "array", "items": {"type": "string"}},
+          "text": {"type": "string"},
+          "kind": {"enum": ["info", "followUp", "answer"]},
+          "wake": {"type": "boolean"}
+        }
+      }
+    },
+    {
+      "name": "request_report",
+      "phase": 1,
+      "description": "请成员用 task_report 汇报当前进展，计为一次催办。",
+      "inputSchema": {"type": "object", "required": ["member"], "properties": {"member": {"type": "string"}, "about": {"type": "string"}}}
+    },
+    {
+      "name": "start_iteration",
+      "phase": 1,
+      "description": "开始下一轮迭代。本轮还有任务在进行，或已到迭代上限时会被拒绝。",
+      "inputSchema": {"type": "object", "required": ["reason"], "properties": {"reason": {"type": "string"}}}
+    },
+    {
+      "name": "ask_user",
+      "phase": 1,
+      "description": "向你提问，进入“需要你处理”。blocking=true 时运行暂停，直到你回答。",
+      "inputSchema": {
+        "type": "object",
+        "required": ["question"],
+        "properties": {
+          "question": {"type": "string"},
+          "options": {"type": "array", "items": {"type": "string"}},
+          "blocking": {"type": "boolean"}
+        }
+      }
+    },
+    {
+      "name": "report_to_user",
+      "phase": 1,
+      "description": "向你汇报进展。两次汇报间隔不少于 10 分钟；紧急情况用 level=warning。",
+      "inputSchema": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "level": {"enum": ["milestone", "warning"]}}}
+    },
+    {
+      "name": "set_timer",
+      "phase": 1,
+      "description": "到点后再唤醒指挥者一次，用于定时回访。",
+      "inputSchema": {"type": "object", "required": ["minutes", "note"], "properties": {"minutes": {"type": "integer", "minimum": 1}, "note": {"type": "string"}}}
+    },
+    {
+      "name": "note",
+      "phase": 1,
+      "description": "写一条工作笔记，例如待定的分歧、对成员的承诺。笔记显示在指挥面板上，下次唤醒时也会出现在摘要里。",
+      "inputSchema": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}
+    },
+    {
+      "name": "mark_done",
+      "phase": 1,
+      "description": "给出证据，标记一条自定义完成标准已满足。只适用于 kind=custom 的标准。",
+      "inputSchema": {"type": "object", "required": ["condition", "evidence"], "properties": {"condition": {"type": "string"}, "evidence": {"type": "string"}}}
+    },
+    {
+      "name": "finish",
+      "phase": 1,
+      "description": "收尾并向你交付总结。完成标准未满足或还有任务在进行时会被拒绝，除非 force=true 并写明原因。",
+      "inputSchema": {"type": "object", "required": ["summary"], "properties": {"summary": {"type": "string"}, "force": {"type": "boolean"}}}
+    },
+    {
+      "name": "wait",
+      "phase": 1,
+      "description": "本次唤醒不需要做任何事。每次唤醒都必须以一个动作结束，这个动作表示“继续等待”。",
+      "inputSchema": {"type": "object", "properties": {"reason": {"type": "string"}}}
+    },
+    {
+      "name": "open_discussion",
+      "phase": 2,
+      "description": "召集一场有主题、有轮次上限的讨论（例如设计分歧），由宿主计数，结束后由你或指挥者总结。",
+      "inputSchema": {
+        "type": "object",
+        "required": ["members", "topic", "rounds"],
+        "properties": {
+          "members": {"type": "array", "items": {"type": "string"}, "minItems": 2},
+          "topic": {"type": "string"},
+          "rounds": {"type": ["integer", "null"]},
+          "goal": {"type": "string"}
+        }
+      }
+    },
+    {
+      "name": "run_check",
+      "phase": 2,
+      "description": "由宿主在项目里运行一条检查命令（例如单元测试），结果作为证据保存。遵守审批规则。",
+      "inputSchema": {"type": "object", "required": ["command"], "properties": {"command": {"oneOf": [{"type":"string"},{"type":"array","minItems":1,"items":{"type":"string","minLength":1}}]}, "workspace": {"type": "string"}}}
+    }
+  ],
+  "member": [
+    {
+      "name": "task_report",
+      "phase": 1,
+      "description": "汇报自己任务的进展或结果。完成任务时必须调用一次 status=done。测试任务要填 failures 和 total；审阅任务要填 approved。",
+      "inputSchema": {
+        "type": "object",
+        "required": ["task", "status", "summary"],
+        "properties": {
+          "task": {"type": "string"},
+          "status": {"enum": ["progress", "done", "blocked", "failed"]},
+          "summary": {"type": "string", "description": "结论，而不是过程"},
+          "artifacts": {"type": "array", "items": {"type": "string"}},
+          "risks": {"type": "array", "items": {"type": "string"}},
+          "needs": {"type": "array", "items": {"type": "string"}, "description": "需要谁做什么"},
+          "failures": {"type": "integer"},
+          "total": {"type": "integer"},
+          "approved": {"type": "boolean"}
+        }
+      }
+    },
+    {
+      "name": "ask_conductor",
+      "phase": 1,
+      "description": "向指挥者提问或报告阻碍，例如交流轮次用完、需求不清、与他人冲突。",
+      "inputSchema": {"type": "object", "required": ["question"], "properties": {"question": {"type": "string"}}}
+    },
+    {
+      "name": "send_message",
+      "phase": 1,
+      "description": "现有工具。在运行中，只能发给与你同在一个交流渠道的成员，并受轮次上限约束；超出上限时会被拒绝，请改用 ask_conductor。",
+      "inputSchema": {"type": "object", "required": ["to", "body"], "properties": {"to": {"type": "array", "items": {"type": "string"}}, "body": {"type": "string"}}}
+    }
+  ]
+}

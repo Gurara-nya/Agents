@@ -1,23 +1,23 @@
 """Inventory, explicit transfers and ownership of native processes."""
 
-from .errors import NotFound
-
 import asyncio
+import logging
 import secrets
 import time
 import uuid
-from pathlib import Path
 from collections import defaultdict
+from pathlib import Path
 
 from agy_acp.paths import normalize_workspace_path
 
-from .ledger import digest
-from .file_store import ApiError
-from .native import adapter, executable
-from .models import utc_now_iso
 from .agent_settings import AgentSettings, config_options, model_details, model_option
-from .native_projects import NativeProjects, attach_codex, verify_codex
+from .errors import NotFound
+from .file_store import ApiError
 from .google_desktop import GoogleDesktop, folder_path
+from .ledger import digest
+from .models import utc_now_iso
+from .native import adapter, executable
+from .native_projects import NativeProjects, attach_codex, verify_codex
 
 
 class Conflict(ValueError):
@@ -31,6 +31,7 @@ class Fleet:
         self.factory = factory
         self.url = ""
         self.peers = {}
+        self.run_workspaces = {}
         self.last_used = {}
         self.locks = defaultdict(asyncio.Lock)
         self.discovered = {}
@@ -62,6 +63,8 @@ class Fleet:
         return effective["accessMode"] != "read-only" and effective.get("agyMode") != "plan"
 
     def workspace(self, room, member):
+        if (room, member) in self.run_workspaces:
+            return self.run_workspaces[room, member]
         profile = self.store.profiles
         project, sub, cwd, row = profile.target(room, member, self.root)
         binding = self.store.binding(room, member)
@@ -74,48 +77,48 @@ class Fleet:
         available = cwd.is_dir()
         if available and member != "scribe":
             try:
-                profile.validated_target(room, member, dict(projectId=project.id, relativePath=sub))
+                profile.validated_target(room, member, {"projectId": project.id, "relativePath": sub})
             except (ApiError, OSError):
                 available = False
-        return dict(
-            roomId=room,
-            memberId=member,
-            roomName=self.store.db.get_room(room).name,
-            memberName=self.store.profiles.profile(member)["name"],
-            roomProjectId=self.project(room).id,
-            projectId=project.id,
-            projectName=project.name,
-            projectRoot=project.path,
-            isolation=self.store.obj("agentSettings", room, member, {})
+        return {
+            "roomId": room,
+            "memberId": member,
+            "roomName": self.store.db.get_room(room).name,
+            "memberName": self.store.profiles.profile(member)["name"],
+            "roomProjectId": self.project(room).id,
+            "projectId": project.id,
+            "projectName": project.name,
+            "projectRoot": project.path,
+            "isolation": self.store.obj("agentSettings", room, member, {})
             .get("overrides", {})
             .get("isolation", "shared"),
-            worktreeRoot=(self.store.obj("worktree", room, member, {}) or {}).get("worktreeRoot"),
-            baseCommit=(self.store.obj("worktree", room, member, {}) or {}).get("baseCommit"),
-            relativePath=sub,
-            configuredCwd=str(cwd),
-            displayCwd=reported or (getattr(peer[0], "launch_cwd", None) if active else None) or str(cwd),
-            displaySource=("native" if active else "lastNative")
+            "worktreeRoot": (self.store.obj("worktree", room, member, {}) or {}).get("worktreeRoot"),
+            "baseCommit": (self.store.obj("worktree", room, member, {}) or {}).get("baseCommit"),
+            "relativePath": sub,
+            "configuredCwd": str(cwd),
+            "displayCwd": reported or (getattr(peer[0], "launch_cwd", None) if active else None) or str(cwd),
+            "displaySource": ("native" if active else "lastNative")
             if reported
             else "process"
             if active
             else "configuration",
-            sourceMode="projectReadOnly"
+            "sourceMode": "projectReadOnly"
             if member == "scribe"
             else "assigned"
             if row and row["project"]
             else "roomProject",
-            available=available,
-            processCwd=getattr(peer[0], "launch_cwd", None) if active else None,
-            lastLaunchCwd=row["launched"] if row else None,
-            nativeCwd=reported,
-            matchesConfigured=matches,
-            evidence=source or "configured",
-            checkedAt=row["checked"] if row else None,
-            nativeSessionId=binding["native"] if binding else None,
-            writable=self.writable(room, member),
-            revision=ver,
-            etag=f'"workspace-{ver}"',
-        )
+            "available": available,
+            "processCwd": getattr(peer[0], "launch_cwd", None) if active else None,
+            "lastLaunchCwd": row["launched"] if row else None,
+            "nativeCwd": reported,
+            "matchesConfigured": matches,
+            "evidence": source or "configured",
+            "checkedAt": row["checked"] if row else None,
+            "nativeSessionId": binding["native"] if binding else None,
+            "writable": self.writable(room, member),
+            "revision": ver,
+            "etag": f'"workspace-{ver}"',
+        }
 
     async def native_directories(self, vendor, sessions, *, desktop=None):
         if vendor == "google" and self.native.enabled and desktop is not False:
@@ -379,6 +382,7 @@ class Fleet:
                         "reused": getattr(peer, "reused", False),
                     }
             except Exception as exc:
+                logging.getLogger(__name__).debug("Runtime discovery or session setup failed", exc_info=True)
                 return {"memberId": mid, "state": "error", "error": str(exc)[:500]}
 
         return {"roomId": room, "items": await asyncio.gather(*(start(m) for m in members))}
@@ -405,7 +409,7 @@ class Fleet:
 
     async def runtimes(self):
         async def describe(vendor):
-            info = dict(id=vendor, name="Codex" if vendor == "openai" else "Agy", instances=[])
+            info = {"id": vendor, "name": "Codex" if vendor == "openai" else "Agy", "instances": []}
             try:
                 if vendor not in self.versions:
                     path = await asyncio.to_thread(executable, vendor)
@@ -422,6 +426,7 @@ class Fleet:
                 info["path"], info["version"] = self.versions[vendor]
                 info["available"] = True
             except Exception as e:
+                logging.getLogger(__name__).debug("Runtime discovery or session setup failed", exc_info=True)
                 info.update(available=False, error=str(e))
             for (room, member), (peer, _, _) in list(self.peers.items()):
                 if (
@@ -430,13 +435,13 @@ class Fleet:
                     and peer.proc.returncode is None
                 ):
                     info["instances"].append(
-                        dict(
-                            roomId=room,
-                            memberId=member,
-                            pid=peer.proc.pid,
-                            sessionId=peer.sid,
-                            workspace=self.workspace(room, member),
-                        )
+                        {
+                            "roomId": room,
+                            "memberId": member,
+                            "pid": peer.proc.pid,
+                            "sessionId": peer.sid,
+                            "workspace": self.workspace(room, member),
+                        }
                     )
             return info
 
@@ -472,11 +477,11 @@ class Fleet:
         try:
             await peer.start()
             if vendor == "openai":
-                args = dict(
-                    limit=45,
-                    currentAccountOnly=True,
-                    archived=archived,
-                    sourceKinds=[
+                args = {
+                    "limit": 45,
+                    "currentAccountOnly": True,
+                    "archived": archived,
+                    "sourceKinds": [
                         "cli",
                         "vscode",
                         "exec",
@@ -488,33 +493,33 @@ class Fleet:
                         "subAgentOther",
                         "unknown",
                     ],
-                )
+                }
                 if query:
                     args["searchTerm"] = query
                 if cursor:
                     args["cursor"] = cursor
                 page = await peer.request("thread/list", args)
                 rows = [
-                    dict(
-                        id=r["id"],
-                        title=r.get("name") or r.get("preview", "")[:80],
-                        cwd=r.get("cwd", ""),
-                        updatedAt=r.get("updatedAt"),
-                        state="running" if (r.get("status") or {}).get("type") == "active" else "unknown",
-                    )
+                    {
+                        "id": r["id"],
+                        "title": r.get("name") or r.get("preview", "")[:80],
+                        "cwd": r.get("cwd", ""),
+                        "updatedAt": r.get("updatedAt"),
+                        "state": "running" if (r.get("status") or {}).get("type") == "active" else "unknown",
+                    }
                     for r in page["data"]
                 ]
                 cursor = page.get("nextCursor")
             else:
                 items, cursor = await peer.client.list_sessions(cursor=cursor)
                 rows = [
-                    dict(
-                        id=s.session_id,
-                        title=s.title or s.session_id,
-                        cwd=s.normalized_cwd,
-                        updatedAt=s.updated_at,
-                        state="unknown",
-                    )
+                    {
+                        "id": s.session_id,
+                        "title": s.title or s.session_id,
+                        "cwd": s.normalized_cwd,
+                        "updatedAt": s.updated_at,
+                        "state": "unknown",
+                    }
                     for s in items
                     if not query
                     or query.casefold()
@@ -528,7 +533,7 @@ class Fleet:
                 if bound:
                     row.update(state="managed", roomId=bound[0], memberId=bound[1])
                 self.discovered[vendor, row["id"]] = row
-            return dict(sessions=rows, nextCursor=cursor)
+            return {"sessions": rows, "nextCursor": cursor}
         finally:
             await peer.close()
 
@@ -554,13 +559,13 @@ class Fleet:
                 }
             )
         details = {v["id"]: v for v in cached.get("modelDetails", [])}
-        return dict(
-            vendor=vendor,
-            models=models,
-            modelDetails=[details.get(m, {"id": m, "name": m, "description": None}) for m in models],
-            source="nativeCatalog" if native else "configuredProfiles",
-            checkedAt=cached.get("checkedAt") if native else None,
-        )
+        return {
+            "vendor": vendor,
+            "models": models,
+            "modelDetails": [details.get(m, {"id": m, "name": m, "description": None}) for m in models],
+            "source": "nativeCatalog" if native else "configuredProfiles",
+            "checkedAt": cached.get("checkedAt") if native else None,
+        }
 
     async def google_catalog_session(self, client, state):
         sid = state.get("catalogSessionId")
@@ -568,8 +573,8 @@ class Fleet:
             try:
                 return await client.resume_session(sid, mcp_servers=[])
             except Exception:
+                logging.getLogger(__name__).debug("Runtime discovery or session setup failed", exc_info=True)
                 # A failed resume is recoverable for this disposable catalog session only.
-                pass
         setup = await client.new_session(mcp_servers=[])
         state["catalogSessionId"] = setup.session_id
         with self.store.transaction():
@@ -592,7 +597,7 @@ class Fleet:
                     cursor = None
                     seen = set()
                     while True:
-                        page = await peer.request("model/list", dict(limit=100, cursor=cursor))
+                        page = await peer.request("model/list", {"limit": 100, "cursor": cursor})
                         for row in page["data"]:
                             metadata.append(
                                 {
@@ -678,7 +683,7 @@ class Fleet:
                     raise Conflict("外部会话目录与已配置目录不一致")
                 sub = directory.relative_to(Path(target.path).resolve()).as_posix()
                 pid, sub, _ = self.store.profiles.validated_target(
-                    room, member, dict(projectId=target.id, relativePath=sub)
+                    room, member, {"projectId": target.id, "relativePath": sub}
                 )
                 changed = True
             with self.store.transaction():
@@ -724,7 +729,7 @@ class Fleet:
                 if self.store.profiles.profile(member)["vendor"] == "google":
                     await peer.setup(peer.sid, binding["model"], self.writable(room, member))
             return [
-                dict(index=i, turnId=t, role=k, text=body, hash=digest(body))
+                {"index": i, "turnId": t, "role": k, "text": body, "hash": digest(body)}
                 for i, (t, k, body) in enumerate(rows)
                 if body
             ]

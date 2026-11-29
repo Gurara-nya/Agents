@@ -17,15 +17,14 @@ import wave
 import zipfile
 from pathlib import Path
 
+import imageio_ffmpeg
 from aiohttp import ClientSession
 from docx import Document
-import imageio_ffmpeg
 from openpyxl import Workbook
 from PIL import Image
 from playwright.async_api import async_playwright
 from pptx import Presentation
 from pptx.util import Inches
-
 from test_workspace_api import pdf_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,15 +39,15 @@ class QuietFiles(http.server.SimpleHTTPRequestHandler):
 async def start(exe, data, env):
     receipt = data.parent / "qa-pair"
     receipt.unlink(missing_ok=True)
-    child = subprocess.Popen(
-        [str(exe), "serve", "--no-tray", "--port", "0", "--data-dir", str(data), "--pair-file", str(receipt)],
+    child = await asyncio.create_subprocess_exec(
+        *[str(exe), "serve", "--no-tray", "--port", "0", "--data-dir", str(data), "--pair-file", str(receipt)],
         cwd=exe.parent,
         env=env,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     try:
         for _ in range(250):
-            if child.poll() is not None:
+            if child.returncode is not None:
                 raise RuntimeError(f"Host exited: {child.returncode}")
             if receipt.is_file() and len(receipt.read_text().split()) == 2:
                 port, code = receipt.read_text().split()
@@ -56,9 +55,9 @@ async def start(exe, data, env):
             await asyncio.sleep(0.12)
         raise TimeoutError("Host readiness")
     except BaseException:
-        if child.poll() is None:
+        if child.returncode is None:
             child.terminate()
-            child.wait(15)
+            await asyncio.wait_for(child.wait(), 15)
         raise
 
 
@@ -139,7 +138,7 @@ async def main():
         try:
             project = root / "existing"
             project.mkdir()
-            subprocess.run(["git", "init", "-q", str(project)], check=True)
+            await asyncio.to_thread(subprocess.run, ["git", "init", "-q", str(project)], check=True)
             proc, base, code = await start(root / "old/AgentsHost/AgentsHost.exe", state, env)
             async with ClientSession() as client:
                 token = None
@@ -171,10 +170,10 @@ async def main():
                     "POST",
                     oldr + "/messages",
                     want=202,
-                    json=dict(clientMessageId="old-message", mode="group", body="legacy", recipients=[]),
+                    json={"clientMessageId": "old-message", "mode": "group", "body": "legacy", "recipients": []},
                 )
                 proc.terminate()
-                proc.wait(15)
+                await asyncio.wait_for(proc.wait(), 15)
                 # Demonstrate a packaged backend without the system Git executable.
                 env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32")
                 proc, base, code = await start(root / "new/AgentsHost/AgentsHost.exe", state, env)
@@ -276,7 +275,7 @@ async def main():
                         const geometry=await played;vid.removeAttribute('src');vid.load();
                         return {version:item.etag===px.etag,ev,code:ranged.status,bytes:(await ranged.arrayBuffer()).byteLength,geometry};
                     }""",
-                        dict(base=base, token=token, id=current["project"]["id"], room=oldroom["id"]),
+                        {"base": base, "token": token, "id": current["project"]["id"], "room": oldroom["id"]},
                     )
                     assert (
                         result["version"]
@@ -293,9 +292,9 @@ async def main():
                     await browser.close()
                 await call("DELETE", "device", want=204)
         finally:
-            if proc and proc.poll() is None:
+            if proc and proc.returncode is None:
                 proc.terminate()
-                proc.wait(15)
+                await asyncio.wait_for(proc.wait(), 15)
             web.shutdown()
             web.server_close()
             thread.join(2)

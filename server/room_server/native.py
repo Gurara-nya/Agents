@@ -3,25 +3,32 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import contextlib
 import json
+import logging
 import os
 import shutil
 import subprocess
 from collections import deque
 from pathlib import Path
 
-from agy_acp import AgyAcpClient
 from agy_acp.paths import find_agy_binary, normalize_workspace_path
+
+from agy_acp import AgyAcpClient
+
 from .agent_settings import model_details
 from .agy_events import PERMISSIONS, applied_update, content_text, session_progress
+from .native_progress import (
+    acp_plan_or_usage,
+    acp_tool,
+    codex_progress,
+    codex_tool,
+    progress,
+)
 from .process_trace import DETAIL_LIMIT
 from .tool_activity import clean
 from .version import HOST_VERSION
-from .native_progress import codex_progress, codex_tool, acp_plan_or_usage, acp_tool, progress
 from .win_process import OwnedJob
-
 
 _desktop_environment = None
 
@@ -61,6 +68,7 @@ def executable(vendor):
         query = "(Get-AppxPackage OpenAI.Codex | Select-Object -First 1).InstallLocation"
         result = subprocess.run(
             ["powershell", "-NoProfile", "-Command", query],
+            check=False,
             capture_output=True,
             text=True,
             timeout=12,
@@ -106,7 +114,7 @@ class Codex:
             # Only this role's authenticated roundtable operations are pre-authorized.
             from .mcp_tools import TOOLS_CATALOG
 
-            for tool in TOOLS_CATALOG:
+            for tool in getattr(self, "roundtable_tools", TOOLS_CATALOG):
                 args.extend(["-c", f'mcp_servers.roundtable.tools.{tool["name"]}.approval_mode="approve"'])
         self.proc = await asyncio.create_subprocess_exec(
             *args,
@@ -239,7 +247,7 @@ class Codex:
                 "cancel": ("取消", "rejectOnce"),
             }
             options = [
-                dict(id=v, label=labels[v][0], kind=labels[v][1])
+                {"id": v, "label": labels[v][0], "kind": labels[v][1]}
                 for v in values
                 if isinstance(v, str) and v in labels
             ]
@@ -253,14 +261,14 @@ class Codex:
                 )
             ):
                 options.append(
-                    dict(id="allowPrefix", kind="allowPrefix", label="按命令前缀允许", prefix=prefix)
+                    {"id": "allowPrefix", "kind": "allowPrefix", "label": "按命令前缀允许", "prefix": prefix}
                 )
             decision = await allow(method, p, options) if allow and options else None
             result = {"decision": decision or "decline"}
         elif method == "item/permissions/requestApproval":
             options = [
-                dict(id="allow", label="仅本轮允许", kind="allowOnce"),
-                dict(id="deny", label="拒绝", kind="rejectOnce"),
+                {"id": "allow", "label": "仅本轮允许", "kind": "allowOnce"},
+                {"id": "deny", "label": "拒绝", "kind": "rejectOnce"},
             ]
             decision = await allow(method, p, options) if allow else None
             result = {
@@ -283,13 +291,13 @@ class Codex:
     async def setup(self, sid, model, writable):
         settings = getattr(self, "settings", {})
         effort = settings.get("reasoningEffort")
-        params = dict(
-            model=model,
-            cwd=str(self.cwd),
-            approvalPolicy=settings.get("approvalPolicy", "untrusted" if writable else "never"),
-            approvalsReviewer=settings.get("approvalsReviewer", "user"),
-            sandbox=settings.get("accessMode", "workspace-write" if writable else "read-only"),
-        )
+        params = {
+            "model": model,
+            "cwd": str(self.cwd),
+            "approvalPolicy": settings.get("approvalPolicy", "untrusted" if writable else "never"),
+            "approvalsReviewer": settings.get("approvalsReviewer", "user"),
+            "sandbox": settings.get("accessMode", "workspace-write" if writable else "read-only"),
+        }
         if sid:
             params.update(threadId=sid, excludeTurns=True)
         elif getattr(self, "project_id", None):
@@ -343,6 +351,9 @@ class Codex:
         if effort:
             params["effort"] = effort
         params["summary"] = "detailed"
+        if self.model:
+            params["model"]=self.model
+        params.update(getattr(self, "turn_overrides", {}))
         try:
             if getattr(self, "review_context", None):
                 try:
@@ -361,9 +372,14 @@ class Codex:
             else:
                 result = await self.request("turn/start", params)
         except RpcRejected as exc:
-            if exc.code not in (-32602, -32600) or "summar" not in str(exc).lower():
+            if exc.code not in (-32602, -32600):
                 raise
-            params.pop("summary")
+            if "outputschema" in str(exc).lower() and "outputSchema" in params:
+                params.pop("outputSchema")
+            elif "summar" in str(exc).lower():
+                params.pop("summary", None)
+            else:
+                raise
             result = await self.request("turn/start", params)
         self.turn_id = result["turn"]["id"]
         await update("started", self.turn_id)
@@ -409,16 +425,15 @@ class Codex:
                         tool = codex_tool(item, m == "item/completed")
                         status = tool["status"]
                         await update("tool", tool)
-                        if item["type"] == "fileChange" and status == "done":
-                            if tool.get("detail"):
-                                await update(
-                                    "filePatch",
-                                    {
-                                        "id": item["id"],
-                                        "text": tool["detail"],
-                                        "fileCount": tool["attributes"].get("fileCount"),
-                                    },
-                                )
+                        if item["type"] == "fileChange" and status == "done" and tool.get("detail"):
+                            await update(
+                                "filePatch",
+                                {
+                                    "id": item["id"],
+                                    "text": tool["detail"],
+                                    "fileCount": tool["attributes"].get("fileCount"),
+                                },
+                            )
                 elif m == "turn/diff/updated":
                     await update("diff", p.get("diff", ""))
                 elif m == "model/rerouted":
@@ -504,6 +519,32 @@ class Codex:
             self.job.close()
 
 
+async def agy_supports_turbo():
+    """Inspect the installed ACP launcher without creating a session or using model quota."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            executable("google"),
+            "acp",
+            "--help",
+            stdin=subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            env=_desktop_environment,
+        )
+    except (OSError, NativeFailure):
+        return False
+    try:
+        output, _ = await asyncio.wait_for(proc.communicate(), 10)
+        return proc.returncode == 0 and b"--dangerously-skip-permissions" in output
+    except TimeoutError:
+        return False
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+
+
 class Agy:
     def __init__(self, cwd, url=None, token=None, *, command=None):
         self.cwd, self.url, self.token = cwd, url, token
@@ -554,12 +595,12 @@ class Agy:
     def mcp(self):
         return (
             [
-                dict(
-                    type="http",
-                    name="roundtable",
-                    url=self.url,
-                    headers=[dict(name="Authorization", value="Bearer " + self.token)],
-                )
+                {
+                    "type": "http",
+                    "name": "roundtable",
+                    "url": self.url,
+                    "headers": [{"name": "Authorization", "value": "Bearer " + self.token}],
+                }
             ]
             if self.token
             else []
@@ -718,11 +759,11 @@ class Agy:
 
     async def _permission(self, req):
         options = [
-            dict(
-                id=o.option_id,
-                label=o.name,
-                kind=PERMISSIONS[o.kind],
-            )
+            {
+                "id": o.option_id,
+                "label": o.name,
+                "kind": PERMISSIONS[o.kind],
+            }
             for o in req.options
             if o.kind in PERMISSIONS
         ]

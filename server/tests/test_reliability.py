@@ -7,12 +7,13 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock
+
+from agy_acp.client import AgyAcpClient
 from aiohttp import ClientSession
+from room_server.approval_rules import room_tool
 from room_server.http_api import create_default_server
 from room_server.message_events import LegacyMessages
-from room_server.approval_rules import room_tool
 from room_server.models import BoardItemStatus
-from agy_acp.client import AgyAcpClient
 
 
 class Reliability(unittest.IsolatedAsyncioTestCase):
@@ -83,8 +84,8 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
             LegacyMessages.apply(msg, "message.delta", e["data"])
             LegacyMessages.apply(msg, "message.delta", e["data"])
         self.assertEqual(msg["body"], part * 500)
-        from contextlib import closing
         import sqlite3
+        from contextlib import closing
 
         copy = self.path / "copy.db"
         with closing(sqlite3.connect(copy)) as backup:
@@ -102,12 +103,11 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
     async def test_B2_savepoint_rollback_and_commit_notification(self):
         wakes = []
         self.db.event_listener = lambda: wakes.append(self.s.cursor())
-        with self.assertRaises(RuntimeError):
-            with self.s.transaction():
-                self.db.upsert_board_item("r", item_id="i", title="X", status=BoardItemStatus.TODO)
-                self.s.post("r", "user", "Y", mid="y")
-                self.assertEqual(wakes, [])
-                raise RuntimeError()
+        with self.assertRaises(RuntimeError), self.s.transaction():
+            self.db.upsert_board_item("r", item_id="i", title="X", status=BoardItemStatus.TODO)
+            self.s.post("r", "user", "Y", mid="y")
+            self.assertEqual(wakes, [])
+            raise RuntimeError()
         self.assertEqual(self.db.get_board_snapshot("r").items, [])
         self.assertFalse(wakes)
         with self.s.transaction():
@@ -130,7 +130,7 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.api("GET", "host/diagnostics"))[0], 200)
 
     async def test_B4_bounded_snapshot_and_keyset(self):
-        from room_server.models import MinuteTrack, MinuteKind
+        from room_server.models import MinuteKind, MinuteTrack
 
         with self.s.transaction():
             for i in range(205):
@@ -178,7 +178,7 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
                     (
                         str(i),
                         "r",
-                        json.dumps(dict(id=str(i), createdAt="now", authorId="sol", body="相同公开文本")),
+                        json.dumps({"id": str(i), "createdAt": "now", "authorId": "sol", "body": "相同公开文本"}),
                     )
                     for i in range(5000)
                 ),

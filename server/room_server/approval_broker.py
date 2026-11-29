@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from .approval_rules import inspect_request, room_tool, proposed_prefix
+
+from .approval_rules import inspect_request, proposed_prefix, room_tool
 from .file_store import ApiError
 from .models import utc_now_iso
 from .storage import new_id
@@ -12,7 +13,12 @@ class ApprovalBroker:
         room, member = row["room"], row["member"]
         # Read-only sessions may use their scoped roundtable tools but may not escalate OS permissions.
         if not self.f.writable(room, member):
-            name = room_tool(params) or ""
+            if (room, member) in self.f.run_workspaces:
+                from .orchestrator.conductor import allowed as scoped_tools
+
+                name = room_tool(params, {t["name"] for t in scoped_tools("member")})
+            else:
+                name = room_tool(params) or ""
             allowed = bool(name and member != "scribe" and action == "session/request_permission")
             decision = next(
                 (o["id"] for o in options if o["kind"] == ("allowOnce" if allowed else "rejectOnce")), None
@@ -37,6 +43,8 @@ class ApprovalBroker:
             return decision
         info = inspect_request(action, params, self.f.workspace(room, member))
         policy, rule_id = self.rules.decide(room, member, info)
+        if policy=="allow" and self.s.obj("agentSettings",room,member,{}).get("permissionPreset")=="askFirst":
+            policy="ask"
         if policy in ("allow", "deny"):
             selected = next(
                 (
@@ -64,26 +72,26 @@ class ApprovalBroker:
         if changes:
             detail = "\n".join(str(c.get("path", "")) + "\n" + str(c.get("diff", "")) for c in changes)
         aid = new_id("approval")
-        item = dict(
-            id=aid,
-            roomId=room,
-            memberId=member,
-            action=action,
-            detail=detail,
-            commandArgv=info["argv"],
-            changes=changes,
-            grantRoot=params.get("grantRoot"),
-            turnKey=row["reply"],
-            stepId=self.trace.step_id(room, row["reply"], "approval", aid),
-            toolItemId=params.get("itemId") or params.get("toolCallId"),
-            cwd=str(params.get("cwd") or self.f.workspace(room, member)["configuredCwd"]),
-            options=options,
-            risk=info["risk"],
-            suggestedRule={"match": "commandPrefix", "prefix": info["prefix"], "decision": "allow"}
+        item = {
+            "id": aid,
+            "roomId": room,
+            "memberId": member,
+            "action": action,
+            "detail": detail,
+            "commandArgv": info["argv"],
+            "changes": changes,
+            "grantRoot": params.get("grantRoot"),
+            "turnKey": row["reply"],
+            "stepId": self.trace.step_id(room, row["reply"], "approval", aid),
+            "toolItemId": params.get("itemId") or params.get("toolCallId"),
+            "cwd": str(params.get("cwd") or self.f.workspace(room, member)["configuredCwd"]),
+            "options": options,
+            "risk": info["risk"],
+            "suggestedRule": {"match": "commandPrefix", "prefix": info["prefix"], "decision": "allow"}
             if info["prefix"]
             else None,
-            createdAt=utc_now_iso(),
-        )
+            "createdAt": utc_now_iso(),
+        }
         future = asyncio.get_running_loop().create_future()
         self.answers[aid] = (room, member, future)
         with self.s.transaction():
@@ -185,16 +193,26 @@ class ApprovalBroker:
                     attributes={"decision": choice},
                 )
             self.s.save("approval", room, item["id"], item)
+            orch = getattr(self, "orchestrator", None)
+            link = orch.linked(room, item["turnKey"]) if orch and item.get("turnKey") else None
+            if link:
+                run, _ = link
+                for pending in run["userItems"]:
+                    if not pending["resolved"] and pending["metadata"].get("approvalId") == item["id"]:
+                        pending.update(resolved=True, resolvedAt=utc_now_iso(), answer=choice)
+                        orch.wake(run, "原生审批已处理")
+                        orch.save(run)
+                        break
             self.s.event(
                 "approval.resolved",
                 room,
-                dict(
-                    roomId=room,
-                    approvalId=item["id"],
-                    optionId=choice,
-                    turnKey=item.get("turnKey"),
-                    stepId=item.get("stepId"),
-                ),
+                {
+                    "roomId": room,
+                    "approvalId": item["id"],
+                    "optionId": choice,
+                    "turnKey": item.get("turnKey"),
+                    "stepId": item.get("stepId"),
+                },
             )
 
     def expire(self, key):

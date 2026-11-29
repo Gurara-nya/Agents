@@ -1,6 +1,6 @@
 """Public types for desktop project registration, member settings and parsed messages."""
 
-from .contract import S, NS, B, I, ANY, arr, obj, enum, nullable, ref, paged, param
+from .contract import ANY, NS, B, I, S, arr, enum, nullable, obj, paged, param, ref
 
 
 def types(s):
@@ -79,6 +79,9 @@ def types(s):
         sandboxFlag=B,
         accessEvidence=S,
     )
+    preset_id=enum("readOnly","askFirst","autoRules","handsOff","fullAccess")
+    s["AgentOptions"]["properties"]["permissionPresets"]=arr(obj("id label description available",id=preset_id,label=S,description=S,available=B,reason=S))
+    s["AgentOptions"]["required"].append("permissionPresets")
     s["AgentSettings"] = obj(
         "roomId memberId vendor revision etag requested effective applied lastApplied writeLockHeld restrictedByWriteLock",
         roomId=S,
@@ -86,6 +89,9 @@ def types(s):
         vendor=S,
         revision=I,
         etag=S,
+        model=obj("value source profileDefault verified",value=S,source=enum("seat","profile"),profileDefault=S,verified=B),
+        permission=obj("preset summary effective restrictions",preset=preset_id,summary=arr(S),effective=ref("AgentValues"),
+                       restrictions=arr(obj("source text",source=enum("planGate","orchestratorTask","scribe","hostGuard"),text=S))),
         requested=ref("AgentValues"),
         effective=ref("AgentValues"),
         applied=nullable(ref("AgentValues")),
@@ -103,6 +109,8 @@ def types(s):
             if k not in ("sandboxFlag", "accessEvidence", "skipPermissionsFlag", "agyTurbo")
         },
     }
+    s["AgentSettings"]["required"].extend(["model","permission"])
+    s["AgentPatch"]["properties"].update(model=NS,permissionPreset=preset_id)
     s["AgentPatch"]["properties"]["agyTurbo"] = {
         "type": ["boolean", "null"],
         "description": "Google 专用，null 恢复默认 false。书记员不能启用。",
