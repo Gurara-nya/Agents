@@ -1,6 +1,6 @@
 # 多 AI 项目群 · 原生客户端方案
 
-2026-11-27 · 在 [DESIGN.md](DESIGN.md) 的基础上，把“本地浏览器界面”换成原生客户端。**首版同步支持 Windows x64 与 Ubuntu Linux x64 桌面端**（已生成 `client/windows` 和 `client/linux` 工程及打包/CI 配置），后续按同一套 Flutter 代码扩展到 macOS 和安卓。Python 异步服务、SQLite 和两个官方接入点保持不变。
+2026-11-27 · 在首版设计草案 [DESIGN.md](archive/DESIGN.md)（已归档）的基础上，把“本地浏览器界面”换成原生客户端。**首版同步支持 Windows x64 与 Ubuntu Linux x64 桌面端**（已生成 `client/windows` 和 `client/linux` 工程及打包/CI 配置），后续按同一套 Flutter 代码扩展到 macOS 和安卓。Python 异步服务、SQLite 和两个官方接入点保持不变。
 
 Windows 0.2.0 的连接、全机目录、会话移交、持久化与真实模型联调以 [主机说明](server/README.md) 及 [当前接口契约](client/docs/API.md) 为准。本版发行物为 Windows x64。
 
@@ -25,7 +25,7 @@ Windows 0.2.0 的连接、全机目录、会话移交、持久化与真实模型
 ```
 
 - 模型、工具执行和原生权限检查都留在主机上，客户端只是一个“遥控器 + 观察窗”。
-- 关掉客户端不影响主机上正在跑的一轮。重新连上后用事件序号 `seq` 补齐断线期间的消息，满足 DESIGN.md 验收 3 的“关掉界面还能接着工作”。
+- 关掉客户端不影响主机上正在跑的一轮。重新连上后用事件序号 `seq` 补齐断线期间的消息，满足 [DESIGN.md](archive/DESIGN.md) 验收 3 的“关掉界面还能接着工作”。
 
 ## 技术选型：Flutter
 
@@ -54,7 +54,7 @@ Windows 0.2.0 的连接、全机目录、会话移交、持久化与真实模型
 - 主机服务只绑定 `127.0.0.1`，经隧道到中转服务器，由中转服务器对外提供 HTTPS / WSS。主机不直接暴露端口。
 - 首次连接用主机显示的一次性配对码换取设备令牌。之后每个请求都带令牌，主机可以逐台吊销。
 - 令牌存放在本机系统安全存储（Windows 使用 Win32 凭据管理器 `CredWrite`/`CredRead`，并在设置页支持「忘记此设备」注销并清除本地凭据）；客户端主题、布局、动效与连接历史采用零依赖本机原子 JSON 文件持久化（`%APPDATA%\Agents\prefs.json`）。
-- 使用范围仍按 DESIGN.md：这是你一个人在自己几台设备上使用的工作台。不要把这个入口开放给其他人。对外多人服务或后台自主调度需要先单独核对两家的授权条款。
+- 使用范围仍按 [DESIGN.md](archive/DESIGN.md)“两个官方接入点”一节：这是你一个人在自己几台设备上使用的工作台。不要把这个入口开放给其他人。对外多人服务或后台自主调度需要先单独核对两家的授权条款。
 
 ## 界面
 
@@ -192,7 +192,7 @@ Windows 0.2.0 的连接、全机目录、会话移交、持久化与真实模型
 - **实时更新**：收到 `turn.process.updated` 后按 revision 去重，220 ms 内合并刷新。已展开的长输出只补读新增部分。
 - **兼容旧数据**：历史回合（legacy）只显示当时保存的工具事实；没有过程记录的消息不显示卡片。
 
-**还缺的后端能力**（按作者筛选全部历史、按轮次翻页、摘要内联等）见 [client/docs/BACKEND_REQUESTS.md](client/docs/BACKEND_REQUESTS.md)。
+**当时还缺的后端能力**（按作者筛选全部历史、按轮次翻页、摘要内联等）已由宿主 0.6 交付，原清单见 [archive/client/docs/BACKEND_REQUESTS.md](archive/client/docs/BACKEND_REQUESTS.md)。新的缺口写在 [client/docs/BACKEND_REQUESTS.md](client/docs/BACKEND_REQUESTS.md)。
 
 ## 成员与工作目录（v3.1 · 2026-11-28）
 

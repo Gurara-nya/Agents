@@ -1,6 +1,6 @@
 # `agy_acp` — Google Antigravity (`agy acp`) 本地后端接入包
 
-> 面向 Windows 单人本地工作台与 [`../DESIGN.md`](../DESIGN.md)（多 AI 项目群）整理的 Google Antigravity 侧完整交付包。
+> 面向 Windows 单人本地工作台与 [`DESIGN.md`](../archive/DESIGN.md)（多 AI 项目群首版设计，已归档）整理的 Google Antigravity 侧完整交付包。
 > 包含：**实测文档（能力 / 调用 / 对话 / 返回）**、**零依赖 Python 3.10+ 异步客户端库**、**脱敏后的真实协议抓包样本**，以及**一键验通脚本**。
 
 ---
@@ -10,7 +10,6 @@
 ```text
 agy_acp/
 ├── README.md                                 # 本总览与快速上手
-├── HANDOFF_PROMPT.md                         # 可直接交给开发 Agent 的对接指令
 ├── pyproject.toml                            # 支持 `pip install -e ./agy_acp` 本地可编辑安装
 ├── agy_acp/                                  # 零外部依赖 Python 异步客户端包（可直接 import）
 │   ├── __init__.py                           # 公共导出

@@ -1,4 +1,4 @@
-# Build outputs & release bundles
+# Build outputs & release bundles (the dist/ rule also covers archive/dist/)
 dist/
 client/dist/
 client/build/
@@ -14,6 +14,8 @@ client/.idea/
 .venv/
 venv/
 .pytest_cache/
+.ruff_cache/
+*.egg-info/
 
 # OS & IDE clutter
 .DS_Store
