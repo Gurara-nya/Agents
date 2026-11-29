@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -713,17 +714,22 @@ void main() {
       unawaited(showSettingsSheet(hostCtx, initialTab: SettingsTab.general));
       await _pumpMs(tester, 350);
       expect(find.text('Agents $kClientVersion'), findsOneWidget);
-      expect(find.text('关闭时退至系统托盘'), findsOneWidget);
+      // 系统托盘只在 Windows 桌面端提供；其他平台的设置页不显示这一项。
+      if (Platform.isWindows) {
+        expect(find.text('关闭时退至系统托盘'), findsOneWidget);
 
-      await tester.scrollUntilVisible(find.text('关闭时退至系统托盘'), 100, scrollable: find.byType(Scrollable).last);
-      final traySwitch = find.descendant(
-        of: find.ancestor(of: find.text('关闭时退至系统托盘'), matching: find.byType(Row)).first,
-        matching: find.byType(Switch),
-      );
-      await tester.tap(traySwitch);
-      await _pumpMs(tester, 150);
-      expect(settings.closeToTray, isFalse);
-      expect(settings.toJson()['closeToTray'], isFalse);
+        await tester.scrollUntilVisible(find.text('关闭时退至系统托盘'), 100, scrollable: find.byType(Scrollable).last);
+        final traySwitch = find.descendant(
+          of: find.ancestor(of: find.text('关闭时退至系统托盘'), matching: find.byType(Row)).first,
+          matching: find.byType(Switch),
+        );
+        await tester.tap(traySwitch);
+        await _pumpMs(tester, 150);
+        expect(settings.closeToTray, isFalse);
+        expect(settings.toJson()['closeToTray'], isFalse);
+      } else {
+        expect(find.text('关闭时退至系统托盘'), findsNothing);
+      }
 
       Navigator.of(hostCtx).pop();
       await _pumpMs(tester, 200);
