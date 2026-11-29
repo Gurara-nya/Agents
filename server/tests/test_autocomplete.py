@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import tempfile
 import unittest
 from collections import deque
@@ -87,6 +88,7 @@ class SentenceAnchoring(unittest.TestCase):
         self.assertNotIn("top_p", body)
 
 
+@unittest.skipUnless(os.name == "nt", "补全密钥只保存在 Windows DPAPI 私有存储里，其他系统按设计返回 503")
 class ComposerApi(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="AgentsComposerQA-")

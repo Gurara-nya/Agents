@@ -32,3 +32,7 @@ jobs:
       # Run from server/ so the repository's agy_acp/ project folder cannot shadow the editable install.
       - run: python -m unittest discover -s tests
         working-directory: server
+        # The Windows runner's default TEMP is an 8.3 short path (RUNNER~1); use a long-path temporary folder.
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}

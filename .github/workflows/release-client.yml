@@ -46,6 +46,10 @@ jobs:
       # Run from server/ so the repository's agy_acp/ project folder cannot shadow the installed package.
       - name: Test the Windows host
         working-directory: server
+        # The runner's default TEMP is an 8.3 short path (RUNNER~1); use a long-path temporary folder.
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
         run: python -m unittest discover -s tests -v
 
       - name: Package the Windows workbench
