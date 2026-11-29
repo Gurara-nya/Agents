@@ -282,7 +282,7 @@ void main() {
       // 打开全主机注意力收件箱
       await tester.tap(find.text('OPEN_ATTENTION'));
       await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('注意力收件箱'), findsOneWidget);
+      expect(find.text('待你处理'), findsOneWidget);
       expect(find.text('全主机聚合'), findsOneWidget);
       await tester.tapAt(const Offset(10, 10));
       await tester.pump(const Duration(milliseconds: 350));
@@ -295,7 +295,7 @@ void main() {
       expect(find.text('Agents $kClientVersion'), findsOneWidget);
       expect(find.text('主机健康与后台队列'), findsOneWidget);
       expect(find.text('用量'), findsOneWidget);
-      expect(find.text('ACP/自动'), findsOneWidget);
+      expect(find.text('自动化'), findsOneWidget);
     });
   });
 }

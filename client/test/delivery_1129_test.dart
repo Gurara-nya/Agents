@@ -175,7 +175,7 @@ void main() {
       final activeRun = retryRoom.runs.firstWhere((r) => r.state.isLive);
       await tester.enterText(find.byType(TextField).first, '把验收清单里的回归用例补全');
       await _pumpMs(tester, 150);
-      await tester.tap(find.byTooltip('发起指挥编排'));
+      await tester.tap(find.byTooltip('交给指挥者'));
       await _pumpMs(tester, 500);
       expect(backend.lastSendRequest, isNotNull);
       expect(backend.lastSendRequest!.mode, SendMode.orchestrate);
@@ -206,7 +206,7 @@ void main() {
       await _pumpMs(tester, 250);
       expect(find.text('指挥者会先拟定安排给你确认'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('发起指挥编排'));
+      await tester.tap(find.byTooltip('交给指挥者'));
       await _pumpMs(tester, 600);
       expect(retryRoom.rounds.length, roundsBefore, reason: '409 run_limit 应回滚乐观发送的用户消息');
       expect(find.text('查看当前 Run'), findsOneWidget);
@@ -665,7 +665,7 @@ void main() {
         ),
       ));
       await _pumpMs(tester, 300);
-      expect(find.text('系统席位'), findsOneWidget);
+      expect(find.text('系统成员'), findsOneWidget);
       expect(find.text('指挥者'), findsWidgets);
       expect(find.text('书记员'), findsWidgets);
 

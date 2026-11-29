@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+from .debate import debate_budget, debate_options, new_debate
 from .fleet import Conflict
 from .ledger import digest
 from .models import BoardItemStatus, utc_now_iso
@@ -79,10 +80,21 @@ class DiscussionMachine:
                 if previous.get("status") in ("running", "paused") and not body.get("workItemId"):
                     raise Conflict("本桌已有讨论，请先暂停并停止或等待完成")
                 opts = body.get("relay") or {}
-                limit = int(opts.get("handoffLimit") or 6)
-                if not 2 <= limit <= 32 or limit < len(to):
-                    raise ValueError("轮次上限须覆盖全部参与者，且不超过 32")
-                goal = opts.get("doneWhen") or "汇总各方结论、分歧和待办，交回用户"
+                # 新客户端用 discussion 参数开启“立论 → 质询 → 答辩 → 裁决”协议；不带时保持原来的接力式讨论。
+                debate = (
+                    debate_options(body["discussion"], to, self.s.db.get_room(room).member_ids)
+                    if mode == "discuss" and body.get("discussion") is not None
+                    else None
+                )
+                if debate:
+                    limit = debate_budget(to, debate)
+                else:
+                    limit = int(opts.get("handoffLimit") or 6)
+                    if not 2 <= limit <= 32 or limit < len(to):
+                        raise ValueError("轮次上限须覆盖全部参与者，且不超过 32")
+                goal = opts.get("doneWhen") or (
+                    "给出裁决：结论、共识、保留分歧与需要你决定的点" if debate else "汇总各方结论、分歧和待办，交回用户"
+                )
                 task = {
                     "id": new_id("task"),
                     "roomId": room,
@@ -101,14 +113,36 @@ class DiscussionMachine:
                 }
                 task_id = task["id"]
                 recipients = to[:1]
+                start_text = "圆桌接力开始" if mode == "relay" else "圆桌讨论开始"
+                start_meta = {"type": mode + ".start", "mode": mode, "taskId": task_id, "limit": limit}
+                if debate:
+                    # 立论：全体并行、各自独立作答（盲答），来源是你的原始问题。
+                    task.update(protocol="debate", debate=new_debate(debate, to, mid), holderId=None)
+                    recipients = to
+                    moderator = (
+                        "由你裁决"
+                        if debate["moderator"] == "user"
+                        else f"由 {self.s.profiles.profile(debate['moderator'])['name']} 裁决"
+                    )
+                    start_text += (
+                        f"：先各自{'独立' if debate['blind'] else ''}立论，再交叉质询与答辩，最多 {debate['depth']} 轮，{moderator}"
+                    )
+                    start_meta.update(
+                        protocol="debate",
+                        phase="position",
+                        round=0,
+                        depth=debate["depth"],
+                        moderator=debate["moderator"],
+                        blind=debate["blind"],
+                    )
                 self.s.save_task(room, task, select=True)
                 self.s.post(
                     room,
                     "system",
-                    "圆桌接力开始" if mode == "relay" else "圆桌讨论开始",
+                    start_text,
                     kind="event",
                     round_source=mid,
-                    meta={"type": mode + ".start", "mode": mode, "taskId": task_id, "limit": limit},
+                    meta=start_meta,
                 )
             for member in recipients:
                 self.s.enqueue(room, mid, member, task_id)
@@ -122,6 +156,9 @@ class DiscussionMachine:
             self.task_card(room, task, "doing", to[0])
         self.kick()
         return mid
+
+    def _is_debate(self, task, row):
+        return bool(row["task"] and task.get("id") == row["task"] and task.get("protocol") == "debate")
 
     def task_card(self, room, task, status, owner):
         key = task["id"]
@@ -179,6 +216,10 @@ class DiscussionMachine:
                     dict.fromkeys(v for s in votes.values() for v in s["disagreements"])
                 ),
             }
+            if task.get("protocol") == "debate":
+                # 讨论协议：信号只算作本人的收敛表态，是否收敛由全体与阻塞争点共同决定。
+                task["debate"]["ready"][member] = signal["converged"]
+                self._debate_convergence(task)
             self.s.save_task(room, task)
             self.s.timeline.touch(room, task["roundId"])
         return signal
@@ -201,8 +242,10 @@ class DiscussionMachine:
         anchor = outgoing[-1] if outgoing else mid
         next_member = None
         task = self.s.task(room, row["task"])
+        debating = self._is_debate(task, row)
         structured = bool(
-            task.get("mode") in ("relay", "discuss")
+            not debating
+            and task.get("mode") in ("relay", "discuss")
             and not self.s.obj("planRequest", room, mid)
             and row["task"]
             and task.get("id") == row["task"]
@@ -210,7 +253,9 @@ class DiscussionMachine:
         )
         with self.s.transaction():
             destination = self.s.message(room, row["source"])["authorId"]
-            if not structured:
+            if debating:
+                self.s.change(room, mid, body=answer, state="done", to=self.debate_recipients(task, row))
+            elif not structured:
                 self.s.change(room, mid, body=answer, state="done", to=[destination])
             self.trace.step(
                 room,
@@ -224,6 +269,8 @@ class DiscussionMachine:
             )
             self.s.delivery(room, row["source"], member, "done")
             transition(self.s, row["id"], "done")
+            if debating:
+                self.debate_settled(row, "done", answer)
             scoped = getattr(self, "orchestrator", None) and self.orchestrator.linked(room, mid)
             if not scoped:
                 self.s.sql.execute(
@@ -272,7 +319,11 @@ class DiscussionMachine:
                 self.s.post(
                     room,
                     "system",
-                    f"{member} → {next_member}" if next_member else "本轮已交回用户",
+                    (
+                        f"{self.s.profiles.profile(member)['name']} → {self.s.profiles.profile(next_member)['name']}"
+                        if next_member
+                        else "本轮已交回用户"
+                    ),
                     kind="event",
                     round_source=row["source"],
                     meta=handoff_meta(task, hop, n, self.s.flow.target_reply(room, task["id"], hop)),
@@ -337,10 +388,11 @@ class DiscussionMachine:
         with self.s.transaction():
             task["status"] = state
             self.s.save_task(room, task)
+            label = "讨论" if task.get("mode") == "discuss" else "接力"
             self.s.post(
                 room,
                 "system",
-                {"pause": "接力已暂停", "resume": "接力已恢复", "stop": "接力已停止"}[command],
+                {"pause": f"{label}已暂停", "resume": f"{label}已恢复", "stop": f"{label}已停止"}[command],
                 kind="event",
                 round_source=task.get("roundId"),
                 meta={

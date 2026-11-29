@@ -61,6 +61,7 @@ class _WorktreeMergeDialogState extends State<_WorktreeMergeDialog> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;

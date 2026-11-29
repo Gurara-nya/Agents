@@ -7,6 +7,7 @@ import asyncio
 from .approval_broker import ApprovalBroker
 from .approval_rules import ApprovalRules
 from .artifact_actions import ArtifactActions
+from .debate import DebateMachine
 from .delivery_queue import DeliveryQueue
 from .discussion_machine import DiscussionMachine
 from .process_trace import ProcessTrace
@@ -21,6 +22,7 @@ class Scheduler(
     DeliveryQueue,
     TurnRunner,
     DiscussionMachine,
+    DebateMachine,
     ApprovalBroker,
     Recovery,
     ArtifactActions,

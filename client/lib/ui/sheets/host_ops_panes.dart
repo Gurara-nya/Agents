@@ -81,7 +81,24 @@ class _HostOpsPaneState extends State<HostOpsPane> {
     super.dispose();
   }
 
+  void _syncSettingsControllers(HostSettingsDoc s) {
+    _idleCtrl.text = '${s.idleMinutes}';
+    _parallelCtrl.text = '${s.maxParallel}';
+    _budgetCtrl.text = '${s.contextBudgetTokens}';
+    _scribeBatchCtrl.text = '${s.scribeBatchSeconds}';
+    _retDaysCtrl.text = '${s.retentionDays}';
+    _retTurnsCtrl.text = '${s.retentionTurns}';
+    final oc = s.orchestrator ?? const OrchestratorConfig();
+    _orchVendorCtrl.text = oc.vendor;
+    _orchPlanModelCtrl.text = oc.planningModel;
+    _orchRoutineModelCtrl.text = oc.routineModel;
+    _orchApproveWaitCtrl.text = '${oc.approvalWaitWarnMinutes}';
+    _orchMaxActiveRuns = oc.maxActiveRunsPerRoom.clamp(1, 3);
+    _orchDefaultWorktree = oc.defaultWorktreeMode;
+  }
+
   Future<void> _load() async {
+    if (!mounted) return;
     final app = AppScope.read(context);
     setState(() {
       _loading = true;
@@ -91,29 +108,25 @@ class _HostOpsPaneState extends State<HostOpsPane> {
       await Future.wait([
         if (app.capabilities.hostHealth || app.isDemo)
           app.backend.hostHealth().then((v) {
+            if (!mounted) return;
             _health = v;
             app.hostHealth.value = v;
           }),
         if (app.capabilities.hostSettings || app.isDemo)
           app.backend.hostSettings().then((s) {
+            if (!mounted) return;
             _settings = s;
-            _idleCtrl.text = '${s.idleMinutes}';
-            _parallelCtrl.text = '${s.maxParallel}';
-            _budgetCtrl.text = '${s.contextBudgetTokens}';
-            _scribeBatchCtrl.text = '${s.scribeBatchSeconds}';
-            _retDaysCtrl.text = '${s.retentionDays}';
-            _retTurnsCtrl.text = '${s.retentionTurns}';
-            final oc = s.orchestrator ?? const OrchestratorConfig();
-            _orchVendorCtrl.text = oc.vendor;
-            _orchPlanModelCtrl.text = oc.planningModel;
-            _orchRoutineModelCtrl.text = oc.routineModel;
-            _orchApproveWaitCtrl.text = '${oc.approvalWaitWarnMinutes}';
-            _orchMaxActiveRuns = oc.maxActiveRunsPerRoom.clamp(1, 3);
-            _orchDefaultWorktree = oc.defaultWorktreeMode;
+            _syncSettingsControllers(s);
             app.hostMaxActiveRunsPerRoom.value = _orchMaxActiveRuns;
           }),
-        if (app.capabilities.hostStorage || app.isDemo) app.backend.hostStorage().then((v) => _storage = v),
-        if (app.capabilities.hostDiagnostics || app.isDemo) app.backend.hostDiagnostics().then((v) => _diag = v),
+        if (app.capabilities.hostStorage || app.isDemo)
+          app.backend.hostStorage().then((v) {
+            if (mounted) _storage = v;
+          }),
+        if (app.capabilities.hostDiagnostics || app.isDemo)
+          app.backend.hostDiagnostics().then((v) {
+            if (mounted) _diag = v;
+          }),
       ]);
     } on Object catch (e) {
       if (mounted) _error = '$e';
@@ -125,20 +138,50 @@ class _HostOpsPaneState extends State<HostOpsPane> {
   Future<void> _saveSettings() async {
     final s = _settings;
     if (s == null || _saving) return;
+    final app = AppScope.read(context);
+    int? parsePosInt(String raw, String label, {int min = 1}) {
+      final v = int.tryParse(raw.trim());
+      if (v == null || v < min) {
+        setState(() {
+          _error = '「$label」必须是不小于 $min 的整数';
+          _notice = null;
+        });
+        return null;
+      }
+      return v;
+    }
+
+    final idle = parsePosInt(_idleCtrl.text, '空闲回收分钟');
+    if (idle == null) return;
+    final parallel = parsePosInt(_parallelCtrl.text, '最大并行数');
+    if (parallel == null) return;
+    final budget = parsePosInt(_budgetCtrl.text, '上下文预算 Token', min: 512);
+    if (budget == null) return;
+    final scribeBatch = parsePosInt(_scribeBatchCtrl.text, '书记员合批秒数');
+    if (scribeBatch == null) return;
+    final retDays = parsePosInt(_retDaysCtrl.text, '保留天数');
+    if (retDays == null) return;
+    final retTurns = parsePosInt(_retTurnsCtrl.text, '保留回合数');
+    if (retTurns == null) return;
+    int? approveWait;
+    if (app.capabilities.orchestratorV1 || app.isDemo) {
+      approveWait = parsePosInt(_orchApproveWaitCtrl.text, '审批等待告警分钟');
+      if (approveWait == null) return;
+    }
+
     setState(() {
       _saving = true;
       _error = null;
       _notice = null;
     });
-    final app = AppScope.read(context);
     try {
       final patch = <String, Object?>{
-        'idleMinutes': ?int.tryParse(_idleCtrl.text.trim()),
-        'maxParallel': ?int.tryParse(_parallelCtrl.text.trim()),
-        'contextBudgetTokens': ?int.tryParse(_budgetCtrl.text.trim()),
-        'scribeBatchSeconds': ?int.tryParse(_scribeBatchCtrl.text.trim()),
-        'retentionDays': ?int.tryParse(_retDaysCtrl.text.trim()),
-        'retentionTurns': ?int.tryParse(_retTurnsCtrl.text.trim()),
+        'idleMinutes': idle,
+        'maxParallel': parallel,
+        'contextBudgetTokens': budget,
+        'scribeBatchSeconds': scribeBatch,
+        'retentionDays': retDays,
+        'retentionTurns': retTurns,
         if (app.capabilities.orchestratorV1 || app.isDemo)
           'orchestrator': {
             if (_orchVendorCtrl.text.trim().isNotEmpty) 'vendor': _orchVendorCtrl.text.trim(),
@@ -146,11 +189,12 @@ class _HostOpsPaneState extends State<HostOpsPane> {
             if (_orchRoutineModelCtrl.text.trim().isNotEmpty) 'routineModel': _orchRoutineModelCtrl.text.trim(),
             'defaultWorktreeMode': _orchDefaultWorktree.name,
             'maxActiveRunsPerRoom': _orchMaxActiveRuns,
-            'approvalWaitWarnMinutes': ?int.tryParse(_orchApproveWaitCtrl.text.trim()),
+            'approvalWaitWarnMinutes': approveWait,
           },
       };
       final saved = await app.backend.patchHostSettings(patch, etag: s.etag);
       if (!mounted) return;
+      _syncSettingsControllers(saved);
       if (saved.orchestrator != null) {
         app.hostMaxActiveRunsPerRoom.value = saved.orchestrator!.maxActiveRunsPerRoom;
       }
@@ -402,6 +446,7 @@ class _UsagePaneState extends State<UsagePane> {
   UsageReport? _report;
   bool _loading = true;
   bool _onlyCurrentRoom = false;
+  int _seq = 0;
   String? _error;
 
   @override
@@ -411,18 +456,20 @@ class _UsagePaneState extends State<UsagePane> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     final app = AppScope.read(context);
+    final seq = ++_seq;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final res = await app.backend.usageReport(roomId: _onlyCurrentRoom ? app.roomId : null);
-      if (mounted) setState(() => _report = res);
+      if (mounted && seq == _seq) setState(() => _report = res);
     } on Object catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted && seq == _seq) setState(() => _error = '$e');
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && seq == _seq) setState(() => _loading = false);
     }
   }
 
@@ -619,6 +666,7 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
   ProactiveConfig? _proactive;
   List<ProactiveSuggestion> _suggestions = const [];
   bool _loading = true;
+  bool _mutating = false;
   String? _error;
 
   @override
@@ -628,6 +676,7 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     final app = AppScope.read(context);
     setState(() {
       _loading = true;
@@ -635,14 +684,21 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
     });
     try {
       if (app.capabilities.runtimesAcpProfiles || app.isDemo) {
-        _profiles = await app.backend.listAcpProfiles();
+        final nextProfiles = await app.backend.listAcpProfiles();
+        if (!mounted) return;
+        _profiles = nextProfiles;
       }
       if (app.capabilities.hostAutomations || app.isDemo) {
-        _automations = await app.backend.listAutomations();
+        final nextAutos = await app.backend.listAutomations();
+        if (!mounted) return;
+        _automations = nextAutos;
         final rid = app.roomId;
         if (rid != null) {
-          _proactive = await app.backend.getProactive(rid);
-          _suggestions = await app.backend.listSuggestions(rid);
+          final nextPro = await app.backend.getProactive(rid);
+          final nextSug = await app.backend.listSuggestions(rid);
+          if (!mounted) return;
+          _proactive = nextPro;
+          _suggestions = nextSug;
         }
       }
     } on Object catch (e) {
@@ -652,167 +708,54 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
     }
   }
 
-  Future<void> _toggleAcp(AppController app, AcpProfile p, bool enable) async {
+  Future<void> _runMutation(Future<void> Function() action) async {
+    if (_mutating) return;
+    setState(() {
+      _mutating = true;
+      _error = null;
+    });
     try {
-      await app.backend.updateAcpProfile(
-        p.id,
-        {'enabled': enable, 'termsAcknowledged': enable ? true : p.termsAcknowledged},
-        etag: p.etag,
-      );
-      await _load();
+      await action();
+      if (mounted) await _load();
     } on Object catch (e) {
       if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _mutating = false);
     }
   }
 
-  Future<void> _createAcpDialog(BuildContext context, AppController app) async {
-    final idCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    final exeCtrl = TextEditingController();
-    final argsCtrl = TextEditingController(text: '--stdio');
-    final modelsCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('注册通用 ACP 运行时'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: idCtrl, decoration: const InputDecoration(labelText: '档案 ID（如 claude-acp）', isDense: true)),
-              const SizedBox(height: 8),
-              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: '显示名称', isDense: true)),
-              const SizedBox(height: 8),
-              TextField(controller: exeCtrl, decoration: const InputDecoration(labelText: '本机可执行文件绝对路径', isDense: true)),
-              const SizedBox(height: 8),
-              TextField(controller: argsCtrl, decoration: const InputDecoration(labelText: '启动参数（空格分隔）', isDense: true)),
-              const SizedBox(height: 8),
-              TextField(controller: modelsCtrl, decoration: const InputDecoration(labelText: '可用模型（逗号分隔）', isDense: true)),
-            ],
-          ),
+  Future<void> _toggleAcp(AppController app, AcpProfile p, bool enable) => _runMutation(
+        () => app.backend.updateAcpProfile(
+          p.id,
+          {'enabled': enable, 'termsAcknowledged': enable ? true : p.termsAcknowledged},
+          etag: p.etag,
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('注册（默认停用）')),
-        ],
-      ),
+      );
+
+  Future<void> _createAcpDialog(BuildContext context, AppController app) async {
+    final payload = await showDialog<Json>(
+      context: context,
+      builder: (_) => const _CreateAcpDialog(),
     );
-    if (ok == true) {
-      try {
-        await app.backend.createAcpProfile({
-          'id': idCtrl.text.trim(),
-          'name': nameCtrl.text.trim().isEmpty ? idCtrl.text.trim() : nameCtrl.text.trim(),
-          'executable': exeCtrl.text.trim(),
-          'args': argsCtrl.text.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList(),
-          'models': modelsCtrl.text.split(RegExp(r'[,，]')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
-          'enabled': false,
-          'termsAcknowledged': false,
-        });
-        await _load();
-      } on Object catch (e) {
-        if (mounted) setState(() => _error = '$e');
-      }
-    }
-    idCtrl.dispose();
-    nameCtrl.dispose();
-    exeCtrl.dispose();
-    argsCtrl.dispose();
-    modelsCtrl.dispose();
+    if (payload == null || !mounted) return;
+    await _runMutation(() => app.backend.createAcpProfile(payload));
   }
 
   Future<void> _createAutomationDialog(BuildContext context, AppController app) async {
     final rid = app.roomId;
     if (rid == null) return;
-    final nameCtrl = TextEditingController();
-    final promptCtrl = TextEditingController();
-    final timeCtrl = TextEditingController(text: '17:30');
-    final weekdays = <int>{1, 2, 3, 4, 5};
     final recipients = app.room?.memberIds.take(1).toList() ?? const <String>[];
-    String autoMode = (app.capabilities.orchestratorMultiRun || app.isDemo) ? 'orchestrate_observe' : 'direct';
-    final ok = await showDialog<bool>(
+    final allowObserve = app.capabilities.orchestratorMultiRun || app.isDemo;
+    final payload = await showDialog<Json>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('新建定时自动化'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: '任务名称', isDense: true)),
-                const SizedBox(height: 8),
-                if (app.capabilities.orchestratorMultiRun || app.isDemo) ...[
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('指挥只读观察（推荐）', style: TextStyle(fontSize: 11.5)),
-                        selected: autoMode == 'orchestrate_observe',
-                        onSelected: (_) => setDlg(() => autoMode = 'orchestrate_observe'),
-                      ),
-                      ChoiceChip(
-                        label: const Text('单成员点名', style: TextStyle(fontSize: 11.5)),
-                        selected: autoMode == 'direct',
-                        onSelected: (_) => setDlg(() => autoMode = 'direct'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                TextField(controller: timeCtrl, decoration: const InputDecoration(labelText: '触发时间 (HH:MM)', isDense: true)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 4,
-                  children: [
-                    for (var d = 1; d <= 7; d++)
-                      FilterChip(
-                        label: Text('周${'一二三四五六日'[d - 1]}'),
-                        selected: weekdays.contains(d),
-                        onSelected: (v) => setDlg(() => v ? weekdays.add(d) : weekdays.remove(d)),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: promptCtrl,
-                  minLines: 2,
-                  maxLines: 4,
-                  decoration: InputDecoration(
-                    labelText: autoMode == 'orchestrate_observe' ? '只读观察巡检目标' : '自动发送的指令正文',
-                    isDense: true,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('创建')),
-          ],
-        ),
+      builder: (_) => _CreateAutomationDialog(
+        roomId: rid,
+        recipients: recipients,
+        allowObserveMode: allowObserve,
       ),
     );
-    if (ok == true && promptCtrl.text.trim().isNotEmpty) {
-      try {
-        await app.backend.createAutomation({
-          'name': nameCtrl.text.trim().isEmpty ? '定时巡检' : nameCtrl.text.trim(),
-          'roomId': rid,
-          'prompt': promptCtrl.text.trim(),
-          'mode': autoMode,
-          'recipients': autoMode == 'orchestrate_observe' ? const <String>[] : recipients,
-          'timezone': 'Asia/Shanghai',
-          'weekdays': weekdays.isEmpty ? [5] : (weekdays.toList()..sort()),
-          'time': timeCtrl.text.trim(),
-          'enabled': true,
-        });
-        await _load();
-      } on Object catch (e) {
-        if (mounted) setState(() => _error = '$e');
-      }
-    }
-    nameCtrl.dispose();
-    promptCtrl.dispose();
-    timeCtrl.dispose();
+    if (payload == null || !mounted) return;
+    await _runMutation(() => app.backend.createAutomation(payload));
   }
 
   @override
@@ -863,18 +806,16 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
                       ),
                       Switch(
                         value: a.enabled,
-                        onChanged: (v) async {
-                          await app.backend.updateAutomation(a.id, {'enabled': v}, etag: a.etag);
-                          await _load();
-                        },
+                        onChanged: _mutating
+                            ? null
+                            : (v) => _runMutation(() => app.backend.updateAutomation(a.id, {'enabled': v}, etag: a.etag)),
                       ),
                       IconAction(
                         icon: Icons.delete_outline_rounded,
                         tooltip: '删除',
-                        onTap: () async {
-                          await app.backend.deleteAutomation(a.id, etag: a.etag);
-                          await _load();
-                        },
+                        onTap: _mutating
+                            ? null
+                            : () => _runMutation(() => app.backend.deleteAutomation(a.id, etag: a.etag)),
                       ),
                     ],
                   ),
@@ -916,10 +857,9 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
                           Tag('已复核', color: c.success)
                         else
                           TextButton(
-                            onPressed: () async {
-                              await app.backend.reviewSuggestion(app.roomId!, s.id);
-                              await _load();
-                            },
+                            onPressed: _mutating || app.roomId == null
+                                ? null
+                                : () => _runMutation(() => app.backend.reviewSuggestion(app.roomId!, s.id)),
                             child: const Text('标记已复核'),
                           ),
                       ],
@@ -968,7 +908,7 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
                       ),
                       Switch(
                         value: p.enabled,
-                        onChanged: (v) => _toggleAcp(app, p, v),
+                        onChanged: _mutating ? null : (v) => _toggleAcp(app, p, v),
                       ),
                     ],
                   ),
@@ -977,6 +917,186 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
           if (_error != null) ...[const SizedBox(height: 8), Text(_error!, style: TextStyle(fontSize: 12, color: c.danger))],
         ],
       ),
+    );
+  }
+}
+
+class _CreateAcpDialog extends StatefulWidget {
+  const _CreateAcpDialog();
+
+  @override
+  State<_CreateAcpDialog> createState() => _CreateAcpDialogState();
+}
+
+class _CreateAcpDialogState extends State<_CreateAcpDialog> {
+  final _idCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _exeCtrl = TextEditingController();
+  final _argsCtrl = TextEditingController(text: '--stdio');
+  final _modelsCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _idCtrl.dispose();
+    _nameCtrl.dispose();
+    _exeCtrl.dispose();
+    _argsCtrl.dispose();
+    _modelsCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final id = _idCtrl.text.trim();
+    Navigator.pop<Json>(context, {
+      'id': id,
+      'name': _nameCtrl.text.trim().isEmpty ? id : _nameCtrl.text.trim(),
+      'executable': _exeCtrl.text.trim(),
+      'args': _argsCtrl.text.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList(),
+      'models': _modelsCtrl.text.split(RegExp(r'[,，]')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
+      'enabled': false,
+      'termsAcknowledged': false,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('注册通用 ACP 运行时'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: _idCtrl, decoration: const InputDecoration(labelText: '档案 ID（如 claude-acp）', isDense: true)),
+            const SizedBox(height: 8),
+            TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: '显示名称', isDense: true)),
+            const SizedBox(height: 8),
+            TextField(controller: _exeCtrl, decoration: const InputDecoration(labelText: '本机可执行文件绝对路径', isDense: true)),
+            const SizedBox(height: 8),
+            TextField(controller: _argsCtrl, decoration: const InputDecoration(labelText: '启动参数（空格分隔）', isDense: true)),
+            const SizedBox(height: 8),
+            TextField(controller: _modelsCtrl, decoration: const InputDecoration(labelText: '可用模型（逗号分隔）', isDense: true)),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(onPressed: _submit, child: const Text('注册（默认停用）')),
+      ],
+    );
+  }
+}
+
+class _CreateAutomationDialog extends StatefulWidget {
+  const _CreateAutomationDialog({
+    required this.roomId,
+    required this.recipients,
+    required this.allowObserveMode,
+  });
+
+  final String roomId;
+  final List<String> recipients;
+  final bool allowObserveMode;
+
+  @override
+  State<_CreateAutomationDialog> createState() => _CreateAutomationDialogState();
+}
+
+class _CreateAutomationDialogState extends State<_CreateAutomationDialog> {
+  final _nameCtrl = TextEditingController();
+  final _promptCtrl = TextEditingController();
+  final _timeCtrl = TextEditingController(text: '17:30');
+  final _weekdays = <int>{1, 2, 3, 4, 5};
+  late String _autoMode;
+
+  @override
+  void initState() {
+    super.initState();
+    _autoMode = widget.allowObserveMode ? 'orchestrate_observe' : 'direct';
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _promptCtrl.dispose();
+    _timeCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final prompt = _promptCtrl.text.trim();
+    if (prompt.isEmpty) return;
+    Navigator.pop<Json>(context, {
+      'name': _nameCtrl.text.trim().isEmpty ? '定时巡检' : _nameCtrl.text.trim(),
+      'roomId': widget.roomId,
+      'prompt': prompt,
+      'mode': _autoMode,
+      'recipients': _autoMode == 'orchestrate_observe' ? const <String>[] : widget.recipients,
+      'timezone': 'Asia/Shanghai',
+      'weekdays': _weekdays.isEmpty ? [5] : (_weekdays.toList()..sort()),
+      'time': _timeCtrl.text.trim(),
+      'enabled': true,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('新建定时自动化'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: '任务名称', isDense: true)),
+            const SizedBox(height: 8),
+            if (widget.allowObserveMode) ...[
+              Wrap(
+                spacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('指挥只读观察（推荐）', style: TextStyle(fontSize: 11.5)),
+                    selected: _autoMode == 'orchestrate_observe',
+                    onSelected: (_) => setState(() => _autoMode = 'orchestrate_observe'),
+                  ),
+                  ChoiceChip(
+                    label: const Text('单成员点名', style: TextStyle(fontSize: 11.5)),
+                    selected: _autoMode == 'direct',
+                    onSelected: (_) => setState(() => _autoMode = 'direct'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+            ],
+            TextField(controller: _timeCtrl, decoration: const InputDecoration(labelText: '触发时间 (HH:MM)', isDense: true)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 4,
+              children: [
+                for (var d = 1; d <= 7; d++)
+                  FilterChip(
+                    label: Text('周${'一二三四五六日'[d - 1]}'),
+                    selected: _weekdays.contains(d),
+                    onSelected: (v) => setState(() => v ? _weekdays.add(d) : _weekdays.remove(d)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _promptCtrl,
+              minLines: 2,
+              maxLines: 4,
+              decoration: InputDecoration(
+                labelText: _autoMode == 'orchestrate_observe' ? '只读观察巡检目标' : '自动发送的指令正文',
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(onPressed: _submit, child: const Text('创建')),
+      ],
     );
   }
 }

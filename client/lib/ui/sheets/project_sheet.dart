@@ -132,6 +132,7 @@ class _ProjectSheetBodyState extends State<_ProjectSheetBody> {
   }
 
   Future<void> _submitOpen() async {
+    if (_busy) return;
     final app = AppScope.read(context);
     final path = _openPathCtrl.text.trim();
     if (path.isEmpty) {
@@ -159,6 +160,7 @@ class _ProjectSheetBodyState extends State<_ProjectSheetBody> {
   }
 
   Future<void> _submitCreate() async {
+    if (_busy) return;
     final app = AppScope.read(context);
     final name = _createNameCtrl.text.trim();
     final fullPath = _resolvedCreatePath;
@@ -365,9 +367,10 @@ class _ProjectSheetBodyState extends State<_ProjectSheetBody> {
   Widget _buildOpenTab(BuildContext context, AppController app) {
     final c = context.colors;
     final typed = _openPathCtrl.text.trim();
+    final typedNorm = typed.replaceAll('\\', '/').toLowerCase();
     final matched = typed.isEmpty
         ? null
-        : app.projects.where((p) => p.path.toLowerCase() == typed.replaceAll('/', '\\').toLowerCase()).firstOrNull;
+        : app.projects.where((p) => p.path.replaceAll('\\', '/').toLowerCase() == typedNorm).firstOrNull;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

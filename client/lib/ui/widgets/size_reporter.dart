@@ -29,6 +29,8 @@ class RenderSizeReporter extends RenderProxyBox {
     if (size == _last) return;
     _last = size;
     final reported = size;
-    WidgetsBinding.instance.addPostFrameCallback((_) => onSize(reported));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (attached) onSize(reported);
+    });
   }
 }

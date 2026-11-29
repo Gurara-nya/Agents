@@ -28,6 +28,8 @@ class _AutocompleteSettingsPaneState extends State<AutocompleteSettingsPane> {
   bool _saving = false;
   bool _fetchingModels = false;
   bool _testing = false;
+  int _fetchSeq = 0;
+  int _testSeq = 0;
   bool _showAdvanced = false;
   bool _clearKeyPending = false;
   bool _obscureKey = true;
@@ -108,9 +110,13 @@ class _AutocompleteSettingsPaneState extends State<AutocompleteSettingsPane> {
   void _selectProvider(AutocompleteProviderId pid) {
     if (_draft.provider == pid) return;
     _commitCurrentProviderEdits();
+    _fetchSeq++;
+    _testSeq++;
     setState(() {
       _draft = _draft.copyWith(provider: pid);
       _syncProviderControllers(pid);
+      _fetchingModels = false;
+      _testing = false;
       _dirty = true;
       _statusMsg = null;
     });
@@ -211,13 +217,15 @@ class _AutocompleteSettingsPaneState extends State<AutocompleteSettingsPane> {
   Future<void> _fetchModels() async {
     if (_fetchingModels) return;
     final ac = AppScope.read(context).autocomplete;
+    final seq = ++_fetchSeq;
+    final pid = _draft.provider;
     setState(() {
       _fetchingModels = true;
       _statusMsg = null;
     });
     try {
       final res = await ac.fetchModels(override: _buildPatch());
-      if (!mounted) return;
+      if (!mounted || seq != _fetchSeq || _draft.provider != pid) return;
       setState(() {
         if (res.ok) {
           _fetchedModels = res.models;
@@ -229,19 +237,21 @@ class _AutocompleteSettingsPaneState extends State<AutocompleteSettingsPane> {
         }
       });
     } on Object catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _fetchSeq || _draft.provider != pid) return;
       setState(() {
         _statusMsg = '拉取模型失败：$e';
         _statusIsError = true;
       });
     } finally {
-      if (mounted) setState(() => _fetchingModels = false);
+      if (mounted && seq == _fetchSeq) setState(() => _fetchingModels = false);
     }
   }
 
   Future<void> _testConnection() async {
     if (_testing) return;
     final ac = AppScope.read(context).autocomplete;
+    final seq = ++_testSeq;
+    final pid = _draft.provider;
     setState(() {
       _testing = true;
       _testResult = null;
@@ -249,20 +259,20 @@ class _AutocompleteSettingsPaneState extends State<AutocompleteSettingsPane> {
     });
     try {
       final res = await ac.testConnection(override: _buildPatch());
-      if (!mounted) return;
+      if (!mounted || seq != _testSeq || _draft.provider != pid) return;
       setState(() {
         _testResult = res;
         _statusIsError = !res.ok;
         _statusMsg = res.ok ? null : (res.error.isNotEmpty ? res.error : '连接测试失败');
       });
     } on Object catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _testSeq || _draft.provider != pid) return;
       setState(() {
         _statusMsg = '连接测试失败：$e';
         _statusIsError = true;
       });
     } finally {
-      if (mounted) setState(() => _testing = false);
+      if (mounted && seq == _testSeq) setState(() => _testing = false);
     }
   }
 
@@ -281,7 +291,7 @@ class _AutocompleteSettingsPaneState extends State<AutocompleteSettingsPane> {
             child: _NoticeCard(
               icon: Icons.cloud_off_rounded,
               color: c.warning,
-              title: '当前后端暂未开启 Tab 补全服务',
+              title: '当前主机暂未开启输入补全',
               body: '前端已支持标准 /api/v1/autocomplete/* 契约，请升级 AgentsHost 后端或切换至演示模式体验。',
             ),
           );
@@ -1075,7 +1085,7 @@ class _ShortcutEditorSectionState extends State<ShortcutEditorSection> {
         children: [
           Row(
             children: [
-              const Expanded(child: SectionLabel('Tab 补全快捷键（点击录制）')),
+              const Expanded(child: SectionLabel('输入补全快捷键（点击后按下新组合键）')),
               _GlassActionButton(
                 icon: Icons.restart_alt_rounded,
                 label: '恢复默认',

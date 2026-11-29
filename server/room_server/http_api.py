@@ -289,7 +289,7 @@ class RoomHttpServer(TableRoutes):
             if parts == ["pair"] and req.method == "POST":
                 body = await self.json_body(req)
                 if self.attempts >= 8 or time.monotonic() > self.expires or not self.pair_code:
-                    raise web.HTTPUnauthorized(text="请从宿主托盘获取新配对码")
+                    raise web.HTTPUnauthorized(text="配对码已失效：请右键任务栏右下角的 AgentsHost 图标，选「获取配对码」，用新的 6 位码再试一次")
                 self.attempts += 1
                 if not hmac.compare_digest(str(body.get("code", "")).encode(), self.pair_code.encode()):
                     raise web.HTTPUnauthorized(text="配对码无效")

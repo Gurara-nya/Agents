@@ -92,6 +92,9 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   String? _runLimitActiveRunId;
   final List<String> _to = [];
   int _limit = 8;
+
+  /// 讨论协议参数（宿主支持 discussion.debate 时，讨论模式改为立论 → 质询 → 答辩 → 裁决）。
+  DebateOptions _debate = const DebateOptions();
   String? _mention;
   bool _hadText = false;
   bool _sending = false;
@@ -136,6 +139,10 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       _orchForceNewRun = false;
       _runLimitNotice = null;
       _runLimitActiveRunId = null;
+      _attachments.clear();
+      _to.clear();
+      final members = _members;
+      if (members.isNotEmpty) _to.add(members.first);
       if (app != null) {
         final saved = widget.inOrchestrator && (app.capabilities.orchestratorV1 || app.isDemo)
             ? SendMode.orchestrate
@@ -143,6 +150,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         _mode = saved;
         if (saved.isChatMode) _chatSubMode = saved;
       }
+      _syncRecipientsWithRoom(members);
     } else if (!oldWidget.inOrchestrator && widget.inOrchestrator) {
       final app = _app;
       if (app != null && (app.capabilities.orchestratorV1 || app.isDemo)) {
@@ -193,7 +201,11 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         _mode = SendMode.orchestrate;
       } else {
         final saved = app.sendModeForRoom(widget.room.roomId);
-        _mode = (saved == SendMode.orchestrate && !hasOrch) ? SendMode.direct : saved;
+        final legacyHidden = hasOrch &&
+            !app.settings.showLegacySendModes &&
+            (saved == SendMode.relay || saved == SendMode.board);
+        _mode = (saved == SendMode.orchestrate && !hasOrch) || legacyHidden ? SendMode.direct : saved;
+        if (_mode == SendMode.group) _to.clear();
         if (_mode.isChatMode) _chatSubMode = _mode;
       }
     }
@@ -302,6 +314,19 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
 
   List<String> get _members => AppScope.read(context).roomById(widget.room.roomId)?.memberIds ?? const [];
 
+  bool _debating(AppController app) =>
+      _mode == SendMode.discuss && (app.capabilities.discussionDebate || app.isDemo);
+
+  /// 主持人选“自动”时宿主的选择：第一位没参与讨论的成员，没有则第一位参与者。
+  String? _autoModerator(List<String> members) =>
+      members.where((m) => !_to.contains(m)).firstOrNull ?? _to.firstOrNull;
+
+  String _moderatorName(AppController app, List<String> members) => switch (_debate.moderator) {
+        DebateOptions.autoModerator => _autoModerator(members) == null ? '自动' : app.nameOf(_autoModerator(members)!),
+        DebateOptions.userModerator => '你',
+        final id => app.nameOf(id),
+      };
+
   void _onReply() {
     final reply = widget.room.replyTo.value;
     if (reply == null) return;
@@ -398,42 +423,31 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       switch (_mode) {
         case SendMode.orchestrate:
           break;
-        case SendMode.group:
-          _mode = SendMode.direct;
-          _chatSubMode = SendMode.direct;
-          _to
-            ..clear()
-            ..add(id);
-        case SendMode.direct:
-          if (!_to.contains(id)) {
-            if (_to.isEmpty) {
-              _to.add(id);
-            } else {
-              _mode = SendMode.fanout;
-              _chatSubMode = SendMode.fanout;
-              _to.add(id);
-            }
-          }
-        case SendMode.fanout || SendMode.discuss || SendMode.relay || SendMode.board:
+        case SendMode.group || SendMode.direct || SendMode.fanout:
+          if (!_to.contains(id)) _to.add(id);
+          _mode = _chatModeFor(_to.length);
+          _chatSubMode = _mode;
+        case SendMode.discuss || SendMode.relay || SendMode.board:
           if (!_to.contains(id)) _to.add(id);
       }
     });
     _focus.requestFocus();
   }
 
+  /// 对话模式下由选中的成员决定发送方式：一位都不选 = 只发到群里；一位 = 请 TA 回答；多位 = 各自回答。
+  static SendMode _chatModeFor(int selected) =>
+      selected == 0 ? SendMode.group : (selected == 1 ? SendMode.direct : SendMode.fanout);
+
   void _toggle(String id) {
     setState(() {
       switch (_mode) {
         case SendMode.orchestrate:
           break;
-        case SendMode.group:
-        case SendMode.direct:
-          _mode = SendMode.direct;
-          _chatSubMode = SendMode.direct;
-          _to
-            ..clear()
-            ..add(id);
-        case SendMode.fanout || SendMode.discuss || SendMode.relay || SendMode.board:
+        case SendMode.group || SendMode.direct || SendMode.fanout:
+          if (!_to.remove(id)) _to.add(id);
+          _mode = _chatModeFor(_to.length);
+          _chatSubMode = _mode;
+        case SendMode.discuss || SendMode.relay || SendMode.board:
           if (_to.contains(id)) {
             if (_to.length > 1) _to.remove(id);
           } else {
@@ -450,6 +464,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       if (m.isChatMode) _chatSubMode = m;
       if (m == SendMode.discuss && _limit > 6) _limit = 4;
       final members = _members;
+      if (m == SendMode.group) _to.clear();
       if (m == SendMode.direct && _to.length > 1) _to.removeRange(1, _to.length);
       if (m != SendMode.group && m != SendMode.orchestrate && _to.isEmpty && members.isNotEmpty) _to.add(members.first);
       if ((m == SendMode.fanout || m == SendMode.discuss || m == SendMode.relay || m == SendMode.board) && _to.length < 2) {
@@ -495,10 +510,24 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     }
   }
 
+  void _syncRecipientsWithRoom(List<String> members) {
+    _to.removeWhere((id) => !members.contains(id));
+    if (_mode.isChatMode) {
+      // 对话：选几位就几位回答，一位都不选就是只发到群里。
+      _mode = _chatModeFor(_to.length);
+      _chatSubMode = _mode;
+      return;
+    }
+    if (_mode != SendMode.orchestrate && _to.isEmpty && members.isNotEmpty) {
+      _to.add(members.first);
+    }
+  }
+
   bool get _canSend =>
       (_text.text.trim().isNotEmpty || _readyAttachmentIds.isNotEmpty) &&
       !_sending &&
       !_uploadingAttachments &&
+      !(_mode.usesBudget && _to.length < 2) &&
       (_mode == SendMode.group || _mode == SendMode.orchestrate || _to.isNotEmpty);
 
   Future<void> _pickFiles() async {
@@ -691,6 +720,14 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
               'worktreeMode': _orchWorktreeMode.name,
             };
     }
+    final app = _app;
+    final members = _members;
+    if (_debate.moderator != DebateOptions.autoModerator &&
+        !_debate.userDecides &&
+        !members.contains(_debate.moderator)) {
+      _debate = _debate.copyWith(moderator: DebateOptions.autoModerator);
+    }
+    final discussion = app != null && _debating(app) ? _debate : null;
     try {
       await widget.room.send(
         body: body,
@@ -701,6 +738,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         attachmentIds: attachmentIds,
         board: boardPayload,
         orchestrate: orchPayload,
+        discussion: discussion,
       );
       _app?.rememberRoomSendMode(widget.room.roomId, _mode);
       if (_mode == SendMode.orchestrate) {
@@ -834,14 +872,17 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     final targetRun = _mode == SendMode.orchestrate ? _effectiveTargetRun() : null;
     return switch (_mode) {
       SendMode.orchestrate => targetRun != null
-          ? '对「${targetRun.title}」的指挥者说（如：进展如何 / 调整分工 / 换人）…'
-          : '交代目标、分工或验收要求，指挥者会先拟定安排给你确认…',
-      SendMode.group => '公开发言到圆桌时间线，不唤醒任何成员',
-      SendMode.direct => names.isEmpty ? '选择一位成员' : '只唤醒 ${names.first}（圆桌全体可见，其他成员旁听）',
-      SendMode.fanout => '${names.join('、')} 各自独立作答，互不触发',
+          ? '对「${targetRun.title}」的指挥者说（如：进展如何、调整分工、换人）…'
+          : '说出目标和要求，指挥者会先拟好分工请你确认…',
+      SendMode.group => '只发到群里，不请任何成员回答（点上面的成员可以请 TA 回答）',
+      SendMode.direct => names.isEmpty ? '选择一位成员' : '问 ${names.first}（其他成员也看得到，但不会回答）',
+      SendMode.fanout => '${names.join('、')} 会各自独立回答',
       SendMode.discuss => names.length < 2
           ? '讨论至少选择两位成员'
-          : '${names.join('、')} 公开互相交流意见，最多 $_limit 轮，交接自动写入双轨纪要',
+          : _debating(app)
+              ? '${names.join('、')} 先各自${_debate.blind ? '独立' : ''}给出观点，再互相质疑和回应（最多 ${_debate.depth.rounds} 轮），'
+                  '最后由${_moderatorName(app, _members)}给出结论'
+              : '${names.join('、')} 轮流发言、互相评价，最多 $_limit 轮',
       SendMode.relay => names.length < 2
           ? '接力至少需要两位成员'
           : '从 ${names.first} 开始，依次交给 ${names.skip(1).join(' → ')}，最多交接 $_limit 次',
@@ -1250,6 +1291,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     final app = AppScope.of(context);
     final c = context.colors;
     final members = _members;
+    _syncRecipientsWithRoom(members);
     final suggestions = _suggestions();
     final hasOrch = app.capabilities.orchestratorV1 || app.isDemo;
 
@@ -1284,14 +1326,15 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
               height: 30,
             ),
           ),
+          if (app.settings.showLegacySendModes || _mode == SendMode.relay || _mode == SendMode.board) ...[
           const SizedBox(width: 6),
           PopupMenuButton<SendMode>(
-            tooltip: '更多兼容模式（接力 / 看板协作）',
+            tooltip: '旧版发送方式（接力 / 看板协作）',
             onSelected: _setMode,
             itemBuilder: (context) => [
-              const PopupMenuItem(value: SendMode.relay, child: Text('接力（旧模式兼容）')),
+              const PopupMenuItem(value: SendMode.relay, child: Text('接力：按顺序一个接一个回答')),
               if (app.capabilities.boardCollaboration || app.isDemo)
-                const PopupMenuItem(value: SendMode.board, child: Text('看板协作（旧模式兼容）')),
+                const PopupMenuItem(value: SendMode.board, child: Text('看板协作：按工作项分工完成')),
             ],
             child: Container(
               height: 28,
@@ -1321,6 +1364,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
               ),
             ),
           ),
+          ],
         ],
       );
     } else {
@@ -1354,37 +1398,33 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     if (_mode == SendMode.orchestrate) {
       rightStrip = _buildOrchOptionsMenu(context, app);
     } else {
-      rightStrip = AnimatedOpacity(
-        duration: Motion.medium,
-        opacity: _mode == SendMode.group ? 0.45 : 1,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              if (hasOrch && _mode.isChatMode) ...[
-                for (final sub in const [SendMode.direct, SendMode.group, SendMode.fanout])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: ChoiceChip(
-                      label: Text(sub == SendMode.fanout ? '各自' : sub.label, style: const TextStyle(fontSize: 11)),
-                      selected: _mode == sub,
-                      onSelected: (_) => _setMode(sub),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                const SizedBox(width: 4),
-              ],
-              for (final id in members) ...[
-                _RecipientChip(
-                  memberId: id,
-                  selected: _mode != SendMode.group && _to.contains(id),
-                  order: _mode == SendMode.relay && _to.contains(id) ? _to.indexOf(id) + 1 : null,
-                  onTap: () => _toggle(id),
-                ),
-                const SizedBox(width: 6),
-              ],
+      final stripLabel = switch (_mode) {
+        SendMode.discuss => '参加讨论',
+        SendMode.relay => '接力顺序',
+        SendMode.board => '参与成员',
+        _ => '请谁回答',
+      };
+      rightStrip = SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            if (hasOrch) ...[
+              Tooltip(
+                message: _mode.isChatMode ? '点头像选择谁来回答；可以多选，一位都不选就只发到群里' : '点头像增减参与的成员',
+                child: Text(stripLabel, style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+              ),
+              const SizedBox(width: 8),
             ],
-          ),
+            for (final id in members) ...[
+              _RecipientChip(
+                memberId: id,
+                selected: _to.contains(id),
+                order: _mode == SendMode.relay && _to.contains(id) ? _to.indexOf(id) + 1 : null,
+                onTap: () => _toggle(id),
+              ),
+              const SizedBox(width: 6),
+            ],
+          ],
         ),
       );
     }
@@ -1564,7 +1604,18 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
             duration: Motion.medium,
             curve: Motion.emphasized,
             alignment: Alignment.topCenter,
-            child: _mode.usesBudget
+            child: _debating(app)
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: _DebateOptionsBar(
+                      options: _debate,
+                      participants: List.of(_to),
+                      members: members,
+                      autoModerator: _autoModerator(members),
+                      onChanged: (v) => setState(() => _debate = v),
+                    ),
+                  )
+                : _mode.usesBudget
                 ? Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: _RelayOptions(
@@ -1837,6 +1888,148 @@ class _MentionBar extends StatelessWidget {
   }
 }
 
+/// 讨论协议的发起参数：深度、主持人、盲答立论、轮值反方，以及预计回合数。
+class _DebateOptionsBar extends StatelessWidget {
+  const _DebateOptionsBar({
+    required this.options,
+    required this.participants,
+    required this.members,
+    required this.autoModerator,
+    required this.onChanged,
+  });
+
+  final DebateOptions options;
+  final List<String> participants;
+  final List<String> members;
+  final String? autoModerator;
+  final ValueChanged<DebateOptions> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final app = AppScope.of(context);
+    final auto = autoModerator;
+    final moderatorLabel = switch (options.moderator) {
+      DebateOptions.autoModerator => auto == null ? '自动' : '${app.nameOf(auto)}（自动）',
+      DebateOptions.userModerator => '我来裁决',
+      final id => members.contains(id) ? app.nameOf(id) : '自动',
+    };
+    final depth = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.forum_outlined, size: 16, color: c.textTertiary),
+        const SizedBox(width: 6),
+        Text('深度', style: TextStyle(fontSize: 12, color: c.textSecondary)),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 168,
+          child: SegmentedPill<DebateDepth>(
+            values: DebateDepth.values,
+            selected: options.depth,
+            label: (d) => d.label,
+            height: 28,
+            onChanged: (d) => onChanged(options.copyWith(depth: d)),
+          ),
+        ),
+      ],
+    );
+    final moderator = PopupMenuButton<String>(
+      tooltip: '主持人：不带立场，最后给出裁决、保留分歧与需要你决定的点',
+      onSelected: (v) => onChanged(options.copyWith(moderator: v)),
+      itemBuilder: (context) => [
+        CheckedPopupMenuItem<String>(
+          value: DebateOptions.autoModerator,
+          checked: options.moderator == DebateOptions.autoModerator,
+          child: Text(auto == null ? '自动' : '自动（${app.nameOf(auto)}）'),
+        ),
+        const PopupMenuDivider(),
+        for (final id in members)
+          CheckedPopupMenuItem<String>(
+            value: id,
+            checked: options.moderator == id,
+            child: Text(participants.contains(id) ? '${app.nameOf(id)}（也在讨论中）' : app.nameOf(id)),
+          ),
+        const PopupMenuDivider(),
+        CheckedPopupMenuItem<String>(
+          value: DebateOptions.userModerator,
+          checked: options.userDecides,
+          child: const Text('我来裁决'),
+        ),
+      ],
+      child: _DebateChip(icon: Icons.gavel_rounded, label: '主持 · $moderatorLabel', active: true),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 4),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          depth,
+          moderator,
+          _DebateChip(
+            icon: options.blind ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+            label: '盲答立论',
+            active: options.blind,
+            tooltip: '立论阶段各自独立作答，看不到彼此的答案，避免被第一位的观点带偏',
+            onTap: () => onChanged(options.copyWith(blind: !options.blind)),
+          ),
+          _DebateChip(
+            icon: Icons.theater_comedy_outlined,
+            label: '轮值反方',
+            active: options.devilsAdvocate,
+            tooltip: '每轮质询轮流指派一位成员，专门论证与多数相反的最强方案',
+            onTap: () => onChanged(options.copyWith(devilsAdvocate: !options.devilsAdvocate)),
+          ),
+          Tooltip(
+            message: '人数 ×（1 + 2 × 轮数）${options.userDecides ? '' : '+ 裁决'}；答辩只有被质询的人发言，实际通常更少',
+            child: Text(
+              '预计 ≤ ${options.budget(participants.length)} 回合',
+              style: monoStyle(context, size: 11, color: c.textTertiary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DebateChip extends StatelessWidget {
+  const _DebateChip({required this.icon, required this.label, required this.active, this.onTap, this.tooltip});
+
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback? onTap;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final fg = active ? c.accent : c.textTertiary;
+    final chip = AnimatedContainer(
+      duration: Motion.fast,
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: active ? c.accent.withValues(alpha: c.isDark ? 0.16 : 0.1) : Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: active ? c.accent.withValues(alpha: 0.32) : c.paneBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: fg),
+          const SizedBox(width: 5),
+          Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: active ? c.text : c.textSecondary)),
+        ],
+      ),
+    );
+    if (onTap == null) return chip;
+    return Pressable(onTap: onTap, tooltip: tooltip, child: chip);
+  }
+}
+
 class _RelayOptions extends StatelessWidget {
   const _RelayOptions({
     required this.limit,
@@ -2070,6 +2263,7 @@ class _SendButton extends StatelessWidget {
   final bool enabled;
   final bool sending;
   final SendMode mode;
+
   final bool compact;
   final VoidCallback onTap;
 
@@ -2081,8 +2275,8 @@ class _SendButton extends StatelessWidget {
     final isDiscuss = mode == SendMode.discuss;
     final isBoard = mode == SendMode.board;
     final label = isOrch
-        ? '发起指挥编排'
-        : (isBoard ? '下发看板' : (isRelay ? '开始接力' : (isDiscuss ? '发起互评' : '发送')));
+        ? '交给指挥者'
+        : (isBoard ? '下发看板任务' : (isRelay ? '开始接力' : (isDiscuss ? '开始讨论' : '发送')));
     final icon = isOrch
         ? Icons.hub_rounded
         : (isBoard
@@ -2144,10 +2338,10 @@ class _AutocompleteTriggerButton extends StatelessWidget {
         ? c.textTertiary
         : (!active ? c.textTertiary : (busy ? c.warning : (ac.hasSuggestion ? c.accent : c.success)));
     final tooltip = !ac.supported
-        ? 'Tab 补全（当前后端不支持）'
+        ? '输入补全（当前主机不支持）'
         : (active
-            ? 'Tab 补全设置 · ${ac.activeStyle.label} · ${ac.activeModel}（Ctrl+,）'
-            : 'Tab 补全已关闭（点击前往设置开启）');
+            ? '输入补全设置 · ${ac.activeStyle.label} · ${ac.activeModel}（Ctrl+,）'
+            : '输入补全已关闭（点击前往设置开启）');
 
     return Pressable(
       onTap: onTap,

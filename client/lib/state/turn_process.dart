@@ -64,6 +64,9 @@ class TurnProcess extends ChangeNotifier {
   Timer? _viewTimer;
   Json _viewPatch = {};
   bool _disposed = false;
+  Future<void>? _filesInFlight;
+  bool _filesDirty = false;
+  final Set<String> _detailInFlight = {};
 
   bool get live => panel?.run.live ?? summary?.live ?? false;
   bool get expanded => panel != null && !panel!.view.collapsed;
@@ -75,7 +78,13 @@ class TurnProcess extends ChangeNotifier {
     if (identical(summary, s)) return;
     if (summary != null && s.revision > 0 && s.revision <= summary!.revision) return;
     summary = s;
-    if (s.revision > _revision) _revision = s.revision;
+    if (panel == null && !_wantSteps) {
+      if (s.revision > _revision) _revision = s.revision;
+    } else if (s.revision > _revision) {
+      // 详情或步骤已加载时不要静默吞掉 revision，触发节流重拉保持 panel/steps 与最新摘要一致。
+      _refresh?.cancel();
+      _refresh = Timer(const Duration(milliseconds: 220), _reload);
+    }
     if (notify) _notify();
   }
 
@@ -112,35 +121,57 @@ class TurnProcess extends ChangeNotifier {
   Future<void> loadFiles({bool force = false}) async {
     if (_disposed || !capabilities.fileEvidence) return;
     _wantFiles = true;
-    if (filesLoading || (fileEvidence != null && !force)) return;
+    if (fileEvidence != null && !force && !filesLoading) return;
+    if (_filesInFlight != null) {
+      if (force) _filesDirty = true;
+      await _filesInFlight;
+      return;
+    }
+    final completer = Completer<void>();
+    _filesInFlight = completer.future;
     filesLoading = true;
     try {
-      final all = <TurnFileEvidence>[];
-      int? offset = 0;
-      TurnFilesPage? first;
-      while (offset != null) {
-        final page = await backend.processFiles(roomId, turnKey, offset: offset, limit: 100);
-        if (_disposed) return;
-        first ??= page;
-        all.addAll(page.items);
-        offset = page.nextOffset;
-      }
-      if (first != null) {
-        fileEvidence = TurnFilesPage(
-          items: all,
-          changedCount: first.changedCount,
-          readCount: first.readCount,
-          proposedCount: first.proposedCount,
-          total: first.total,
-          offset: 0,
-        );
-      }
+      do {
+        _filesDirty = false;
+        final all = <TurnFileEvidence>[];
+        int? offset = 0;
+        TurnFilesPage? first;
+        while (offset != null) {
+          final page = await backend.processFiles(roomId, turnKey, offset: offset, limit: 100);
+          if (_disposed) return;
+          first ??= page;
+          all.addAll(page.items);
+          offset = page.nextOffset;
+        }
+        if (first != null) {
+          final prevVersions = {
+            for (final item in fileEvidence?.items ?? const <TurnFileEvidence>[]) item.id: item.patchVersion,
+          };
+          for (final item in all) {
+            final oldVer = prevVersions[item.id];
+            if (oldVer != null && oldVer != item.patchVersion) {
+              filePatches.remove(item.id);
+              filePatchFailed.remove(item.id);
+            }
+          }
+          fileEvidence = TurnFilesPage(
+            items: all,
+            changedCount: first.changedCount,
+            readCount: first.readCount,
+            proposedCount: first.proposedCount,
+            total: first.total,
+            offset: 0,
+          );
+        }
+      } while (_filesDirty && !_disposed);
     } on BackendException {
       // 宿主尚未启用或临时失败时，界面自动回退到步骤推导的 files。
     } on Object {
       // 忽略网络瞬断，保持已有回退数据。
     } finally {
       filesLoading = false;
+      _filesInFlight = null;
+      if (!completer.isCompleted) completer.complete();
       _notify();
     }
   }
@@ -270,9 +301,10 @@ class TurnProcess extends ChangeNotifier {
 
   /// 读取（或续读）步骤正文。
   Future<void> loadDetail(String stepId, {bool more = false}) async {
+    if (_disposed || _detailInFlight.contains(stepId)) return;
     failedDetails.remove(stepId);
     try {
-      await _fetchDetail(stepId, reset: !more && !details.containsKey(stepId));
+      await _fetchDetail(stepId, reset: !more && details.containsKey(stepId));
       _notify();
     } on Object catch (e) {
       error = e;
@@ -293,45 +325,51 @@ class TurnProcess extends ChangeNotifier {
   }
 
   Future<void> _fetchDetail(String stepId, {bool reset = false, bool allowResetRetry = true}) async {
-    final prev = reset ? null : details[stepId];
-    final stepMeta = steps.where((s) => s.id == stepId).firstOrNull;
-    // F7：超长非内联终端输出首次打开时用 tail=4096 快速展示末尾内容，减少一次性传输体积。
-    final useTail = prev == null &&
-        !reset &&
-        stepMeta != null &&
-        !isInline(stepMeta) &&
-        stepMeta.detailLength > 16384;
-    final offset = prev == null ? 0 : prev.resumeOffset;
-    final gen = prev != null && capabilities.detailGeneration ? prev.textGeneration : null;
+    if (_disposed || !_detailInFlight.add(stepId)) return;
     try {
-      final d = await backend.processDetail(
-        roomId,
-        turnKey,
-        stepId,
-        offset: offset,
-        limit: 16384,
-        generation: gen,
-        tail: useTail ? 4096 : null,
-      );
-      if (_disposed) return;
-      details[stepId] = prev == null
-          ? d
-          : ProcessDetail(
-              step: d.step,
-              text: prev.text + d.text,
-              offset: prev.offset,
-              endOffset: d.endOffset ?? (offset + d.text.runes.length),
-              total: d.total,
-              nextOffset: d.nextOffset,
-              textGeneration: d.textGeneration,
-            );
-    } on BackendException catch (e) {
-      if (allowResetRetry && e.status == 409 && e.code == 'step_text_changed') {
-        details.remove(stepId);
-        await _fetchDetail(stepId, reset: true, allowResetRetry: false);
-        return;
+      final prev = reset ? null : details[stepId];
+      final stepMeta = steps.where((s) => s.id == stepId).firstOrNull;
+      // F7：超长非内联终端输出首次打开时用 tail=4096 快速展示末尾内容，减少一次性传输体积。
+      final useTail = prev == null &&
+          !reset &&
+          stepMeta != null &&
+          !isInline(stepMeta) &&
+          stepMeta.detailLength > 16384;
+      final offset = prev == null ? 0 : prev.resumeOffset;
+      final gen = prev != null && capabilities.detailGeneration ? prev.textGeneration : null;
+      try {
+        final d = await backend.processDetail(
+          roomId,
+          turnKey,
+          stepId,
+          offset: offset,
+          limit: 16384,
+          generation: gen,
+          tail: useTail ? 4096 : null,
+        );
+        if (_disposed) return;
+        details[stepId] = prev == null
+            ? d
+            : ProcessDetail(
+                step: d.step,
+                text: prev.text + d.text,
+                offset: prev.offset,
+                endOffset: d.endOffset ?? (offset + d.text.runes.length),
+                total: d.total,
+                nextOffset: d.nextOffset,
+                textGeneration: d.textGeneration,
+              );
+      } on BackendException catch (e) {
+        if (allowResetRetry && e.status == 409 && e.code == 'step_text_changed') {
+          details.remove(stepId);
+          _detailInFlight.remove(stepId);
+          await _fetchDetail(stepId, reset: true, allowResetRetry: false);
+          return;
+        }
+        rethrow;
       }
-      rethrow;
+    } finally {
+      _detailInFlight.remove(stepId);
     }
   }
 
@@ -442,7 +480,12 @@ class TurnProcess extends ChangeNotifier {
     final order = {for (var i = 0; i < steps.length; i++) steps[i].id: i};
     list.sort((a, b) {
       final ta = a.startedAt ?? a.updatedAt, tb = b.startedAt ?? b.updatedAt;
-      if (ta != null && tb != null && ta != tb) return ta.compareTo(tb);
+      if (ta != null && tb != null) {
+        final cmp = ta.compareTo(tb);
+        if (cmp != 0) return cmp;
+      } else if (ta != null || tb != null) {
+        return ta == null ? 1 : -1;
+      }
       return order[a.id]!.compareTo(order[b.id]!);
     });
     return list;
@@ -498,7 +541,12 @@ class TurnProcess extends ChangeNotifier {
       if (parsed > 0) return parsed;
       var n = 0;
       for (final s in steps) {
-        if (s.group == 'changes') n = n > 0 ? n : ((s.attributes['files'] as num?)?.toInt() ?? 1);
+        if (s.group != 'changes') continue;
+        final rawFiles = s.attributes['files'];
+        final count = rawFiles is num
+            ? rawFiles.toInt()
+            : (rawFiles is List ? rawFiles.length : ((s.attributes['fileCount'] as num?)?.toInt() ?? 1));
+        n += count > 0 ? count : 1;
       }
       return n;
     }

@@ -222,6 +222,7 @@ class FileApi:
                     "snapshot.v2",
                     "search.background",
                     "discussion.signal",
+                    "discussion.debate",
                     "board.expectedVersion",
                     "approvals.rules",
                     "questions",

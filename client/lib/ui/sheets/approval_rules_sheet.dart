@@ -8,4 +8,4 @@ Future<void> showApprovalRulesSheet(
   required String roomId,
   required String memberId,
 }) =>
-    showAgentPage(context, memberId, initialTab: AgentPageTab.permission);
+    showAgentPage(context, memberId, roomId: roomId, initialTab: AgentPageTab.permission);

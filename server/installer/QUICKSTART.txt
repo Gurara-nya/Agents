@@ -1,29 +1,32 @@
-AgentsHost · Windows x64 后端
+AgentsHost · Windows x64 主机
 
-第一次连接
+AgentsHost 是 Agents 客户端要连接的本机主机：它在这台电脑上调度各位 AI 成员，
+保存圆桌记录。客户端（桌面版或手机版）通过它和 AI 成员协作。
 
-1. 双击 MSI，选好端口，按需勾选「每次登录 Windows 时自动启动后端」。
-2. 完成时勾选「现在启动后端并检查连接」。看到「已就绪」后打开桌面客户端。
-3. 在任务栏通知区域（也可展开隐藏图标）右键 AgentsHost，选择「获取配对码」。
-4. 在客户端填入安装向导显示的地址和六位码。默认地址为 http://127.0.0.1:18820。
-   配对码五分钟内有效。以后从开始菜单 → AgentsHost → 启动 AgentsHost 即可。
+第一次使用
 
-使用模型
+1. 双击 MSI 安装。端口一般保持 18820；建议勾选「每次登录 Windows 时自动启动主机」。
+2. 安装完成时勾选「现在启动主机并检查连接」。看到「已经在运行，可以连接」就好了。
+3. 打开 Agents 客户端，主机地址保持 http://127.0.0.1:18820（换过端口就改成你的端口）。
+4. 右键任务栏右下角的 AgentsHost 图标（可能在「^」隐藏图标里），选「获取配对码」，
+   把 6 位配对码填进客户端，点「连接」。配对码 5 分钟内有效，只能用一次。
+   配对过的设备以后打开客户端会自动连接。
 
-安装包自带 Python 和后端依赖。使用 Codex 成员时，用当前 Windows 账户安装并登录
-Codex。使用 Antigravity 成员时，安装 Antigravity 桌面版及 agy CLI 并登录。
-打开开始菜单 → AgentsHost → 环境诊断，可以检查连接、CLI 路径和诊断日志的位置。
-自定义 CLI 路径可设置为用户环境变量 AGENTS_CODEX_EXE 或 AGENTS_AGY_EXE。
-厂商安装和登录说明
-OpenAI Codex    https://developers.openai.com/codex/cli/
-Antigravity     https://antigravity.google/docs/cli/tutorial/
+让 AI 成员能回答
 
-维护
+安装包已经自带运行环境，不需要另装 Python。每位成员背后是一家厂商的工具，
+用哪家的成员，就先在这台电脑上用当前 Windows 账户安装并登录那家的工具：
+  OpenAI Codex     https://developers.openai.com/codex/cli/
+  Google Antigravity（agy）  https://antigravity.google/docs/cli/tutorial/
+成员不回答时，打开开始菜单 → AgentsHost → 环境诊断，它会列出找不到的工具和解决办法。
+工具装在非默认位置时，可设置用户环境变量 AGENTS_CODEX_EXE 或 AGENTS_AGY_EXE 指向它。
 
-• 端口被占用：重新打开 MSI，更换端口并应用。先在通知区域停止原宿主，再连接新地址。
-• 升级：等正在运行的任务结束，从托盘选择「停止宿主」，然后运行新 MSI。
-  如曾使用便携版并启用了登录启动，可先用旧版的「关闭登录启动」取消旧入口。
-• 卸载：在 Windows 设置 → 应用 → 已安装的应用中卸载 AgentsHost。
-• 数据：圆桌、附件、配对及日志位于 %LOCALAPPDATA%\AgentsHost。
-  停止宿主后可备份整个目录。重装及卸载保留这些数据。
-• 地址 127.0.0.1 指当前电脑。将安装包发给同事后，每个人都运行自己的本地宿主。
+常见问题
+
+• 客户端连不上：先看任务栏右下角有没有 AgentsHost 图标；没有就从开始菜单启动 AgentsHost。
+• 端口被占用：重新打开 MSI，换一个端口并点「安装」；客户端里的主机地址也改成同一个端口。
+• 升级：等成员的回复结束，右键托盘图标选「停止主机」，再运行新版 MSI。设置和数据都会保留。
+• 卸载：Windows 设置 → 应用 → 已安装的应用 → AgentsHost → 卸载。
+• 数据：圆桌、附件、配对记录和日志都在 %LOCALAPPDATA%\AgentsHost。
+  先「停止主机」再复制整个文件夹即可备份。重装和卸载都会保留这些数据。
+• 127.0.0.1 指的是这台电脑本身。把安装包发给同事时，每个人在自己电脑上运行自己的主机。

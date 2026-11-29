@@ -19,12 +19,18 @@ import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
 import '../windows/app_windows.dart';
 import 'round_block.dart' show excerpt;
+import 'debate_labels.dart';
+import 'round_causality.dart';
 import 'round_scribe_card.dart';
+
+/// 指挥轮次已向宿主请求过运行详情的记录（每个圆桌控制器各一份，避免重复请求）。
+final _runRequests = Expando<Set<String>>('flowRunRequests');
 
 /// 回合流程视图（与指挥台任务编排图同一套画布与连线风格）：
 ///
 /// * 每一轮封装为一个独立的浅底边框画布，顶部展示轮次模式、统计与折叠控制；
-/// * 回复按“回复了谁”构成一棵树：同一层排成一行，回复落在被回复卡片的正下方，连线只在层间空隙里拐弯；
+/// * 连线表示“由谁引出”：接力 / 讨论接到被回复的成员消息，指挥运行按计划依赖逐轮串起来（含迭代），
+///   而不是全部挂在你的发言下面（见 [RoundUpstream]）；同一层排成一行，下游落在上游正下方；
 /// * 连线统一中性色，进行中的一条用强调色并带光晕（与指挥台一致）；交接 / 互评序号以小字贴在箭杆旁，不再压在线上；
 /// * 你的发言是居中的发起节点（接力按单列卡宽，多人并行按参与人数展开）；成员回复是统一宽度的状态卡片，点卡看完整过程；
 /// * 轻量书记员纪要独立置于每轮画布底部总结栏。
@@ -46,11 +52,53 @@ class FlowRound extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final listen = <Listenable>[...round.items, ?round.root];
-    return ListenableBuilder(listenable: Listenable.merge(listen), builder: (context, _) => _build(context));
+    final app = AppScope.read(context);
+    final listen = <Listenable>[...round.items, ?round.root, app.scribe];
+    return ListenableBuilder(
+      listenable: Listenable.merge(listen),
+      builder: (context, _) {
+        final runId = _runIdOf(round);
+        if (runId == null) return _build(context, null);
+        // 指挥轮次：连线按运行计划的依赖画，运行详情到达或更新时需要重画。
+        return ListenableBuilder(
+          listenable: room,
+          builder: (context, _) => _build(context, _runFor(runId)),
+        );
+      },
+    );
   }
 
-  Widget _build(BuildContext context) {
+  /// 本轮所属的指挥运行（派单事件或成员消息的 meta.runId）。
+  static String? _runIdOf(TimelineRound round) {
+    for (final n in round.items) {
+      final id = n.value.meta['runId'];
+      if (id is String && id.isNotEmpty) return id;
+    }
+    return null;
+  }
+
+  /// 适合挂在发起节点下的事件：本轮起止 / 暂停 / 恢复等提示与指挥安排摘要；交接、指挥派单、调度笔记除外。
+  static bool _isRoundCaption(Message e) {
+    final type = e.meta['type'];
+    if (type == 'handoff') return false;
+    // 讨论的阶段切换由分层本身表达；结束由“交回给你”节点表达。
+    if (type == 'debate.phase' || type == 'debate.done') return false;
+    if (type == 'orchestrator.plan') return true;
+    if (type is String && type.startsWith('orchestrator')) return false;
+    return e.meta['runId'] == null;
+  }
+
+  OrchestratorRun? _runFor(String runId) {
+    final run = room.runDetails[runId];
+    if (run != null) return run;
+    final requested = _runRequests[room] ??= <String>{};
+    if (requested.add(runId)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(room.refreshRun(runId)));
+    }
+    return null;
+  }
+
+  Widget _build(BuildContext context, OrchestratorRun? run) {
     final app = AppScope.read(context);
     final c = context.colors;
     final mode = round.mode;
@@ -60,10 +108,12 @@ class FlowRound extends StatelessWidget {
     ];
     final events = [for (final n in round.items) if (n.value.isEvent) n.value];
     final handoffs = [for (final e in events) if (e.meta['type'] == 'handoff') e];
+    // 发起节点下只列本轮的起止 / 暂停等提示与指挥安排摘要；指挥派单、调度笔记属于各个回合，不堆在你的发言下面。
     final captions = [
-      for (final e in events)
-        if (e.meta['type'] != 'handoff' && room.showEvents.value) e.body,
-    ];
+      if (room.showEvents.value)
+        for (final e in events)
+          if (_isRoundCaption(e)) e.body,
+    ].take(3).toList();
     final filter = room.authorFilter.value;
 
     final nodes = <Widget>[];
@@ -79,12 +129,29 @@ class FlowRound extends StatelessWidget {
         ? const <String>[]
         : [for (final id in root.value.to) if (id != userId) app.nameOf(id)];
 
+    // 每条回复由谁引出：接力 / 讨论看 replyToId，指挥运行看计划依赖，其余按时间推断（见 RoundUpstream）。
+    final upstream = RoundUpstream.resolve(
+      replies: [for (final n in replies) n.value],
+      events: events,
+      rootId: root?.value.id,
+      run: run,
+      canonical: room.effectiveMessageId,
+    );
+    final rootChildren = upstream.links.values.where((ls) => ls.any((l) => l.parent == RoundUpstream.root)).length;
+    final debating = events.any((e) => e.meta['protocol'] == 'debate' || DebatePhaseEvent.of(e.meta) != null);
+
     // 1. 独立的发起节点：接力 / 单人时与卡片同宽（整列对齐），多人并行时按参与人数展开（最多 wideWidth）。
-    //    收件人为空表示面向全群，按圆桌成员数预留宽度，避免第一条回复到达时发起节点突然变宽。
+    //    收件人为空表示面向全群，按圆桌成员数预留宽度，避免第一条回复到达时发起节点突然变宽；
+    //    指挥运行由指挥者逐个派单，按实际直接接在你发言下面的回复数展开。
     final recipients = toNames.isNotEmpty ? toNames.length : (app.roomById(room.roomId)?.memberIds.length ?? 1);
+    // 讨论协议：只有参与者并行立论（主持人不在第一层）。
     final fanWidth = mode == SendMode.relay
         ? 1
-        : [recipients, round.authors.where((id) => id != userId).length].fold(1, (a, b) => a > b ? a : b);
+        : debating
+            ? (toNames.isNotEmpty ? toNames.length : (rootChildren < 1 ? 1 : rootChildren))
+        : (mode == SendMode.orchestrate || run != null)
+            ? (rootChildren < 1 ? 1 : rootChildren)
+            : [recipients, round.authors.where((id) => id != userId).length].fold(1, (a, b) => a > b ? a : b);
     nodes.add(FlowNode(
       id: 'root',
       level: 0,
@@ -127,53 +194,77 @@ class FlowRound extends StatelessWidget {
       final usedHandoffs = <String>{};
       var hop = 0;
 
-      // 层级 = 被回复消息的层级 + 1（沿回复链递归求解，消息乱序到达也不会出现同层或回指连线）。
+      // 层级 = 所有上游里最深的一层 + 1（最长路径；乱序到达或异常回指时退回第 1 层，不会出现同层或回指连线）。
       int levelOf(String id, Set<String> visiting) {
         final known = level[id];
         if (known != null) return known;
-        final p = byId[id]?.value.replyToId;
-        final lv = p != null && byId.containsKey(p) && visiting.add(id) ? levelOf(p, visiting) + 1 : 1;
+        var lv = 1;
+        if (visiting.add(id)) {
+          for (final l in upstream.links[id] ?? const <UpstreamLink>[]) {
+            if (l.parent == RoundUpstream.root || !byId.containsKey(l.parent)) continue;
+            final pl = levelOf(l.parent, visiting) + 1;
+            if (pl > lv) lv = pl;
+          }
+          visiting.remove(id);
+        }
         return level[id] = lv;
+      }
+
+      String? handoffLabel(String parent, Message m) {
+        hop++;
+        final from = byId[parent]!.value.authorId;
+        // 交接事件记录的可能是回合里用 send_message 发出、已并入回合卡片的消息。
+        bool fromParent(Message e) {
+          final id = e.meta['fromMessageId'];
+          return id is String && room.effectiveMessageId(id) == parent;
+        }
+
+        final ev = handoffs
+                .where((e) =>
+                    !usedHandoffs.contains(e.id) &&
+                    fromParent(e) &&
+                    e.meta['toMessageId'] == m.id)
+                .firstOrNull ??
+            handoffs
+                .where((e) =>
+                    !usedHandoffs.contains(e.id) &&
+                    ((e.meta['toMessageId'] == m.id) ||
+                        (fromParent(e) && e.meta['to'] == m.authorId)))
+                .firstOrNull ??
+            handoffs
+                .where((e) => !usedHandoffs.contains(e.id) && e.meta['from'] == from && e.meta['to'] == m.authorId)
+                .firstOrNull;
+        if (ev != null) usedHandoffs.add(ev.id);
+        // 指挥运行里成员互发消息不算接力交接，不编号。
+        if (ev == null && mode != SendMode.relay && mode != SendMode.discuss) return null;
+        final numHop = ev?.meta['n'] ?? hop;
+        final limit = ev?.meta['limit'];
+        return mode == SendMode.discuss ? '互评 $numHop' : '交接 $numHop${limit == null ? '' : '/$limit'}';
       }
 
       for (final n in replies) {
         final m = n.value;
-        final parent = m.replyToId != null && byId.containsKey(m.replyToId) ? m.replyToId : null;
         levelOf(m.id, <String>{});
-
-        String? label;
-        if (parent != null) {
-          hop++;
-          final from = byId[parent]!.value.authorId;
-          final ev = handoffs
-                  .where((e) =>
-                      !usedHandoffs.contains(e.id) &&
-                      e.meta['fromMessageId'] == parent &&
-                      e.meta['toMessageId'] == m.id)
-                  .firstOrNull ??
-              handoffs
-                  .where((e) =>
-                      !usedHandoffs.contains(e.id) &&
-                      ((e.meta['toMessageId'] == m.id) ||
-                          (e.meta['fromMessageId'] == parent && e.meta['to'] == m.authorId)))
-                  .firstOrNull ??
-              handoffs
-                  .where((e) => !usedHandoffs.contains(e.id) && e.meta['from'] == from && e.meta['to'] == m.authorId)
-                  .firstOrNull;
-          if (ev != null) usedHandoffs.add(ev.id);
-          final numHop = ev?.meta['n'] ?? hop;
-          final limit = ev?.meta['limit'];
-          label = mode == SendMode.discuss ? '互评 $numHop' : '交接 $numHop${limit == null ? '' : '/$limit'}';
+        final links = upstream.links[m.id] ?? const [UpstreamLink(RoundUpstream.root, UpstreamKind.root)];
+        for (final l in links) {
+          final parent = byId.containsKey(l.parent) ? l.parent : 'root';
+          final label = switch (l.kind) {
+            UpstreamKind.reply when parent != 'root' => handoffLabel(parent, m),
+            UpstreamKind.iteration => '第 ${l.iteration} 轮迭代',
+            UpstreamKind.challenge || UpstreamKind.answer => l.note,
+            _ => null,
+          };
+          // 与指挥台一致：连线统一中性色，只有进行中的一条用强调色。
+          edges.add(FlowEdge(
+            parent,
+            m.id,
+            label: label,
+            color: m.isStreaming ? c.accent : null,
+            live: m.isStreaming,
+          ));
         }
-
-        // 与指挥台一致：连线统一中性色，只有进行中的一条用强调色。
-        edges.add(FlowEdge(
-          parent ?? 'root',
-          m.id,
-          label: label,
-          color: m.isStreaming ? c.accent : null,
-          live: m.isStreaming,
-        ));
+        final task = upstream.tasks[m.id];
+        final stamp = DebateStamp.of(m.meta);
         nodes.add(FlowNode(
           id: m.id,
           level: level[m.id]!,
@@ -184,16 +275,59 @@ class FlowRound extends StatelessWidget {
               message: n,
               dimmed: filter.isNotEmpty && !filter.contains(m.authorId),
               compact: compact,
+              caption: stamp != null
+                  ? debateCaption(stamp)
+                  : task == null
+                      ? null
+                      : '${task.title}${task.iteration > 1 ? ' · 第 ${task.iteration} 轮' : ''}',
+              captionIcon: stamp != null ? debateIcon(stamp.phase) : null,
             ),
           ),
         ));
+      }
+
+      // 讨论结束：裁决（或各方最后一条发言）交回给你。
+      final done = debating ? events.where((e) => DebatePhaseEvent.of(e.meta)?.isDone ?? false).lastOrNull : null;
+      if (done != null) {
+        final needsUser = done.meta['needsUser'] == true;
+        final verdict = replies.where((n) => DebateStamp.of(n.value.meta)?.phase == DebatePhase.verdict).lastOrNull;
+        final latest = <String, Message>{};
+        for (final n in replies) {
+          final s = DebateStamp.of(n.value.meta);
+          if (s == null) continue;
+          final prev = latest[n.value.authorId];
+          final prevStamp = prev == null ? null : DebateStamp.of(prev.meta);
+          if (prevStamp == null || RoundUpstream.debateOrder(s) >= RoundUpstream.debateOrder(prevStamp)) {
+            latest[n.value.authorId] = n.value;
+          }
+        }
+        final parents = verdict != null ? [verdict.value.id] : [for (final m in latest.values) m.id];
+        if (parents.isNotEmpty) {
+          final depth = parents.map((id) => level[id] ?? 1).fold(1, (a, b) => a > b ? a : b);
+          nodes.add(FlowNode(
+            id: 'end',
+            level: depth + 1,
+            shape: FlowNodeShape.pill,
+            child: _Pill(
+              icon: needsUser ? Icons.how_to_vote_outlined : Icons.gavel_rounded,
+              text: needsUser ? '讨论结束 · 等你裁决' : '已裁决 · 等你审阅',
+              accent: true,
+            ),
+          ));
+          for (final p in parents) {
+            edges.add(FlowEdge(p, 'end'));
+          }
+        }
       }
 
       // 接力 / 互评结束：交回给你。
       final last = replies.lastOrNull?.value;
       final back = handoffs.where((e) => e.meta['to'] == userId).lastOrNull;
       final relayed = mode == SendMode.relay || mode == SendMode.discuss;
-      if (last != null && !last.isStreaming && (back != null || (relayed && last.to.contains(userId)))) {
+      if (!debating &&
+          last != null &&
+          !last.isStreaming &&
+          (back != null || (relayed && last.to.contains(userId)))) {
         final n = back?.meta['n'], limit = back?.meta['limit'];
         nodes.add(FlowNode(
           id: 'end',
@@ -392,11 +526,17 @@ class FlowCard extends StatefulWidget {
     this.dimmed = false,
     this.compact = false,
     this.wide = false,
+    this.caption,
+    this.captionIcon,
   });
   final RoomController room;
   final ValueNotifier<Message> message;
   final bool dimmed;
   final bool compact;
+
+  /// 指挥运行里对应的任务（标题 · 迭代），或讨论里的阶段与置信度，显示在状态徽章旁。
+  final String? caption;
+  final IconData? captionIcon;
 
   /// 保留兼容参数（0.5.1 起默认统一为指挥台风紧凑节点卡）。
   final bool wide;
@@ -423,6 +563,10 @@ class _FlowCardState extends State<FlowCard> {
   @override
   void didUpdateWidget(FlowCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.room, widget.room)) {
+      _key = null;
+      _p = null;
+    }
     _bind();
   }
 
@@ -462,9 +606,10 @@ class _FlowCardState extends State<FlowCard> {
 
   @override
   Widget build(BuildContext context) {
+    final companions = widget.room.companionPostsOf(widget.message.value.id);
     return RepaintBoundary(
       child: ListenableBuilder(
-        listenable: Listenable.merge([widget.message, ?_p]),
+        listenable: Listenable.merge([widget.message, ...companions, ?_p]),
         builder: (context, _) {
           if (_key == null && widget.message.value.processRef != null) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -500,7 +645,8 @@ class _FlowCardState extends State<FlowCard> {
       if (tools > 0) '$tools 工具',
       if (changed > 0) '$changed 文件',
     ];
-    final excerptText = excerpt(m.body, max: 120);
+    final excerptText = excerpt(widget.room.effectiveBodyOf(m), max: 120);
+    final effectiveArtifacts = widget.room.effectiveArtifactIdsOf(m);
     final recent = p?.recent(excerptText.isEmpty || live ? 3 : 2) ?? const <ProcessStep>[];
     final to = m.to.where((id) => id.isNotEmpty).toList();
     final flowBadges = turnFlowBadges(context, widget.room, m, p);
@@ -589,7 +735,9 @@ class _FlowCardState extends State<FlowCard> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _StateBadge(label: status, color: tone, live: live),
-                  for (final (label, tint, icon) in flowBadges.take(2)) Tag(label, color: tint, icon: icon),
+                  if (widget.caption != null)
+                    Tag(widget.caption!, color: c.textSecondary, icon: widget.captionIcon ?? Icons.assignment_outlined),
+                  for (final (label, tint, icon) in flowBadges.take(widget.caption == null ? 2 : 1)) Tag(label, color: tint, icon: icon),
                   if (metrics.isNotEmpty)
                     Text(
                       metrics.join(' · '),
@@ -635,10 +783,10 @@ class _FlowCardState extends State<FlowCard> {
               Row(
                 children: [
                   Text(clockLabel(m.createdAt), style: monoStyle(context, size: 10, color: c.textTertiary)),
-                  if (m.artifactIds.isNotEmpty) ...[
+                  if (effectiveArtifacts.isNotEmpty) ...[
                     const SizedBox(width: 7),
                     Icon(Icons.difference_outlined, size: 11.5, color: c.textTertiary),
-                    Text(' ${m.artifactIds.length}', style: monoStyle(context, size: 10, color: c.textTertiary)),
+                    Text(' ${effectiveArtifacts.length}', style: monoStyle(context, size: 10, color: c.textTertiary)),
                   ],
                   const Spacer(),
                   Text(

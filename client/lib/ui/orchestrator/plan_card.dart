@@ -57,15 +57,24 @@ class _OrchestratorPlanCardState extends State<OrchestratorPlanCard> {
   void _syncFromPlan({required bool resetSelection}) {
     final plan = widget.run.plan;
     _worktreeMode = plan?.worktreeMode ?? WorktreeMode.auto;
-    for (final q in plan?.questions ?? const <PlanQuestion>[]) {
-      _answers.putIfAbsent(q.id, () => TextEditingController(text: q.defaultAnswer));
-    }
+    final questions = plan?.questions ?? const <PlanQuestion>[];
+    final currentQIds = {for (final q in questions) q.id};
     if (resetSelection) {
+      for (final c in _answers.values) {
+        c.dispose();
+      }
+      _answers.clear();
       // 安全默认：验证命令全部默认不勾选，必须由用户显式勾选才免审放行。
       _selectedCheckIds.clear();
     } else {
+      for (final staleId in _answers.keys.where((id) => !currentQIds.contains(id)).toList()) {
+        _answers.remove(staleId)?.dispose();
+      }
       final validIds = {for (final c in widget.run.checkCandidates) if (c.grantable) c.id};
       _selectedCheckIds.removeWhere((id) => !validIds.contains(id));
+    }
+    for (final q in questions) {
+      _answers.putIfAbsent(q.id, () => TextEditingController(text: q.defaultAnswer));
     }
   }
 
@@ -87,9 +96,9 @@ class _OrchestratorPlanCardState extends State<OrchestratorPlanCard> {
     });
     try {
       final ans = <String, String>{};
-      for (final e in _answers.entries) {
-        final v = e.value.text.trim();
-        if (v.isNotEmpty) ans[e.key] = v;
+      for (final q in widget.run.plan?.questions ?? const <PlanQuestion>[]) {
+        final v = _answers[q.id]?.text.trim() ?? '';
+        if (v.isNotEmpty) ans[q.id] = v;
       }
       final hasOverlap = widget.run.plan?.hasOverlappingParallelWrites ?? false;
       await widget.room.confirmRun(

@@ -131,7 +131,7 @@ class MockBackend implements RoomBackend {
     _ambient = Timer(const Duration(seconds: 24), _ambientMessage);
     return const HostInfo(
       name: '演示主机',
-      version: 'room-server 0.9.0（圆桌指挥者模拟）',
+      version: 'room-server 0.10.0（圆桌指挥者模拟）',
       runtimes: [
         'codex app-server 0.171.0-alpha.13.2',
         'agy acp 1.5.18',
@@ -1425,7 +1425,7 @@ class MockBackend implements RoomBackend {
           unawaited(_delayedTurn(Duration(milliseconds: 180 + i * 520), turn));
         }
       case SendMode.discuss:
-        unawaited(_runDiscussion(r, userMsg));
+        unawaited(r.discussion != null ? _runDebate(r, userMsg) : _runDiscussion(r, userMsg));
       case SendMode.relay:
         unawaited(_runRelay(r, userMsg));
       case SendMode.board:
@@ -2080,6 +2080,397 @@ class MockBackend implements RoomBackend {
       _setTask((_tasks[roomId] ?? task).copyWith(status: RelayStatus.stopped, holderId: null));
       _addEvent(roomId, '圆桌互评已停止', const {'type': 'relay.stop'});
     }
+    _relays.remove(roomId);
+  }
+
+  // -------------------------------------------------------------------------
+  // 圆桌讨论协议（立论 → 质询 → 答辩 → 裁决）：模拟宿主 debate.py 的阶段推进与 meta.debate 标记
+  // -------------------------------------------------------------------------
+
+  static const _debateStances = {
+    'astra': ('先做最小可行方案：只落一条主路径，验证后再扩展', ['改动面小、回滚容易', '能最快拿到真实反馈'], '低估了后续扩展成本'),
+    'carbon': ('先补齐异常路径（断网、并发、重复投递）再上线', ['线上问题大多出在异常路径', '事后返工成本更高'], '异常场景其实很少触发'),
+    'sol': ('先定义可测的完成标准，再决定方案', ['没有检查项就没有共识的落点', '验收标准能反过来约束范围'], '标准本身也可能定错'),
+  };
+
+  (String, List<String>, String) _stanceOf(String member) =>
+      _debateStances[member] ?? ('按职责先划清边界，再给出方案', ['职责清晰才能分工', '边界决定风险'], '边界划得过细');
+
+  Future<void> _runDebate(SendMessageRequest r, Message userMsg) async {
+    final roomId = r.roomId;
+    final people = r.recipients;
+    final opts = r.discussion!;
+    final run = _RelayRun();
+    _relays[roomId] = run;
+    final roomMembers = _rooms[roomId]?.memberIds ?? people;
+    final moderator = switch (opts.moderator) {
+      DebateOptions.autoModerator => roomMembers.where((m) => !people.contains(m)).firstOrNull ?? people.first,
+      final m => m,
+    };
+    final userDecides = moderator == DebateOptions.userModerator;
+    final taskId = newId('task');
+    final p = _firstLine(r.body, max: 24);
+    final maxTurns = opts.budget(people.length);
+    final criterion = (r.doneWhen?.trim().isNotEmpty ?? false) ? r.doneWhen!.trim() : '给出裁决：结论、共识、保留分歧与需要你决定的点';
+    final positions = <String, Object?>{};
+    final history = <Object?>[];
+    final issues = <Json>[];
+    final ready = <String, Object?>{};
+    final debate = <String, Object?>{
+      'depth': opts.depth.rounds,
+      'moderator': moderator,
+      'blind': opts.blind,
+      'devilsAdvocate': opts.devilsAdvocate ? 'auto' : 'off',
+      'phase': 'position',
+      'round': 0,
+      'phaseMembers': List.of(people),
+      'advocate': null,
+      'positions': positions,
+      'history': history,
+      'issues': issues,
+      'ready': ready,
+      'verdict': null,
+      'maxTurns': maxTurns,
+      'usedTurns': 0,
+    };
+    var used = 0;
+    var criteriaDone = false;
+    String? holder;
+
+    void publish([RelayStatus? status]) {
+      debate['usedTurns'] = used;
+      final current = _tasks[roomId];
+      _setTask(TaskInfo(
+        id: taskId,
+        roomId: roomId,
+        goal: r.body,
+        ownerId: userId,
+        participantIds: people,
+        handoffs: used,
+        handoffLimit: maxTurns,
+        status: status ?? (current?.id == taskId ? current!.status : RelayStatus.running),
+        holderId: holder,
+        criteria: [Criterion(criterion, done: criteriaDone)],
+        mode: 'discuss',
+        debate: DebateState.fromJson(debate),
+      ));
+    }
+
+    void stamp(String msgId, Json info) {
+      final m = _find(roomId, msgId);
+      if (m == null) return;
+      final meta = {...m.meta, 'debate': {'taskId': taskId, ...info}};
+      final rev = m.revision + 1;
+      final now = DateTime.now();
+      _replace(roomId, m.copyWith(meta: meta, revision: rev, updatedAt: now));
+      _emit(MessagePatched(roomId: roomId, messageId: msgId, meta: meta, revision: rev, updatedAt: now));
+    }
+
+    String phaseEvent(String phase, int round, List<String> members, String text) {
+      final id = newId('e');
+      _addMessage(Message(
+        id: id,
+        roomId: roomId,
+        authorId: systemId,
+        createdAt: DateTime.now(),
+        kind: MessageKind.event,
+        body: text,
+        meta: {
+          'type': 'debate.phase',
+          'mode': 'discuss',
+          'taskId': taskId,
+          'phase': phase,
+          'round': round,
+          'members': members,
+          'advocate': debate['advocate'],
+          'moderator': moderator,
+        },
+      ));
+      debate.addAll({'phase': phase, 'round': round, 'phaseMembers': List.of(members)});
+      holder = members.length == 1 ? members.first : null;
+      publish();
+      return id;
+    }
+
+    /// 同一阶段的成员并行发言；返回 (成员, 回复 ID)。
+    Future<List<(String, String)>> speak(String trigger, List<String> members, String Function(String m) body, {bool toUser = false}) async {
+      final results = await Future.wait([
+        for (var i = 0; i < members.length; i++)
+          () async {
+            await _sleep(i * 420);
+            final id = await _enqueueTurn(_Turn(
+              roomId: roomId,
+              memberId: members[i],
+              triggerId: trigger,
+              prompt: r.body,
+              replyTo: toUser ? const [userId] : [for (final o in people) if (o != members[i]) o],
+              discussionMode: true,
+              debateBody: body(members[i]),
+            ));
+            return (members[i], id);
+          }(),
+      ]);
+      used += members.length;
+      return [for (final (m, id) in results) if (id != null) (m, id)];
+    }
+
+    double confidenceOf(String m) => (positions[m] as Map?)?['confidence'] as double? ?? 0.6;
+
+    void recordPosition(String m, String id, String phase, int round, String stance, double confidence, {bool? isReady}) {
+      final (_, arguments, risk) = _stanceOf(m);
+      positions[m] = {
+        'stance': stance,
+        'arguments': arguments,
+        'assumptions': const ['团队规模和时间预算不变'],
+        'confidence': confidence,
+        'wouldChangeMind': '如果有数据表明$risk',
+        'messageId': id,
+        'round': round,
+        'phase': phase,
+      };
+      history.add({'member': m, 'round': round, 'phase': phase, 'stance': stance, 'confidence': confidence, 'messageId': id});
+      if (isReady != null) ready[m] = isReady;
+    }
+
+    _addEvent(
+      roomId,
+      '圆桌讨论开始：先各自${opts.blind ? '独立' : ''}立论，再交叉质询与答辩，最多 ${opts.depth.rounds} 轮，'
+      '${userDecides ? '由你裁决' : '由 ${_name(moderator)} 裁决'}',
+      {
+        'type': 'discuss.start',
+        'mode': 'discuss',
+        'taskId': taskId,
+        'limit': maxTurns,
+        'protocol': 'debate',
+        'phase': 'position',
+        'round': 0,
+        'depth': opts.depth.rounds,
+        'moderator': moderator,
+        'blind': opts.blind,
+      },
+    );
+    publish();
+    final item = await _upsertMockBoardItem(
+      roomId,
+      title: '圆桌讨论：${_firstLine(r.body, max: 36)}',
+      status: BoardItemStatus.doing,
+      ownerId: people.first,
+      summary: '${people.map(_name).join('、')} 独立立论中',
+      updatedBy: userId,
+    );
+
+    // 立论：全体并行、各自独立。
+    final initial = <String, double>{'astra': 0.72, 'carbon': 0.64, 'sol': 0.68};
+    for (final (m, id) in await speak(userMsg.id, people, (m) {
+      final (stance, arguments, risk) = _stanceOf(m);
+      return '**立场**：关于「$p」，我主张$stance。\n\n'
+          '**核心论据**\n${arguments.map((a) => '- $a').join('\n')}\n\n'
+          '**我最可能错在**：$risk。\n\n置信度 ${(initial[m] ?? 0.6).toStringAsFixed(2)}。';
+    })) {
+      final (stance, _, _) = _stanceOf(m);
+      recordPosition(m, id, 'position', 0, stance, initial[m] ?? 0.6, isReady: false);
+      stamp(id, {'phase': 'position', 'round': 0, 'stance': stance, 'confidence': initial[m] ?? 0.6});
+    }
+    publish();
+
+    var round = 0;
+    while (!run.stopped) {
+      if (run.paused) await run.waitResume();
+      if (run.stopped) break;
+      round++;
+      // 上一轮被坚持 / 修正、这一轮没有继续追问的争点，视为接受答辩。
+      for (final i in issues) {
+        if (i['status'] == 'defended' || i['status'] == 'refined') i['status'] = 'resolved';
+      }
+      final advocate = opts.devilsAdvocate && people.length > 1 ? people[(round - 1) % people.length] : null;
+      debate['advocate'] = advocate;
+      final challengeEvent = phaseEvent(
+        'challenge',
+        round,
+        people,
+        '第 $round 轮 · 质询：每位成员先复述最强的对立观点，再指名反驳 1–3 个具体论点${advocate == null ? '' : '（反方：${_name(advocate)}）'}',
+      );
+      final targets = {for (var k = 0; k < people.length; k++) people[k]: people[(k + 1) % people.length]};
+      final challenged = await speak(challengeEvent, people, (m) {
+        final t = targets[m]!;
+        final (theirs, _, _) = _stanceOf(t);
+        return '先复述 ${_name(t)} 的最强版本：$theirs，这样做确实能控制风险。\n\n'
+            '但我不同意其中一点：「$theirs」默认了时间预算足够。${m == advocate ? '（本轮我担任反方，专门论证相反方案。）' : ''}\n'
+            '如果按这个顺序推进，最先暴露的问题会被推迟到上线之后。';
+      });
+      for (final (m, id) in challenged) {
+        final t = targets[m]!;
+        final (theirs, _, _) = _stanceOf(t);
+        final severity = round == 1 && m == people.first ? 'blocking' : (round == 1 ? 'major' : 'minor');
+        final issue = <String, Object?>{
+          'id': 'iss_${issues.length + 1}',
+          'raisedBy': m,
+          'target': t,
+          'claim': theirs,
+          'objection': '默认时间预算足够；若按这个顺序推进，最先暴露的问题会被推迟到上线之后',
+          'evidence': '',
+          'severity': severity,
+          'status': 'open',
+          'round': round,
+          'challengeMessageId': id,
+          'messageIds': [id],
+          'answer': null,
+        };
+        issues.add(issue);
+        stamp(id, {
+          'phase': 'challenge',
+          'round': round,
+          if (m == advocate) 'advocate': true,
+          'challenges': [
+            {'issueId': issue['id'], 'target': t, 'severity': severity, 'objection': issue['objection']},
+          ],
+        });
+      }
+      publish();
+      if (run.paused) await run.waitResume();
+      if (run.stopped) break;
+
+      // 答辩：只有被质询的人发言，逐条让步 / 坚持 / 修正。
+      final open = [for (final i in issues) if (i['status'] == 'open') i];
+      final answering = [for (final m in people) if (open.any((i) => i['target'] == m)) m];
+      if (answering.isNotEmpty) {
+        final outcomeOf = <String, String>{
+          for (var k = 0; k < answering.length; k++)
+            answering[k]: round > 1 ? 'concede' : const ['concede', 'defend', 'refine'][k % 3],
+        };
+        final rebuttalEvent = phaseEvent(
+          'rebuttal',
+          round,
+          answering,
+          '第 $round 轮 · 答辩：${answering.map(_name).join('、')} 逐条回应 ${open.length} 条未决争点',
+        );
+        final answered = await speak(rebuttalEvent, answering, (m) {
+          final mine = open.where((i) => i['target'] == m).toList();
+          final outcome = outcomeOf[m]!;
+          final verb = switch (outcome) { 'concede' => '让步', 'defend' => '坚持', _ => '修正' };
+          return mine.map((i) => '**${i['id']} · $verb**：${switch (outcome) {
+                'concede' => '对方说得对，时间预算确实是前提，我接受把验证前移。',
+                'defend' => '我坚持原方案：实测上一版本只有 2% 的请求走到异常路径，推迟处理的代价可控。',
+                _ => '我修正立场：保留主路径优先，但把最关键的一条异常路径一起纳入第一步。',
+              }}').join('\n\n');
+        });
+        for (final (m, id) in answered) {
+          final outcome = outcomeOf[m]!;
+          final mine = open.where((i) => i['target'] == m).toList();
+          for (final i in mine) {
+            i['status'] = switch (outcome) { 'concede' => 'conceded', 'defend' => 'defended', _ => 'refined' };
+            i['answer'] = {
+              'outcome': outcome,
+              'explanation': switch (outcome) {
+                'concede' => '接受把验证前移',
+                'defend' => '异常路径占比 2%，推迟处理的代价可控',
+                _ => '主路径优先，同时纳入最关键的一条异常路径',
+              },
+              'evidence': outcome == 'defend' ? '上一版本请求日志' : '',
+              'messageId': id,
+              'round': round,
+            };
+            (i['messageIds'] as List).add(id);
+          }
+          final (stance, _, _) = _stanceOf(m);
+          final shifted = outcome == 'defend' ? stance : '$stance（已吸收对方意见）';
+          final conf = (confidenceOf(m) + (outcome == 'defend' ? 0.04 : -0.08)).clamp(0.3, 0.95).toDouble();
+          recordPosition(m, id, 'rebuttal', round, shifted, double.parse(conf.toStringAsFixed(2)),
+              isReady: outcome != 'defend' || round > 1);
+          stamp(id, {
+            'phase': 'rebuttal',
+            'round': round,
+            'stance': shifted,
+            'confidence': double.parse(conf.toStringAsFixed(2)),
+            'answers': [
+              for (final i in mine)
+                {'issueId': i['id'], 'outcome': outcome, 'challenger': i['raisedBy'], 'challengeMessageId': i['challengeMessageId']},
+            ],
+          });
+        }
+        for (final i in issues) {
+          if (i['status'] == 'conceded') i['status'] = 'resolved';
+        }
+        publish();
+      }
+      for (final m in people) {
+        if (!answering.contains(m) && round > 1) ready[m] = true;
+      }
+      final blocking = issues.any((i) => i['severity'] == 'blocking' && const ['open', 'defended', 'refined'].contains(i['status']));
+      final allReady = people.every((m) => ready[m] == true);
+      if (round >= opts.depth.rounds || (!blocking && allReady) || used + 2 * people.length + 1 > maxTurns) break;
+    }
+
+    if (run.stopped) {
+      _setTask((_tasks[roomId] ?? TaskInfo(id: taskId, roomId: roomId, goal: r.body, ownerId: userId, participantIds: people, handoffs: used, handoffLimit: maxTurns, status: RelayStatus.stopped))
+          .copyWith(status: RelayStatus.stopped, holderId: null));
+      _addEvent(roomId, '讨论已停止', const {'type': 'relay.stop', 'mode': 'discuss'});
+      _relays.remove(roomId);
+      return;
+    }
+
+    // 裁决：主持人汇总；选择“我来裁决”时直接交给你。
+    String? verdictBy;
+    if (!userDecides) {
+      final verdictEvent = phaseEvent('verdict', round, [moderator], '裁决：由 ${_name(moderator)} 主持，给出结论、保留分歧与需要你决定的点');
+      final remaining = [for (final i in issues) if (const ['open', 'defended', 'refined'].contains(i['status'])) i];
+      final verdicts = await speak(verdictEvent, [moderator], (_) {
+        return '**裁决**：采用“主路径优先 + 最关键异常路径同步纳入”的折中方案。\n\n'
+            '**理由**：质询中双方都承认时间预算是前提；实测数据支持推迟大部分异常处理，但阻塞争点要求至少覆盖一条关键路径。\n\n'
+            '**共识**\n- 先定义可测的完成标准\n- 主路径优先落地\n\n'
+            '${remaining.isEmpty ? '' : '**保留分歧**\n${remaining.map((i) => '- ${_name(i['target'] as String)}：${(i['answer'] as Map?)?['explanation'] ?? i['claim']}').join('\n')}\n\n'}'
+            '**需要你决定**：第一步纳入哪条异常路径（断网重试 / 重复投递去重）。';
+      }, toUser: true);
+      for (final (m, id) in verdicts) {
+        verdictBy = m;
+        debate['verdict'] = {
+          'recommendation': '采用“主路径优先 + 最关键异常路径同步纳入”的折中方案',
+          'rationale': '双方都承认时间预算是前提；实测数据支持推迟大部分异常处理，但阻塞争点要求至少覆盖一条关键路径。',
+          'consensus': const ['先定义可测的完成标准', '主路径优先落地'],
+          'dissent': [
+            for (final i in remaining) {'member': i['target'], 'argument': (i['answer'] as Map?)?['explanation'] ?? i['claim']},
+          ],
+          'openQuestions': const ['第一步纳入哪条异常路径（断网重试 / 重复投递去重）'],
+          'confidence': 0.78,
+          'needsUser': true,
+          'messageId': id,
+          'by': m,
+        };
+        stamp(id, {
+          'phase': 'verdict',
+          'round': round,
+          'verdict': {'recommendation': '采用“主路径优先 + 最关键异常路径同步纳入”的折中方案', 'needsUser': true, 'confidence': 0.78},
+        });
+      }
+    }
+    final verdict = debate['verdict'] as Map?;
+    final needsUser = verdict == null || verdict['needsUser'] == true;
+    for (final i in issues) {
+      if (const ['open', 'defended', 'refined'].contains(i['status']) && (needsUser || i['severity'] == 'blocking')) {
+        i['status'] = 'escalated';
+      }
+    }
+    final escalated = [for (final i in issues) if (i['status'] == 'escalated') i['id']];
+    debate['phase'] = 'done';
+    holder = userId;
+    criteriaDone = verdict != null && !needsUser;
+    publish(RelayStatus.awaitingUser);
+    _addEvent(
+      roomId,
+      verdict != null && !needsUser
+          ? '讨论结束：${_name(verdictBy ?? moderator)} 已裁决'
+          : '讨论结束：等你裁决${escalated.isEmpty ? '' : '（${escalated.length} 条争点交给你）'}',
+      {'type': 'debate.done', 'mode': 'discuss', 'taskId': taskId, 'needsUser': needsUser, 'escalated': escalated},
+    );
+    await _upsertMockBoardItem(
+      roomId,
+      id: item.id,
+      title: item.title,
+      status: BoardItemStatus.review,
+      ownerId: userId,
+      summary: needsUser ? '讨论结束，等你裁决' : '已裁决，等你审阅',
+      updatedBy: verdictBy ?? moderator,
+    );
     _relays.remove(roomId);
   }
 
@@ -3058,6 +3449,14 @@ class MockBackend implements RoomBackend {
 
   _Script _script(String mid, _Turn t) {
     final p = _firstLine(t.prompt, max: 18);
+    if (t.debateBody case final body?) {
+      return _Script(
+        activity: '圆桌讨论',
+        thought: '围绕「$p」整理论据，先复述对方最强的观点，再挑最薄弱的论点回应。',
+        tools: const [_ToolScript('查阅讨论原文 get_message', ToolKind.read)],
+        body: ({rejected = false, ranCommand = false}) => body,
+      );
+    }
     final tail = t.next != null ? '请 ${_name(t.next!)} 接着发表意见。' : '以上已同步到会议桌与纪要，请你拍板。';
     switch (mid) {
       case 'astra':
@@ -3426,6 +3825,7 @@ class _Turn {
     this.replyTo,
     this.next,
     this.discussionMode = false,
+    this.debateBody,
   });
   final String roomId;
   final String memberId;
@@ -3434,6 +3834,9 @@ class _Turn {
   final List<String>? replyTo;
   final String? next;
   final bool discussionMode;
+
+  /// 讨论协议回合的正文（模拟成员按阶段发言）。
+  final String? debateBody;
 }
 
 class _ToolScript {

@@ -52,8 +52,8 @@ void main() {
 
       // 桌面端直接检验「会议桌」：跟踪面板（含共享 Git）与双轨时间对齐纪要。
       if (size.width >= 1180) {
-        expect(find.text('会议桌'), findsOneWidget);
-        expect(find.text('会议桌总览'), findsOneWidget);
+        expect(find.text('协作面板'), findsOneWidget);
+        expect(find.text('本桌概况'), findsOneWidget);
         expect(find.textContaining('共享 Git'), findsWidgets);
 
         await tester.tap(find.text('纪要').first);

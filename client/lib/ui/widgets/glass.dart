@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -140,7 +141,12 @@ class _LiquidGlassState extends State<LiquidGlass> with SingleTickerProviderStat
       );
     }
 
-    if (widget.interactive && !VisualPrefs.reduced(context)) {
+    final interactive = widget.interactive && !VisualPrefs.reduced(context);
+    if (!interactive && _hover.value != 0) {
+      _hover.value = 0;
+      _pointer.value = null;
+    }
+    if (interactive) {
       body = MouseRegion(
         onEnter: (_) => _hover.forward(),
         onExit: (_) => _hover.reverse(),
@@ -317,13 +323,20 @@ class GlassEntrance extends StatefulWidget {
 
 class _GlassEntranceState extends State<GlassEntrance> {
   bool _shown = false;
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(widget.delay, () {
+    _timer = Timer(widget.delay, () {
       if (mounted) setState(() => _shown = true);
     });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
 
   @override

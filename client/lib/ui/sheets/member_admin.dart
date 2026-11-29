@@ -91,6 +91,7 @@ class _InviteBodyState extends State<_InviteBody> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     try {
       await app.loadProfiles();
       if (!mounted) return;
@@ -384,7 +385,7 @@ class _ProfileRowState extends State<_ProfileRow> {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        '${p.vendor == Vendor.openai ? 'Codex' : 'Agy'} · ${p.model}',
+                        '${p.shortVendorLabel} · ${p.model}',
                         style: monoStyle(context, size: 10.5, color: c.textTertiary),
                       ),
                     ],
@@ -678,7 +679,21 @@ class _ProfileFormState extends State<ProfileForm> {
               ),
             ),
             const SizedBox(height: 12),
-            ModelField(controller: d.model, vendor: d.vendor, autofill: widget.creating),
+            Builder(
+              builder: (context) {
+                final customId = d.customVendorId;
+                final acp = customId == null
+                    ? null
+                    : _acpProfiles.where((p) => p.effectiveVendor == customId).firstOrNull;
+                return ModelField(
+                  controller: d.model,
+                  vendor: d.vendor,
+                  customVendorLabel: customId == null ? null : (acp?.name ?? customId),
+                  customModels: customId == null ? null : (acp?.models ?? const <String>[]),
+                  autofill: widget.creating,
+                );
+              },
+            ),
             const SizedBox(height: 12),
             _TextWell(
               label: '职责说明',
@@ -778,9 +793,18 @@ class _Swatch extends StatelessWidget {
 
 /// 默认模型：可直接输入，也可从运行时目录里选；刷新会向官方运行时查询。
 class ModelField extends StatefulWidget {
-  const ModelField({super.key, required this.controller, required this.vendor, this.autofill = false});
+  const ModelField({
+    super.key,
+    required this.controller,
+    required this.vendor,
+    this.customVendorLabel,
+    this.customModels,
+    this.autofill = false,
+  });
   final TextEditingController controller;
   final Vendor vendor;
+  final String? customVendorLabel;
+  final List<String>? customModels;
   final bool autofill;
 
   @override
@@ -792,37 +816,53 @@ class _ModelFieldState extends State<ModelField> {
   bool _loading = false;
   String? _error;
 
+  bool get _isCustom => widget.customModels != null;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_isCustom) _load();
+    });
   }
 
   @override
   void didUpdateWidget(ModelField old) {
     super.didUpdateWidget(old);
-    if (old.vendor != widget.vendor) _load();
+    if (_isCustom) {
+      if (old.customModels == null) {
+        _loading = false;
+        _error = null;
+      }
+      return;
+    }
+    if (old.vendor != widget.vendor || old.customModels != null) _load();
   }
 
   Future<void> _load({bool refresh = false}) async {
+    if (!mounted || _isCustom) return;
     final vendor = widget.vendor;
     setState(() { _loading = true; _error = null; });
     try {
       final cat = await AppScope.read(context).modelCatalog(vendor, refresh: refresh);
-      if (!mounted || vendor != widget.vendor) return;
+      if (!mounted || _isCustom || vendor != widget.vendor) return;
       setState(() => _catalog = cat);
       if (widget.autofill && widget.controller.text.trim().isEmpty && cat.models.isNotEmpty) {
         widget.controller.text = cat.models.first;
       }
     } on Object catch (e) {
-      if (mounted) setState(() => _error = describeMemberError(e));
+      if (mounted && !_isCustom && vendor == widget.vendor) setState(() => _error = describeMemberError(e));
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && !_isCustom && vendor == widget.vendor) setState(() => _loading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final customModels = widget.customModels;
+    final catalog = customModels != null
+        ? ModelCatalog(vendor: widget.vendor, models: customModels)
+        : _catalog;
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) => Column(
@@ -830,14 +870,15 @@ class _ModelFieldState extends State<ModelField> {
         children: [
           ModelEffortPicker(
             vendor: widget.vendor,
+            vendorLabel: widget.customVendorLabel,
             selectedModel: widget.controller.text.trim(),
-            catalog: _catalog,
+            catalog: catalog,
             showEffort: false,
-            refreshingCatalog: _loading,
+            refreshingCatalog: _isCustom ? false : _loading,
             onModelChanged: (m) => widget.controller.text = m,
-            onRefreshCatalog: () => _load(refresh: true),
+            onRefreshCatalog: _isCustom ? null : () => _load(refresh: true),
           ),
-          if (_error != null) ...[
+          if (_error != null && !_isCustom) ...[
             const SizedBox(height: 6),
             Text(_error!, style: TextStyle(fontSize: 11.5, color: context.colors.danger)),
           ],
@@ -874,6 +915,7 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
   String _path = '';
   DirListing? _listing;
   bool _loading = false;
+  int _seq = 0;
   String? _error;
   bool _creating = false;
   final _newName = TextEditingController();
@@ -887,6 +929,7 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
     _pid = widget.initialProjectId;
     _path = widget.initialPath;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _pid ??= app.projectId ?? app.projects.firstOrNull?.id;
       _open(_path);
     });
@@ -901,19 +944,20 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
   Future<void> _open(String path) async {
     final pid = _pid;
     if (pid == null) return;
+    final seq = ++_seq;
     setState(() { _loading = true; _error = null; });
     try {
       final l = await app.listDirectory(pid, path, type: 'directory');
-      if (!mounted || pid != _pid) return;
+      if (!mounted || seq != _seq || pid != _pid) return;
       setState(() {
         _listing = l;
         _path = l.path;
       });
       widget.onChanged(pid, l.path);
     } on Object catch (e) {
-      if (mounted) setState(() => _error = describeMemberError(e));
+      if (mounted && seq == _seq) setState(() => _error = describeMemberError(e));
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && seq == _seq) setState(() => _loading = false);
     }
   }
 
@@ -948,7 +992,10 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
 
   String _absolute() {
     final root = _project?.path ?? '';
-    return _path.isEmpty ? root : '$root\\${_path.replaceAll('/', '\\')}';
+    if (_path.isEmpty) return root;
+    final sep = root.contains('\\') ? '\\' : '/';
+    final cleanRoot = root.endsWith(sep) ? root.substring(0, root.length - 1) : root;
+    return '$cleanRoot$sep${_path.replaceAll('/', sep)}';
   }
 
   @override
@@ -1159,15 +1206,16 @@ class _DirRow extends StatelessWidget {
   }
 }
 
-Future<void> showWorkspaceEditor(BuildContext context, String memberId) => showAdaptiveSheet<void>(
+Future<void> showWorkspaceEditor(BuildContext context, String memberId, {String? roomId}) => showAdaptiveSheet<void>(
       context,
       maxWidth: 540,
-      builder: (_) => _WorkspaceEditor(memberId: memberId),
+      builder: (_) => _WorkspaceEditor(memberId: memberId, roomId: roomId),
     );
 
 class _WorkspaceEditor extends StatefulWidget {
-  const _WorkspaceEditor({required this.memberId});
+  const _WorkspaceEditor({required this.memberId, this.roomId});
   final String memberId;
+  final String? roomId;
 
   @override
   State<_WorkspaceEditor> createState() => _WorkspaceEditorState();
@@ -1189,8 +1237,9 @@ class _WorkspaceEditorState extends State<_WorkspaceEditor> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     try {
-      final w = await app.refreshWorkspace(widget.memberId);
+      final w = await app.refreshWorkspace(widget.memberId, widget.roomId);
       if (mounted) setState(() { _ws = w; _pid = w.projectId; _path = w.relativePath; });
     } on Object catch (e) {
       if (mounted) setState(() => _error = describeMemberError(e));
@@ -1204,11 +1253,13 @@ class _WorkspaceEditorState extends State<_WorkspaceEditor> {
     if (ws == null || !_changed || _busy) return;
     setState(() { _busy = true; _error = null; });
     final name = app.nameOf(widget.memberId);
+    final rid = widget.roomId ?? app.roomId;
     try {
       await app.setWorkspace(
         widget.memberId,
         WorkspaceTarget(projectId: _pid, relativePath: _path),
         newSession: newSession ?? ws.bound,
+        rid: rid,
       );
       if (!mounted) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
@@ -1229,7 +1280,7 @@ class _WorkspaceEditorState extends State<_WorkspaceEditor> {
         return;
       }
       if (e.conflict) {
-        final fresh = app.workspaceOf(app.roomId ?? '', widget.memberId);
+        final fresh = app.workspaceOf(rid ?? '', widget.memberId);
         setState(() => _ws = fresh ?? _ws);
       }
       setState(() { _busy = false; _error = describeMemberError(e); });
@@ -1417,6 +1468,7 @@ class _OverviewState extends State<_Overview> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() { _loading = true; _error = null; });
     try {
       await app.loadWorkspaces();
@@ -1467,11 +1519,12 @@ class _OverviewState extends State<_Overview> {
           ],
         ),
         Flexible(
-          child: ValueListenableBuilder<int>(
-            valueListenable: app.workspacesTick,
-            builder: (context, _, _) {
+          child: ListenableBuilder(
+            listenable: Listenable.merge([app.workspacesTick, app.roomsTick]),
+            builder: (context, _) {
               final rid = app.roomId;
-              final order = [...?room?.memberIds, scribeId];
+              final curRoom = app.room;
+              final order = [...?curRoom?.memberIds, scribeId];
               final rows = rid == null
                   ? const <MemberWorkspace>[]
                   : [for (final id in order) ?app.workspaceOf(rid, id)];

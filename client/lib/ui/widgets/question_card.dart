@@ -37,9 +37,38 @@ class _QuestionCardState extends State<QuestionCard> {
   void initState() {
     super.initState();
     _initFields();
-    if (widget.question.isPending && widget.question.autoResolutionMs != null) {
+    _syncClock();
+  }
+
+  @override
+  void didUpdateWidget(covariant QuestionCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.question.id != widget.question.id) {
+      for (final c in _textCtrls.values) {
+        c.dispose();
+      }
+      _textCtrls.clear();
+      _selectedOption.clear();
+      _otherActive.clear();
+      _boolValues.clear();
+      _submitting = false;
+      _error = null;
+      _initFields();
+    } else {
+      _initFields();
+      if (!widget.question.isPending) _submitting = false;
+    }
+    _syncClock();
+  }
+
+  void _syncClock() {
+    final need = widget.question.isPending && widget.question.autoResolutionMs != null;
+    if (need && !_listeningClock) {
       SharedClock.instance.addListener(_onTick);
       _listeningClock = true;
+    } else if (!need && _listeningClock) {
+      SharedClock.instance.removeListener(_onTick);
+      _listeningClock = false;
     }
   }
 
@@ -127,10 +156,11 @@ class _QuestionCardState extends State<QuestionCard> {
       await AppScope.read(context).answerQuestion(widget.question, answers: answers, cancel: cancel);
     } on Object catch (e) {
       if (mounted) {
-        setState(() {
-          _submitting = false;
-          _error = '提交失败：$e';
-        });
+        setState(() => _error = '提交失败：$e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _submitting = false);
       }
     }
   }
@@ -198,7 +228,7 @@ class _QuestionCardState extends State<QuestionCard> {
 
   Widget _buildField(BuildContext context, QuestionField f) {
     final c = context.colors;
-    final ctrl = _textCtrls[f.id]!;
+    final ctrl = _textCtrls.putIfAbsent(f.id, TextEditingController.new);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

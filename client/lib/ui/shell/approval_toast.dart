@@ -98,9 +98,12 @@ class _ApprovalToastHostState extends State<ApprovalToastHost> {
                         approval: _current!,
                         onLater: _dismiss,
                         onView: () {
+                          final targetRoomId = _current?.roomId;
                           _dismiss();
                           final app = AppScope.read(context);
-                          if (app.roomId != _current?.roomId && _current != null) app.selectRoom(_current!.roomId);
+                          if (targetRoomId != null && app.roomId != targetRoomId) {
+                            app.selectRoom(targetRoomId, syncProject: true);
+                          }
                           app.showContext(ContextTab.approvals);
                         },
                       ),
@@ -159,7 +162,7 @@ class _ToastState extends State<_Toast> {
             Expanded(
               child: Pressable(
                 onTap: widget.onView,
-                tooltip: '在会议桌里查看完整请求',
+                tooltip: '在协作面板里查看完整请求',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,

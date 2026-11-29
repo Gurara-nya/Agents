@@ -141,7 +141,7 @@ class _RoundScribeCardState extends State<RoundScribeCard> {
                     icon: Icons.history_edu_rounded,
                     size: 22,
                     iconSize: 13.5,
-                    tooltip: '在会议桌打开双轨纪要',
+                    tooltip: '在协作面板打开纪要',
                     onTap: () => app.showContext(ContextTab.minutes),
                   ),
                 ],
@@ -237,20 +237,36 @@ class _ScribeNoteItem extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      entry.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text, height: 1.3),
+                Row(
+                  children: [
+                    Expanded(
+                      child: onJump == null
+                          ? Text(
+                              entry.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text, height: 1.3),
+                            )
+                          : Pressable(
+                              onTap: onJump,
+                              tooltip: '跳到关联消息',
+                              builder: (context, hi, _) => Text(
+                                entry.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: hi ? c.accent : c.text,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(clockLabel(entry.alignedAt), style: monoStyle(context, size: 10, color: c.textTertiary)),
-                ],
-              ),
+                    const SizedBox(width: 6),
+                    Text(clockLabel(entry.alignedAt), style: monoStyle(context, size: 10, color: c.textTertiary)),
+                  ],
+                ),
               for (final b in bullets)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),

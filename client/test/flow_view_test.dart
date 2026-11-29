@@ -31,7 +31,7 @@ void main() {
     final app = AppScope.read(tester.element(find.byType(WorkspaceShell)));
 
     // 切到回合流程视图（不改持久化默认视图）。
-    await tester.tap(find.byTooltip('回合流程：你的发言是节点，成员回复是卡片'));
+    await tester.tap(find.byTooltip('流程图：看每条回复由谁引出、交给了谁'));
     await pumpFor(const Duration(milliseconds: 1500));
     expect(app.layoutForRoom(app.roomId!), ChatLayout.flow);
     expect(app.settings.chatLayout, ChatLayout.timeline);
@@ -90,7 +90,7 @@ void main() {
     expect(find.byType(TurnDetail), findsNothing);
 
     // 切回时间线视图。
-    await tester.tap(find.byTooltip('时间线'));
+    await tester.tap(find.byTooltip('时间线：按时间看所有发言'));
     await pumpFor(const Duration(milliseconds: 800));
     expect(find.byType(FlowCard, skipOffstage: false), findsNothing);
 

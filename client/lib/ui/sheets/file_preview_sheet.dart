@@ -382,6 +382,8 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
   bool _rawMarkdown = false;
   bool _pdfTextMode = false;
   int _page = 0;
+  int _loadSeq = 0;
+  int _rasterSeq = 0;
   String? _error;
 
   @override
@@ -391,8 +393,11 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
   }
 
   Future<void> _load({int? page, int offset = 0, bool append = false}) async {
+    if (!mounted) return;
     final app = AppScope.read(context);
     final p = page ?? _page;
+    final seq = append ? _loadSeq : ++_loadSeq;
+    if (!append) _rasterSeq++;
     setState(() {
       if (append) {
         _loadingMore = true;
@@ -400,13 +405,14 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
         _loading = true;
         _error = null;
         _raster = null;
+        _loadingRaster = false;
       }
       _page = p;
     });
     try {
       final t = _normalizeTarget(app, widget.target);
       if (t.isLocalOnly) {
-        await _loadLocalFile(app, t);
+        await _loadLocalFile(app, t, seq);
         return;
       }
       final res = t.isAttachment
@@ -414,7 +420,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
           : t.isArtifact
               ? await app.backend.previewArtifact(t.roomId!, t.artifactId!, page: p, offset: offset, limit: 80)
               : await app.backend.previewProjectFile(t.projectId!, t.path!, page: p, offset: offset, limit: 80);
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       if (append && _data != null) {
         setState(() {
           _data = FilePreviewData(
@@ -456,7 +462,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
         }
       }
     } on Object catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = '$e';
         _loading = false;
@@ -466,7 +472,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
   }
 
   /// 本机直连且文件不在已登记项目内时，直接读取本机磁盘预览（文本/Markdown/源码/图片，其余提供定位与另存为）。
-  Future<void> _loadLocalFile(AppController app, PreviewTarget t) async {
+  Future<void> _loadLocalFile(AppController app, PreviewTarget t, int seq) async {
     if (!app.isLocalHost) {
       setState(() {
         _error = '此文件不在已登记项目目录内，远程连接无法直接读取。';
@@ -486,9 +492,10 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
     final name = native.split(RegExp(r'[\\/]')).last;
     final visual = fileVisualOf(name);
     final len = await file.length();
+    if (!mounted || seq != _loadSeq) return;
     if (visual.category == 'image' && len <= 20 * 1024 * 1024) {
       final bytes = await file.readAsBytes();
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _data = FilePreviewData(name: name, kind: 'image', mime: 'image/*', size: len);
         _raster = bytes;
@@ -500,7 +507,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       final raw = await file.readAsBytes();
       final decoded = utf8.decode(raw, allowMalformed: true);
       final clipped = decoded.length > 65536;
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _data = FilePreviewData(
           name: name,
@@ -515,7 +522,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       });
       return;
     }
-    if (!mounted) return;
+    if (!mounted || seq != _loadSeq) return;
     setState(() {
       _data = FilePreviewData(name: name, kind: visual.category, mime: 'application/octet-stream', size: len, downloadOnly: true);
       _loading = false;
@@ -523,12 +530,14 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
   }
 
   Future<void> _loadRaster(int page) async {
+    if (!mounted) return;
     final app = AppScope.read(context);
+    final rSeq = ++_rasterSeq;
     setState(() => _loadingRaster = true);
     try {
       final t = _normalizeTarget(app, widget.target);
       if (t.isLocalOnly) {
-        if (mounted) setState(() => _loadingRaster = false);
+        if (mounted && rSeq == _rasterSeq) setState(() => _loadingRaster = false);
         return;
       }
       final bytes = t.isAttachment
@@ -536,13 +545,13 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
           : t.isArtifact
               ? await app.backend.renderArtifact(t.roomId!, t.artifactId!, page: page, edge: 1200)
               : await app.backend.renderProjectFile(t.projectId!, t.path!, page: page, edge: 1200);
-      if (!mounted) return;
+      if (!mounted || rSeq != _rasterSeq) return;
       setState(() {
         _raster = bytes;
         _loadingRaster = false;
       });
     } on Object {
-      if (mounted) setState(() => _loadingRaster = false);
+      if (mounted && rSeq == _rasterSeq) setState(() => _loadingRaster = false);
     }
   }
 
@@ -800,45 +809,51 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
               ),
             ),
           Expanded(
-            child: d.rows.isEmpty
-                ? Center(child: Text('表格为空', style: TextStyle(color: c.textTertiary)))
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Table(
-                            defaultColumnWidth: const IntrinsicColumnWidth(),
-                            border: TableBorder.all(color: c.divider, width: 0.7),
-                            children: [
-                              for (var r = 0; r < d.rows.length; r++)
-                                TableRow(
-                                  decoration: r == 0 ? BoxDecoration(color: c.hover) : null,
-                                  children: [
-                                    for (final cell in d.rows[r])
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                        child: SelectableText(
-                                          cell,
-                                          style: monoStyle(
-                                            context,
-                                            size: 11.5,
-                                            weight: r == 0 ? FontWeight.w600 : FontWeight.w400,
-                                            color: r == 0 ? c.text : c.textSecondary,
-                                          ),
+            child: Builder(
+              builder: (context) {
+                final colCount = d.rows.fold<int>(0, (maxC, row) => row.length > maxC ? row.length : maxC);
+                if (d.rows.isEmpty || colCount == 0) {
+                  return Center(child: Text('表格为空', style: TextStyle(color: c.textTertiary)));
+                }
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Table(
+                          defaultColumnWidth: const IntrinsicColumnWidth(),
+                          border: TableBorder.all(color: c.divider, width: 0.7),
+                          children: [
+                            for (var r = 0; r < d.rows.length; r++)
+                              TableRow(
+                                decoration: r == 0 ? BoxDecoration(color: c.hover) : null,
+                                children: [
+                                  for (var col = 0; col < colCount; col++)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                      child: SelectableText(
+                                        col < d.rows[r].length ? d.rows[r][col] : '',
+                                        style: monoStyle(
+                                          context,
+                                          size: 11.5,
+                                          weight: r == 0 ? FontWeight.w600 : FontWeight.w400,
+                                          color: r == 0 ? c.text : c.textSecondary,
                                         ),
                                       ),
-                                  ],
-                                ),
-                            ],
-                          ),
+                                    ),
+                                ],
+                              ),
+                          ],
                         ),
-                        if (d.nextOffset != null) _loadMoreBar(d.nextOffset!),
-                      ],
-                    ),
+                      ),
+                      if (d.nextOffset != null) _loadMoreBar(d.nextOffset!),
+                    ],
                   ),
+                );
+              },
+            ),
           ),
         ],
       );

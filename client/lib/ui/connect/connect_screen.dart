@@ -34,12 +34,16 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || !AppScope.read(context).trySavedDeviceAtStartup) return;
-      AppScope.read(context).trySavedDeviceAtStartup=false;
+      if (!mounted) return;
+      final app = AppScope.read(context);
+      if (!app.trySavedDeviceAtStartup || app.phase != ConnectionPhase.disconnected) return;
+      app.trySavedDeviceAtStartup = false;
       try {
-        final saved=await RemoteBackend.hasSavedDevice(_url.text);
-        if (mounted && saved && !_busy) await _connect(demo:false);
-      } on Object { /* The connection form remains available on a new device. */ }
+        final saved = await RemoteBackend.hasSavedDevice(_url.text);
+        if (mounted && saved && !_busy && app.phase == ConnectionPhase.disconnected) await _connect(demo: false);
+      } on Object {
+        /* The connection form remains available on a new device. */
+      }
     });
   }
 
@@ -79,13 +83,16 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
       _step = null;
     });
     try {
-      await app.connect(backend, onStep: (s) {
-        if (!mounted) return;
-        setState(() {
-          if (_step != null) _done.add(_step!);
-          _step = s;
-        });
-      });
+      await app.connect(
+        backend,
+        onStep: (s) {
+          if (!mounted) return;
+          setState(() {
+            if (_step != null) _done.add(_step!);
+            _step = s;
+          });
+        },
+      );
     } on Object catch (e) {
       _fail(e is BackendException ? e.message : '$e');
     }
@@ -123,7 +130,12 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
                   Expanded(child: Center(child: _hero(context, big: true))),
                   Padding(
                     padding: const EdgeInsets.only(right: 72),
-                    child: Center(child: SizedBox(width: 420, child: GlassEntrance(delay: const Duration(milliseconds: 120), child: card))),
+                    child: Center(
+                      child: SizedBox(
+                        width: 420,
+                        child: GlassEntrance(delay: const Duration(milliseconds: 120), child: card),
+                      ),
+                    ),
                   ),
                 ],
               );
@@ -160,7 +172,11 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
           SizedBox(height: big ? 28 : 18),
           GradientText(
             'Agents',
-            style: context.textStyles.displaySmall?.copyWith(fontSize: big ? 52 : 40, fontWeight: FontWeight.w600, color: Colors.white),
+            style: context.textStyles.displaySmall?.copyWith(
+              fontSize: big ? 52 : 40,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
           ),
           const SizedBox(height: 8),
           Text(
@@ -187,13 +203,14 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
           Text('连接到主机', style: context.textStyles.headlineSmall),
           const SizedBox(height: 6),
           Text(
-            '首次连接请从 Windows 通知区域的 AgentsHost 获取配对码。配对后可以直接连接。',
+            '第一次连接：在主机电脑任务栏右下角找到 AgentsHost 图标，右键选择「获取配对码」，'
+            '把 6 位数字填在下面。配对过的设备以后直接点「连接」。',
             style: TextStyle(fontSize: 12.5, height: 1.6, color: c.textSecondary),
           ),
           const SizedBox(height: 20),
           _Field(
             controller: _url,
-            label: '服务地址',
+            label: '主机地址（主机就在这台电脑上时保持默认）',
             hint: 'http://127.0.0.1:18820/',
             icon: Icons.link_rounded,
             enabled: !_busy,
@@ -203,7 +220,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
           _Field(
             controller: _code,
             label: '配对码',
-            hint: '首次配对填 6 位码',
+            hint: '第一次连接时填写，5 分钟内有效',
             icon: Icons.pin_outlined,
             enabled: !_busy,
             mono: true,
@@ -221,7 +238,9 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
                       children: [
                         Icon(Icons.error_outline_rounded, size: 16, color: c.danger),
                         const SizedBox(width: 6),
-                        Expanded(child: Text(_error!, style: TextStyle(fontSize: 12.5, color: c.danger, height: 1.45))),
+                        Expanded(
+                          child: Text(_error!, style: TextStyle(fontSize: 12.5, color: c.danger, height: 1.45)),
+                        ),
                       ],
                     ),
                   ),
@@ -231,7 +250,10 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
             curve: Motion.emphasized,
             child: !_busy
                 ? const SizedBox(width: double.infinity)
-                : Padding(padding: const EdgeInsets.only(top: 16), child: _Steps(done: _done, current: _step)),
+                : Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: _Steps(done: _done, current: _step),
+                  ),
           ),
           const SizedBox(height: 20),
           _PrimaryButton(
@@ -270,9 +292,19 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
                   else
                     Icon(Icons.auto_awesome_rounded, size: 17, color: c.accent),
                   const SizedBox(width: 8),
-                  Text('进入演示模式', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text)),
+                  Text(
+                    '进入演示模式',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text),
+                  ),
                   const SizedBox(width: 6),
-                  Text('不需要主机', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+                  Flexible(
+                    child: Text(
+                      '不用安装主机，先看看怎么用',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: c.textTertiary),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -305,11 +337,17 @@ class _Field extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final border = OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.paneBorder));
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: c.paneBorder),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.textSecondary)),
+        Text(
+          label,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.textSecondary),
+        ),
         const SizedBox(height: 6),
         TextField(
           controller: controller,
@@ -375,7 +413,10 @@ class _PrimaryButton extends StatelessWidget {
                   : const Icon(Icons.bolt_rounded, key: ValueKey('idle'), size: 18, color: Colors.white),
             ),
             const SizedBox(width: 8),
-            Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white)),
+            Text(
+              label,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
+            ),
           ],
         ),
       ),
@@ -403,16 +444,19 @@ class _Steps extends StatelessWidget {
                   height: 18,
                   child: AnimatedSwitcher(
                     duration: Motion.medium,
-                    transitionBuilder: (child, a) => ScaleTransition(scale: CurvedAnimation(parent: a, curve: Motion.spring), child: child),
+                    transitionBuilder: (child, a) => ScaleTransition(
+                      scale: CurvedAnimation(parent: a, curve: Motion.spring),
+                      child: child,
+                    ),
                     child: done.contains(s)
                         ? Icon(Icons.check_circle_rounded, key: const ValueKey('done'), size: 18, color: c.success)
                         : current == s
-                            ? Padding(
-                                key: const ValueKey('run'),
-                                padding: const EdgeInsets.all(2),
-                                child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
-                              )
-                            : Icon(Icons.circle_outlined, key: const ValueKey('wait'), size: 16, color: c.textTertiary),
+                        ? Padding(
+                            key: const ValueKey('run'),
+                            padding: const EdgeInsets.all(2),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+                          )
+                        : Icon(Icons.circle_outlined, key: const ValueKey('wait'), size: 16, color: c.textTertiary),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -466,41 +510,48 @@ class _ArchitectureStripState extends State<_ArchitectureStrip> with SingleTicke
   Widget build(BuildContext context) {
     final c = context.colors;
     Widget node(IconData icon, String title, String sub) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: c.card,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: c.paneBorder),
-              ),
-              child: Icon(icon, size: 20, color: c.text),
-            ),
-            const SizedBox(height: 6),
-            Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text)),
-            Text(sub, style: TextStyle(fontSize: 10.5, color: c.textTertiary)),
-          ],
-        );
-    Widget link(int i) => SizedBox(
-          width: 64,
-          height: 44,
-          child: AnimatedBuilder(
-            animation: _c,
-            builder: (context, _) => CustomPaint(painter: _LinkPainter((_c.value + i * 0.5) % 1.0, c.divider)),
-          ),
-        );
-    return Row(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        node(Icons.dns_rounded, '主机', 'codex · agy'),
-        link(0),
-        node(Icons.swap_calls_rounded, '本机服务', 'REST · WebSocket'),
-        link(1),
-        node(Icons.devices_rounded, '这台设备', 'Win · Ubuntu · Mac · 安卓'),
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: c.card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: c.paneBorder),
+          ),
+          child: Icon(icon, size: 20, color: c.text),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          title,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text),
+        ),
+        Text(sub, style: TextStyle(fontSize: 10.5, color: c.textTertiary)),
       ],
+    );
+    Widget link(int i) => SizedBox(
+      width: 64,
+      height: 44,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) => CustomPaint(painter: _LinkPainter((_c.value + i * 0.5) % 1.0, c.divider)),
+      ),
+    );
+    // 窄屏时整体等比缩小，三步说明永远完整显示。
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          node(Icons.download_rounded, '① 安装主机', '运行 AgentsHost'),
+          link(0),
+          node(Icons.pin_rounded, '② 获取配对码', '右键托盘图标'),
+          link(1),
+          node(Icons.forum_rounded, '③ 开始协作', '在这里连接'),
+        ],
+      ),
     );
   }
 }

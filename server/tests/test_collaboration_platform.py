@@ -76,7 +76,7 @@ class Platform(unittest.IsolatedAsyncioTestCase):
 
     async def test_gap_contract_and_single_tool_live_reconnect(self):
         caps = await self.call("GET", "capabilities")
-        expected = ["snapshot.v2", "approvals.rules", "questions", "messagePatch.toolCall", "messageEvents.live", "host.diagnostics", "host.health", "discussion.signal", "board.expectedVersion", "turn.context", "turns.steer", "attention", "board.collaboration", "plans.gate", "reviews", "rooms.fork", "workspaces.worktree", "board.acceptanceGate", "rooms.memory", "host.usage", "runtimes.acpProfiles", "host.automations"]
+        expected = ["snapshot.v2", "approvals.rules", "questions", "messagePatch.toolCall", "messageEvents.live", "host.diagnostics", "host.health", "discussion.signal", "discussion.debate", "board.expectedVersion", "turn.context", "turns.steer", "attention", "board.collaboration", "plans.gate", "reviews", "rooms.fork", "workspaces.worktree", "board.acceptanceGate", "rooms.memory", "host.usage", "runtimes.acpProfiles", "host.automations"]
         self.assertTrue(set(expected) <= set(caps["features"]))
         self.assertEqual(caps["features"], sorted(set(caps["features"])))
         row = self.turn()

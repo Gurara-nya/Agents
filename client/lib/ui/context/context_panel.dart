@@ -19,7 +19,7 @@ import 'diff_view.dart';
 import 'minutes_tab.dart';
 import 'plan_card.dart';
 
-/// 右栏「会议桌」：跟踪面板、双轨时间对齐纪要、产物与差异、原生权限审批。
+/// 右栏「协作面板」：任务、纪要、产物与差异、权限审批。
 class ContextPanel extends StatelessWidget {
   const ContextPanel({super.key, required this.room, this.framed = true, this.onClose, this.onJump});
 
@@ -40,7 +40,7 @@ class ContextPanel extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(16, framed ? 14 : 4, 10, 10),
           child: Row(
             children: [
-              Text('会议桌', style: context.textStyles.titleMedium),
+              Text('协作面板', style: context.textStyles.titleMedium),
               const SizedBox(width: 8),
               ListenableBuilder(
                 listenable: room,
@@ -127,7 +127,7 @@ class ContextPanel extends StatelessWidget {
                 ),
               ),
               child: KeyedSubtree(
-                key: ValueKey(tab),
+                key: ValueKey((room.roomId, tab)),
                 child: switch (tab) {
                   ContextTab.board => BoardTab(room: room, onJump: onJump ?? room.jumpTo),
                   ContextTab.minutes => MinutesTab(room: room, onJump: onJump ?? room.jumpTo),
@@ -686,6 +686,7 @@ class _ArtifactReviewSectionState extends State<_ArtifactReviewSection> {
   }
 
   Future<void> _loadComments() async {
+    if (!mounted) return;
     setState(() => _loading = true);
     try {
       final list = await widget.room.backend.listArtifactComments(widget.room.roomId, widget.artifact.id);
@@ -717,9 +718,10 @@ class _ArtifactReviewSectionState extends State<_ArtifactReviewSection> {
           suggestion: _suggestionCtrl.text.trim().isEmpty ? null : _suggestionCtrl.text.trim(),
         ),
       );
+      if (!mounted) return;
       _bodyCtrl.clear();
       _suggestionCtrl.clear();
-      if (mounted) setState(() => _composing = false);
+      setState(() => _composing = false);
       await _loadComments();
     } on Object catch (e) {
       if (mounted) {

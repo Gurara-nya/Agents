@@ -2,15 +2,15 @@
 
 在同一张圆桌上，让多个 AI 成员（OpenAI `codex app-server`、Google `agy acp` 以及手动登记的其他 ACP 运行时）讨论、引用消息、分工接力、提交补丁，并接受原生权限审批。**指挥者**把你的一段话编成工作安排，按依赖派单、跟进、核对证据；权限边界由宿主把守。
 
-当前版本：宿主 **AgentsHost 0.9.0**（Windows x64，API v1）· 桌面客户端 **0.6.0**（Windows x64）。
+当前版本：主机 **AgentsHost 0.10.0**（Windows x64，API v1）· 桌面客户端 **0.7.0**（Windows x64）。
 
 ## 安装
 
-1. 将 `agents-host-0.9.0-windows-x64.msi` 发给使用者。在 Windows x64 上双击即可为当前用户安装，包内自带 Python 和服务依赖。
-2. 保留默认端口 **18820**，或填写一个空闲端口。按需勾选登录自启动，完成时选择「现在启动后端并检查连接」。
-3. 在任务栏通知区域右键 **AgentsHost → 获取配对码**。完整解压 `agents-client-0.6.0-windows-x64.zip`，运行 `agents_client.exe`，填入向导显示的地址（默认为 `http://127.0.0.1:18820`）及六位码。
+1. 将 `agents-host-0.10.0-windows-x64.msi` 发给使用者。在 Windows x64 上双击即可为当前用户安装，包内自带运行环境。
+2. 端口一般保持默认 **18820**。建议勾选「每次登录 Windows 时自动启动主机」，完成时勾选「现在启动主机并检查连接」。
+3. 完整解压 `agents-client-0.7.0-windows-x64.zip`，运行 `agents_client.exe`。右键任务栏右下角的 **AgentsHost 图标 → 获取配对码**，把 6 位配对码和向导显示的主机地址（默认 `http://127.0.0.1:18820`）填进客户端。
 
-每台电脑运行自己的宿主。要调用模型，请用该 Windows 用户安装并登录对应厂商的 CLI。开始菜单的 **AgentsHost → 环境诊断** 可以检查服务和 CLI 路径。升级、批量部署和发布方法见[后端安装说明](server/README.md#安装与部署)。
+每台电脑运行自己的主机。要让某家的 AI 成员回答，请用该 Windows 用户安装并登录那家的工具。成员不回答时，打开开始菜单的 **AgentsHost → 环境诊断** 查看原因。升级、批量部署和发布方法见[后端安装说明](server/README.md#安装与部署)。
 
 ## 文档
 
@@ -107,6 +107,6 @@ agents --demo
 本地构建的产物都放在 `dist/`（Ubuntu 脚本放在 `client/dist/`）。例如按当前版本打标签：
 
 ```bash
-git tag host-v0.9.0
-git push origin host-v0.9.0
+git tag host-v0.10.0
+git push origin host-v0.10.0
 ```

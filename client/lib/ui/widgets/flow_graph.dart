@@ -2296,6 +2296,7 @@ class RenderFlowGraph extends RenderBox
     final shifted = rect.shift(origin);
     canvas.drawRRect(RRect.fromRectAndRadius(shifted, const Radius.circular(5)), Paint()..color = _labelBackground);
     tp.paint(canvas, shifted.topLeft + const Offset(padH, padV));
+    tp.dispose();
   }
 
   void _paintLabel(Canvas canvas, Offset at, FlowEdge e, List<Rect> placed) {
@@ -2330,6 +2331,7 @@ class RenderFlowGraph extends RenderBox
         ..color = (e.color ?? _edgeColor).withValues(alpha: 0.38),
     );
     tp.paint(canvas, Offset(rect.left + 7, rect.top + 3));
+    tp.dispose();
   }
 
   @override

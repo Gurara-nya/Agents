@@ -188,6 +188,16 @@ class _ApprovalCardState extends State<ApprovalCard> {
       };
 
   @override
+  void didUpdateWidget(covariant ApprovalCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.approval.id != widget.approval.id) {
+      _busy = null;
+      _editingPrefix = false;
+      _prefixCtrl.text = _defaultPrefix(widget.approval).join(' ');
+    }
+  }
+
+  @override
   void dispose() {
     _prefixCtrl.dispose();
     super.dispose();
@@ -205,8 +215,9 @@ class _ApprovalCardState extends State<ApprovalCard> {
     } on Object catch (e) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('提交失败：$e')));
-        setState(() => _busy = null);
       }
+    } finally {
+      if (mounted) setState(() => _busy = null);
     }
   }
 
@@ -278,18 +289,24 @@ class _ApprovalCardState extends State<ApprovalCard> {
             const SizedBox(height: 8),
             Row(
               children: [
-                Pressable(
-                  onTap: () => setState(() => _editingPrefix = !_editingPrefix),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.tune_rounded, size: 13, color: c.accent),
-                      const SizedBox(width: 4),
-                      Text(
-                        _editingPrefix ? '收起自定义前缀' : '自定义允许前缀：${_prefixCtrl.text}',
-                        style: monoStyle(context, size: 11, color: c.accent),
-                      ),
-                    ],
+                Flexible(
+                  child: Pressable(
+                    onTap: () => setState(() => _editingPrefix = !_editingPrefix),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.tune_rounded, size: 13, color: c.accent),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            _editingPrefix ? '收起自定义前缀' : '自定义允许前缀：${_prefixCtrl.text}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: monoStyle(context, size: 11, color: c.accent),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -387,39 +404,55 @@ class _BatchApprovalBarState extends State<BatchApprovalBar> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: c.accent.withValues(alpha: 0.35)),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.playlist_add_check_rounded, size: 16, color: c.accent),
-                  const SizedBox(width: 6),
-                  Text(
-                    '${app.nameOf(batch.first.memberId)} · ${batch.first.detail.trim().split(RegExp(r'\s+')).take(2).join(' ')} (${batch.length} 项)',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      minimumSize: const Size(0, 26),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.playlist_add_check_rounded, size: 16, color: c.accent),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '${app.nameOf(batch.first.memberId)} · ${batch.first.detail.trim().split(RegExp(r'\s+')).take(2).join(' ')} (${batch.length} 项)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text),
+                      ),
                     ),
-                    onPressed: _busy
-                        ? null
-                        : () async {
-                            setState(() => _busy = true);
-                            try {
-                              for (final a in batch) {
-                                final opt = a.options.where((o) => o.kind == PermissionKind.allowOnce).firstOrNull;
-                                if (opt != null) await app.resolveApproval(a, opt.id);
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        minimumSize: const Size(0, 26),
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              final messenger = ScaffoldMessenger.maybeOf(context);
+                              setState(() => _busy = true);
+                              var failed = 0;
+                              try {
+                                for (final a in batch) {
+                                  final opt = a.options.where((o) => o.kind == PermissionKind.allowOnce).firstOrNull;
+                                  if (opt == null) continue;
+                                  try {
+                                    await app.resolveApproval(a, opt.id);
+                                  } on Object {
+                                    failed++;
+                                  }
+                                }
+                                if (failed > 0 && mounted) {
+                                  messenger?.showSnackBar(
+                                    SnackBar(content: Text('批量放行完成，其中 $failed 项失败或已过期')),
+                                  );
+                                }
+                              } finally {
+                                if (mounted) setState(() => _busy = false);
                               }
-                            } finally {
-                              if (mounted) setState(() => _busy = false);
-                            }
-                          },
-                    child: const Text('一键全部允许', style: TextStyle(fontSize: 11.5)),
-                  ),
-                ],
-              ),
+                            },
+                      child: const Text('一键全部允许', style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ],
+                ),
             ),
         ],
       ),

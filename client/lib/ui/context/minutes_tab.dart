@@ -55,9 +55,14 @@ class _MinutesTabState extends State<MinutesTab> {
         kind: _kind,
         triggerScribe: _syncScribe,
       );
+      if (!mounted) return;
       _title.clear();
       _bullets.clear();
-      if (mounted) setState(() => _composing = false);
+      setState(() => _composing = false);
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('保存纪要失败：$e')));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -106,8 +111,20 @@ class _MinutesTabState extends State<MinutesTab> {
                 children: [
                   if (scribe.error != null) ListTile(
                     title: Text('纪要待补 · ${scribe.pending} 项'),
-                    subtitle: Text(scribe.error!,maxLines:2,overflow:TextOverflow.ellipsis),
-                    trailing: TextButton(onPressed:()=>app.remote?.request('POST','rooms/${widget.room.roomId}/scribe/retry'),child:const Text('重试')),
+                    subtitle: Text(scribe.error!, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    trailing: TextButton(
+                      onPressed: () {
+                        final r = app.remote;
+                        if (r == null) return;
+                        final messenger = ScaffoldMessenger.maybeOf(context);
+                        r.request('POST', 'rooms/${widget.room.roomId}/scribe/retry').then((_) {}, onError: (Object e) {
+                          if (mounted) {
+                            messenger?.showSnackBar(SnackBar(content: Text('重试失败：$e')));
+                          }
+                        });
+                      },
+                      child: const Text('重试'),
+                    ),
                   ),
                   Row(
                     children: [

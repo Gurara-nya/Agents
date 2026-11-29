@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/motion.dart';
@@ -9,7 +11,7 @@ import '../../state/room_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 
-/// 接力状态条：谁拿着接力棒、交接进度，以及暂停 / 继续 / 停止 / 取消当前回合。
+/// 接力 / 讨论状态条：谁在发言（讨论协议下是本阶段的全体发言人）、进度，以及暂停 / 继续 / 停止 / 取消当前回合。
 class RelayBar extends StatelessWidget {
   const RelayBar({super.key, required this.room, required this.compact});
   final RoomController room;
@@ -64,110 +66,210 @@ class _Strip extends StatelessWidget {
       _ => c.accent,
     };
 
+    final debate = task.debate;
+    final label = task.mode == 'discuss' ? '讨论' : '接力';
+
+    String debateTitle(DebateState d) {
+      final speakers = d.phaseMembers.map(app.nameOf).join('、');
+      final advocate = d.advocate == null ? '' : '（反方：${app.nameOf(d.advocate!)}）';
+      return switch (task.status) {
+        RelayStatus.running => '讨论进行中 · ${d.stageLabel} · $speakers$advocate',
+        RelayStatus.paused => '已暂停 · ${d.stageLabel}的发言结束后停下',
+        RelayStatus.awaitingUser => !d.finished
+            ? '讨论停在${d.stageLabel} · 需要你决定是否继续'
+            : (d.verdict == null || d.verdict!.needsUser)
+                ? '讨论结束 · 等你裁决${d.escalated > 0 ? '（${d.escalated} 条争点交给你）' : ''}'
+                : '讨论结束 · ${app.nameOf(d.verdict!.by ?? d.moderator)} 已裁决',
+        _ => task.status.label,
+      };
+    }
+
     Widget title(Member? m) {
       final name = holder == null ? '' : app.nameOf(holder);
       return Text(
-        switch (task.status) {
-          RelayStatus.running => '接力进行中 · $name ${m?.status.label ?? ''}',
-          RelayStatus.paused => '已暂停后续投递 · $name 完成当前一轮后停下',
-          RelayStatus.awaitingUser => '接力已回到你 · 审阅后可继续发言或结束任务',
-          _ => task.status.label,
-        },
+        debate != null
+            ? debateTitle(debate)
+            : switch (task.status) {
+                RelayStatus.running => '$label进行中 · $name ${m?.status.label ?? ''}',
+                RelayStatus.paused => '已暂停 · $name 说完这一轮就停下',
+                RelayStatus.awaitingUser => '$label结束，轮到你了 · 可以继续提问，或点「完成」收尾',
+                _ => task.status.label,
+              },
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text),
       );
     }
 
-    final busy = holderMember?.value.status.isActive ?? false;
-    final actions = <Widget>[
-      if (task.status == RelayStatus.running && busy && holder != null)
-        _ActionButton(
-          icon: Icons.cancel_outlined,
-          label: '取消当前回合',
-          compact: compact,
-          onTap: () => app.cancelTurn(holder),
-        ),
-      if (task.status == RelayStatus.running)
-        _ActionButton(
-          icon: Icons.pause_rounded,
-          label: '暂停后续投递',
-          compact: compact,
-          onTap: () => room.relay(RelayCommand.pause),
-        ),
-      if (task.status == RelayStatus.paused)
-        _ActionButton(
-          icon: Icons.play_arrow_rounded,
-          label: '继续',
-          compact: compact,
-          primary: true,
-          onTap: () => room.relay(RelayCommand.resume),
-        ),
-      _ActionButton(
-        icon: task.status == RelayStatus.awaitingUser ? Icons.task_alt_rounded : Icons.stop_rounded,
-        label: task.status == RelayStatus.awaitingUser ? '结束任务' : '停止',
-        compact: compact,
-        danger: task.status != RelayStatus.awaitingUser,
-        onTap: () => room.relay(RelayCommand.stop),
-      ),
-    ];
+    void runAction(Future<void> Function() fn) {
+      unawaited(fn().catchError((Object e) {
+        if (context.mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('操作失败：$e')));
+        }
+      }));
+    }
 
-    // 嵌在输入区顶部的一行：不再单独占一块浮动面板。
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.divider))),
-      child: Row(
-        children: [
-          if (holder != null)
-            ValueListenableBuilder<Member>(
-              valueListenable: holderMember ?? ValueNotifier(_placeholder(holder)),
-              builder: (context, m, _) => MemberAvatar(memberId: holder, size: 24, status: holder == userId ? null : m.status),
-            ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (holderMember != null)
-                  ValueListenableBuilder<Member>(valueListenable: holderMember, builder: (context, m, _) => title(m))
-                else
-                  title(null),
-                const SizedBox(height: 5),
-                Row(
+    List<Widget> buildActions(Member? m) {
+      final busy = m?.status.isActive ?? false;
+      return [
+        if (task.status == RelayStatus.running && busy && holder != null)
+          _ActionButton(
+            icon: Icons.cancel_outlined,
+            label: '停止当前回复',
+            compact: compact,
+            onTap: () => runAction(() => app.cancelTurn(holder)),
+          ),
+        if (task.status == RelayStatus.running)
+          _ActionButton(
+            icon: Icons.pause_rounded,
+            label: '暂停',
+            compact: compact,
+            onTap: () => runAction(() => room.relay(RelayCommand.pause)),
+          ),
+        if (task.status == RelayStatus.paused)
+          _ActionButton(
+            icon: Icons.play_arrow_rounded,
+            label: '继续',
+            compact: compact,
+            primary: true,
+            onTap: () => runAction(() => room.relay(RelayCommand.resume)),
+          ),
+        _ActionButton(
+          icon: task.status == RelayStatus.awaitingUser ? Icons.task_alt_rounded : Icons.stop_rounded,
+          label: task.status == RelayStatus.awaitingUser ? '完成' : '停止',
+          compact: compact,
+          danger: task.status != RelayStatus.awaitingUser,
+          onTap: () => runAction(() => room.relay(RelayCommand.stop)),
+        ),
+      ];
+    }
+
+    final double progress = debate != null
+        ? (debate.maxTurns == 0 ? 0 : debate.usedTurns / debate.maxTurns)
+        : (task.handoffLimit == 0 ? 0 : task.handoffs / task.handoffLimit);
+
+    Widget content(Member? m) => Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.divider))),
+          child: Row(
+            children: [
+              if (debate != null && holder == null && debate.phaseMembers.isNotEmpty && !debate.finished)
+                _AvatarStack(ids: debate.phaseMembers)
+              else if (holder != null)
+                MemberAvatar(memberId: holder, size: 24, status: holder == userId ? null : m?.status),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: TweenAnimationBuilder<double>(
-                          tween: Tween(end: task.handoffLimit == 0 ? 0 : task.handoffs / task.handoffLimit),
-                          duration: Motion.slow,
-                          curve: Motion.emphasized,
-                          builder: (context, v, _) => LinearProgressIndicator(
-                            value: v.clamp(0.0, 1.0),
-                            minHeight: 3,
-                            backgroundColor: c.divider,
-                            valueColor: AlwaysStoppedAnimation(tone),
+                    title(m),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(3),
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween(end: progress),
+                              duration: Motion.slow,
+                              curve: Motion.emphasized,
+                              builder: (context, v, _) => LinearProgressIndicator(
+                                value: v.clamp(0.0, 1.0),
+                                minHeight: 3,
+                                backgroundColor: c.divider,
+                                valueColor: AlwaysStoppedAnimation(tone),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        if (debate != null && debate.issues.isNotEmpty) ...[
+                          _IssueCount(debate: debate),
+                          const SizedBox(width: 10),
+                        ],
+                        Text(
+                          debate != null
+                              ? '回合 ${debate.usedTurns}/${debate.maxTurns}'
+                              : '交接 ${task.handoffs}/${task.handoffLimit}',
+                          style: monoStyle(context, size: 11, color: c.textTertiary),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Text('交接 ${task.handoffs}/${task.handoffLimit}', style: monoStyle(context, size: 11, color: c.textTertiary)),
                   ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8),
+              ...buildActions(m),
+            ],
           ),
-          const SizedBox(width: 8),
-          ...actions,
+        );
+
+    // 嵌在输入区顶部的一行：不再单独占一块浮动面板。
+    if (holderMember != null) {
+      return ValueListenableBuilder<Member>(
+        valueListenable: holderMember,
+        builder: (context, m, _) => content(m),
+      );
+    }
+    return content(null);
+  }
+}
+
+/// 本阶段并行发言的成员头像（最多三个，叠放）。
+class _AvatarStack extends StatelessWidget {
+  const _AvatarStack({required this.ids});
+  final List<String> ids;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final shown = ids.take(3).toList();
+    return SizedBox(
+      width: 24 + (shown.length - 1) * 12,
+      height: 24,
+      child: Stack(
+        children: [
+          for (var i = 0; i < shown.length; i++)
+            Positioned(
+              left: i * 12.0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: c.paneSolid, width: 1.5)),
+                child: MemberAvatar(memberId: shown[i], size: 22),
+              ),
+            ),
         ],
       ),
     );
   }
+}
 
-  static Member _placeholder(String id) => Member(id: id, name: id, vendor: Vendor.openai, model: '');
+/// 争点计数：未决 / 阻塞 / 已解决。
+class _IssueCount extends StatelessWidget {
+  const _IssueCount({required this.debate});
+  final DebateState debate;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final open = debate.unresolved.length;
+    final blocking = debate.blockingOpen;
+    return Tooltip(
+      message: '争点 ${debate.issues.length} 条：未决 $open · 阻塞 $blocking · 已解决 ${debate.resolvedCount}',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.bolt_rounded, size: 13, color: blocking > 0 ? c.danger : c.textTertiary),
+          const SizedBox(width: 2),
+          Text(
+            '争点 $open/${debate.issues.length}',
+            style: monoStyle(context, size: 11, color: blocking > 0 ? c.danger : c.textTertiary),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _ActionButton extends StatelessWidget {

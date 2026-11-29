@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart';
 
 import 'collab_models.dart';
+import 'debate_models.dart';
 import 'orchestrator_models.dart';
 
 export 'collab_models.dart';
+export 'debate_models.dart';
 export 'orchestrator_models.dart';
 
 /// 客户端与主机服务之间的数据模型。
@@ -85,8 +87,13 @@ class Member {
   final String? vendorId;
 
   bool get isCustomAcp => vendorId != null && vendorId!.startsWith('acp:');
-  String get vendorLabel => isCustomAcp ? vendorId! : vendor.label;
-  String get runtimeLabel => isCustomAcp ? 'generic acp' : vendor.runtime;
+  bool get isKnownVendor => vendorId == null || vendorId == 'openai' || vendorId == 'google';
+  String get vendorLabel => !isKnownVendor ? vendorId! : vendor.label;
+  String get shortVendorLabel => !isKnownVendor
+      ? (isCustomAcp ? 'ACP · ${vendorId!.substring(4)}' : vendorId!)
+      : (vendor == Vendor.openai ? 'Codex' : 'Agy');
+  String get runtimeLabel => isCustomAcp ? 'generic acp' : (!isKnownVendor ? vendorId! : vendor.runtime);
+  String get sessionKey => !isKnownVendor ? 'sessionId' : vendor.sessionKey;
 
   /// 实际绑定的型号，例如 gpt-6.2-astra / gemini-4-carbon。
   final String model;
@@ -837,6 +844,7 @@ class Message {
     Object? updatedAt = _keep,
     Object? purpose = _keep,
     Object? systemPurpose = _keep,
+    Json? meta,
   }) =>
       Message(
         id: id,
@@ -854,7 +862,7 @@ class Message {
         artifactIds: artifactIds ?? this.artifactIds,
         deliveries: deliveries ?? this.deliveries,
         deliveryRecords: deliveryRecords ?? this.deliveryRecords,
-        meta: meta,
+        meta: meta ?? this.meta,
         processRef: identical(processRef, _keep) ? this.processRef : processRef as ProcessRef?,
         attachmentIds: attachmentIds ?? this.attachmentIds,
         roundId: identical(roundId, _keep) ? this.roundId : roundId as String?,
@@ -982,6 +990,8 @@ class TaskInfo {
     this.criteria = const [],
     this.chain = const [],
     this.convergence,
+    this.mode,
+    this.debate,
   });
 
   final String id;
@@ -999,6 +1009,14 @@ class TaskInfo {
   final List<Handoff> chain;
   final DiscussionConvergence? convergence;
 
+  /// relay / discuss / board。
+  final String? mode;
+
+  /// 讨论协议（protocol=debate）的状态；旧宿主或接力式讨论为空。
+  final DebateState? debate;
+
+  bool get isDebate => debate != null;
+
   TaskInfo copyWith({
     int? handoffs,
     RelayStatus? status,
@@ -1006,6 +1024,7 @@ class TaskInfo {
     List<Criterion>? criteria,
     List<Handoff>? chain,
     Object? convergence = _keep,
+    DebateState? debate,
   }) =>
       TaskInfo(
         id: id,
@@ -1020,6 +1039,8 @@ class TaskInfo {
         criteria: criteria ?? this.criteria,
         chain: chain ?? this.chain,
         convergence: identical(convergence, _keep) ? this.convergence : convergence as DiscussionConvergence?,
+        mode: mode,
+        debate: debate ?? this.debate,
       );
 
   factory TaskInfo.fromJson(Json j) => TaskInfo(
@@ -1036,6 +1057,10 @@ class TaskInfo {
         chain: _maps(j['chain']).map(Handoff.fromJson).toList(),
         convergence: j['convergence'] is Map
             ? DiscussionConvergence.fromJson((j['convergence'] as Map).cast<String, Object?>())
+            : null,
+        mode: j['mode'] as String?,
+        debate: j['protocol'] == 'debate' && j['debate'] is Map
+            ? DebateState.fromJson((j['debate'] as Map).cast<String, Object?>())
             : null,
       );
 }
@@ -1703,6 +1728,7 @@ class SendMessageRequest {
     this.attachmentIds = const [],
     this.board,
     this.orchestrate,
+    this.discussion,
   });
 
   final String clientMessageId;
@@ -1723,6 +1749,12 @@ class SendMessageRequest {
   /// mode=orchestrate 时的指挥参数：{runId, templateId, autoStart, observeOnly, worktreeMode}。
   final Json? orchestrate;
 
+  /// mode=discuss 且宿主支持 discussion.debate 时的讨论协议参数；为空则是接力式讨论。
+  final DebateOptions? discussion;
+
+  /// 讨论协议下全体参与者并行立论；接力式只唤醒第一位。
+  List<String> get firstWake => mode.usesBudget && discussion == null ? recipients.take(1).toList() : recipients;
+
   Json toJson() => {
         'clientMessageId': clientMessageId,
         'body': body,
@@ -1733,6 +1765,7 @@ class SendMessageRequest {
         if (mode.usesBudget) 'relay': {'handoffLimit': handoffLimit ?? 6, 'doneWhen': doneWhen},
         if (mode.isBoard && board != null) 'board': board,
         if (mode.isOrchestrate && orchestrate != null) 'orchestrate': orchestrate,
+        if (mode == SendMode.discuss && discussion != null) 'discussion': discussion!.toJson(),
       };
 }
 
@@ -1790,6 +1823,7 @@ class HostCapabilities {
   bool get messageEventsLive => has('messageEvents.live');
   bool get searchBackground => has('search.background');
   bool get discussionSignal => has('discussion.signal');
+  bool get discussionDebate => has('discussion.debate');
   bool get boardExpectedVersion => has('board.expectedVersion');
   bool get boardCollaboration => has('board.collaboration');
   bool get boardAcceptanceGate => has('board.acceptanceGate');
@@ -2706,6 +2740,11 @@ class MemberProfile {
   final String? vendorId;
 
   bool get isCustomAcp => vendorId != null && vendorId!.startsWith('acp:');
+  bool get isKnownVendor => vendorId == null || vendorId == 'openai' || vendorId == 'google';
+  String get vendorLabel => !isKnownVendor ? vendorId! : vendor.label;
+  String get shortVendorLabel => !isKnownVendor
+      ? (isCustomAcp ? 'ACP · ${vendorId!.substring(4)}' : vendorId!)
+      : (vendor == Vendor.openai ? 'Codex' : 'Agy');
 
   /// 默认模型：新会话使用；已有会话保持其绑定模型。
   final String model;
@@ -3220,6 +3259,7 @@ class AgentSettings {
     required this.roomId,
     required this.memberId,
     required this.vendor,
+    this.vendorId,
     this.revision = 1,
     this.etag = '',
     this.requested = const {},
@@ -3235,6 +3275,9 @@ class AgentSettings {
   final String roomId;
   final String memberId;
   final Vendor vendor;
+  final String? vendorId;
+  bool get isCustomAcp => vendorId != null && vendorId!.startsWith('acp:');
+  bool get isKnownVendor => vendorId == null || vendorId == 'openai' || vendorId == 'google';
   final int revision;
   final String etag;
   final Json requested;
@@ -3336,6 +3379,7 @@ class AgentSettings {
         roomId: j['roomId'] as String? ?? '',
         memberId: j['memberId'] as String? ?? '',
         vendor: _enum(Vendor.values, j['vendor'], Vendor.openai),
+        vendorId: j['vendor'] as String?,
         revision: (j['revision'] as num?)?.toInt() ?? 1,
         etag: j['etag'] as String? ?? '',
         requested: (j['requested'] as Map?)?.cast<String, Object?>() ?? const {},

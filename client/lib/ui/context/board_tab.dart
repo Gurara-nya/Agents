@@ -10,6 +10,7 @@ import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import 'debate_panel.dart';
 import 'relay_graph.dart';
 
 /// 会议桌 · 跟踪面板：
@@ -51,9 +52,10 @@ class _BoardTabState extends State<BoardTab> {
         summary: _summary.text.trim(),
         expectedVersion: 0,
       );
+      if (!mounted) return;
       _title.clear();
       _summary.clear();
-      if (mounted) setState(() => _adding = false);
+      setState(() => _adding = false);
     } on Object catch (e) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('保存工作项失败：$e')));
@@ -93,7 +95,7 @@ class _BoardTabState extends State<BoardTab> {
 
             // 2. 会议桌总览与状态脉冲（Swarm Overview 风格）
             _DeskCard(
-              title: '会议桌总览',
+              title: '本桌概况',
               trailing: board == null
                   ? null
                   : Text('v${board.version}', style: monoStyle(context, size: 10.5, color: c.textTertiary)),
@@ -115,24 +117,36 @@ class _BoardTabState extends State<BoardTab> {
                             ),
                             if (task != null) ...[
                               const SizedBox(height: 8),
-                              Row(
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
-                                  Text('主导', style: TextStyle(fontSize: 11, color: c.textTertiary)),
-                                  const SizedBox(width: 5),
-                                  MemberAvatar(memberId: task.ownerId, size: 18, ring: false),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    app.nameOf(task.ownerId),
-                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: c.text),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text('主导', style: TextStyle(fontSize: 11, color: c.textTertiary)),
+                                      const SizedBox(width: 5),
+                                      MemberAvatar(memberId: task.ownerId, size: 18, ring: false),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        app.nameOf(task.ownerId),
+                                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: c.text),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 10),
-                                  Text('参会', style: TextStyle(fontSize: 11, color: c.textTertiary)),
-                                  const SizedBox(width: 5),
-                                  for (final id in task.participantIds)
-                                    Padding(
-                                      padding: const EdgeInsets.only(right: 2),
-                                      child: MemberAvatar(memberId: id, size: 18, ring: false),
-                                    ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text('参会', style: TextStyle(fontSize: 11, color: c.textTertiary)),
+                                      const SizedBox(width: 5),
+                                      for (final id in task.participantIds.take(6))
+                                        Padding(
+                                          padding: const EdgeInsets.only(right: 2),
+                                          child: MemberAvatar(memberId: id, size: 18, ring: false),
+                                        ),
+                                    ],
+                                  ),
                                 ],
                               ),
                             ],
@@ -179,7 +193,7 @@ class _BoardTabState extends State<BoardTab> {
 
             // 3. 跟踪面板卡片流（可原地切换状态、设焦点、新增工作项）
             _DeskCard(
-              title: '跟踪工作项 · ${filtered.length}',
+              title: '工作项 · ${filtered.length}',
               delay: 40,
               trailing: Pressable(
                 onTap: () => setState(() {
@@ -278,8 +292,20 @@ class _BoardTabState extends State<BoardTab> {
               ),
             ),
 
+            // 3.4 圆桌讨论（立论 → 质询 → 答辩 → 裁决）：裁决、各方立场、争点台账
+            if (task != null && task.isDebate)
+              _DeskCard(
+                title: '圆桌讨论',
+                delay: 40,
+                trailing: Text(
+                  '回合 ${task.debate!.usedTurns}/${task.debate!.maxTurns}',
+                  style: monoStyle(context, size: 11, color: c.textTertiary),
+                ),
+                child: DebatePanel(task: task, onJump: widget.onJump),
+              ),
+
             // 3.5 讨论收敛信号（B6 discussion.signal）
-            if (task?.convergence?.hasDetail == true)
+            if (task?.convergence?.hasDetail == true && !(task?.isDebate ?? false))
               _DeskCard(
                 title: '互评收敛信号',
                 delay: 60,
@@ -302,8 +328,8 @@ class _BoardTabState extends State<BoardTab> {
                 ),
               ),
 
-            // 4. 圆桌关系图（交接 / 互评拓扑）
-            if (task != null)
+            // 4. 圆桌关系图（交接 / 互评拓扑；讨论协议的交叉质询画在回合流程里）
+            if (task != null && !task.isDebate)
               _DeskCard(
                 title: '圆桌关系图',
                 delay: 80,
@@ -576,24 +602,31 @@ class _BoardItemRow extends StatelessWidget {
             Text(item.summary, style: TextStyle(fontSize: 11.5, height: 1.45, color: c.textSecondary)),
           ],
           const SizedBox(height: 7),
-          Row(
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (item.claimedBy != null) ...[
-                MemberAvatar(memberId: item.claimedBy!, size: 17, ring: false),
-                const SizedBox(width: 5),
-                Tag('认领：${app.nameOf(item.claimedBy!)}', color: c.info, filled: true),
-                const SizedBox(width: 6),
-              ] else if (item.ownerId != null) ...[
-                MemberAvatar(memberId: item.ownerId!, size: 17, ring: false),
-                const SizedBox(width: 5),
-                Text(app.nameOf(item.ownerId!), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: c.textSecondary)),
-                const SizedBox(width: 8),
-              ],
-              if (focused) ...[
-                Tag('聚焦中', color: c.accent, filled: true),
-                const SizedBox(width: 6),
-              ],
-              if (item.runId != null && item.runId!.isNotEmpty) ...[
+              if (item.claimedBy != null)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    MemberAvatar(memberId: item.claimedBy!, size: 17, ring: false),
+                    const SizedBox(width: 5),
+                    Tag('认领：${app.nameOf(item.claimedBy!)}', color: c.info, filled: true),
+                  ],
+                )
+              else if (item.ownerId != null)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    MemberAvatar(memberId: item.ownerId!, size: 17, ring: false),
+                    const SizedBox(width: 5),
+                    Text(app.nameOf(item.ownerId!), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: c.textSecondary)),
+                  ],
+                ),
+              if (focused) Tag('聚焦中', color: c.accent, filled: true),
+              if (item.runId != null && item.runId!.isNotEmpty)
                 Pressable(
                   onTap: () => app.openOrchestratorConsole(runId: item.runId),
                   tooltip: '跳转到指挥台查看该任务所属编排 Run',
@@ -617,9 +650,6 @@ class _BoardItemRow extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-              ],
-              const Spacer(),
               Text(
                 '${app.nameOf(item.updatedBy)} · v${item.version} · ${clockLabel(item.updatedAt)}',
                 style: TextStyle(fontSize: 10.5, color: c.textTertiary),
@@ -783,7 +813,7 @@ class _NewItemComposer extends StatelessWidget {
               builder: (context, _, _) => Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(9)),
-                child: Text(saving ? '保存中…' : '摆上会议桌', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: Colors.white)),
+                child: Text(saving ? '保存中…' : '添加', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: Colors.white)),
               ),
             ),
           ),

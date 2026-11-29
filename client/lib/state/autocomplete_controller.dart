@@ -103,12 +103,14 @@ class AutocompleteController extends ChangeNotifier {
       if (_disposed || !identical(_backend, b)) return;
       lastError = '$e';
     } finally {
-      if (!_disposed) {
+      if (!_disposed && identical(_backend, b)) {
         loadingConfig = false;
         notifyListeners();
       }
     }
   }
+
+  int _styleSeq = 0;
 
   Future<void> refreshStats() async {
     final b = _backend;
@@ -123,7 +125,7 @@ class AutocompleteController extends ChangeNotifier {
     }
   }
 
-  Future<AutocompleteSettings> saveSettings(Json patch, {bool useEtag = true}) async {
+  Future<AutocompleteSettings> saveSettings(Json patch, {bool useEtag = true, int? styleSeq}) async {
     final b = _backend;
     if (b == null) throw const BackendException('尚未连接到主机');
     final updated = await b.updateAutocompleteSettings(
@@ -131,8 +133,9 @@ class AutocompleteController extends ChangeNotifier {
       ifMatch: useEtag && settings.etag.isNotEmpty ? settings.etag : null,
     );
     if (_disposed || !identical(_backend, b)) return updated;
+    if (styleSeq != null && styleSeq != _styleSeq) return updated;
     settings = updated;
-    _sessionStyle = null;
+    if (styleSeq == null || styleSeq == _styleSeq) _sessionStyle = null;
     if (!updated.enabled) clearSuggestion();
     lastError = '';
     notifyListeners();
@@ -153,19 +156,22 @@ class AutocompleteController extends ChangeNotifier {
 
   Future<void> resetStats() async {
     final b = _backend;
-    if (b == null || !supported) return;
-    stats = await b.resetAutocompleteStats();
-    if (!_disposed) notifyListeners();
+    if (b == null || !supported || _disposed) return;
+    final next = await b.resetAutocompleteStats();
+    if (_disposed || !identical(_backend, b)) return;
+    stats = next;
+    notifyListeners();
   }
 
   /// 快速切换补全风格（Alt+M），立即生效并异步同步到后端。
   Future<AutocompleteStyle> cycleStyle() async {
     final next = activeStyle.next;
+    final seq = ++_styleSeq;
     _sessionStyle = next;
     clearSuggestion();
     if (!_disposed) notifyListeners();
     if (_backend != null && supported) {
-      unawaited(saveSettings({'style': next.wire}, useEtag: false).then((_) {}, onError: (Object _) {}));
+      unawaited(saveSettings({'style': next.wire}, useEtag: false, styleSeq: seq).then((_) {}, onError: (Object _) {}));
     }
     return next;
   }
@@ -256,6 +262,7 @@ class AutocompleteController extends ChangeNotifier {
         forceFresh: true,
       ));
     } else {
+      predicting = false;
       notifyListeners();
       _debounce = Timer(delay, () {
         unawaited(_runPredict(

@@ -128,9 +128,13 @@ class OverviewTab extends StatelessWidget {
                   const Spacer(),
                   Tag(
                     m.status.label,
-                    color: m.status.isActive
-                        ? c.accent
-                        : (m.status == MemberStatus.awaitingApproval ? c.warning : c.success),
+                    color: switch (m.status) {
+                      MemberStatus.error => c.danger,
+                      MemberStatus.awaitingApproval => c.warning,
+                      MemberStatus.offline => c.textTertiary,
+                      MemberStatus.idle => c.success,
+                      _ => c.accent,
+                    },
                     filled: true,
                   ),
                 ],
@@ -213,7 +217,7 @@ class OverviewTab extends StatelessWidget {
         if (session != null) ...[
           const SizedBox(height: 10),
           SheetRow(
-            label: m.vendor.sessionKey,
+            label: m.sessionKey,
             icon: Icons.fingerprint_rounded,
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -380,7 +384,7 @@ class OverviewTab extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('圆桌指挥者', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.text)),
-                        Text('系统席位 · 统筹安排、派单跟进与验收', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+                        Text('系统成员 · 负责分工、跟进与验收', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
                       ],
                     ),
                   ),
@@ -442,7 +446,7 @@ class OverviewTab extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('轻量书记员', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.text)),
-                        Text('系统席位 · 自动记录双轨时间对齐纪要', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+                        Text('系统成员 · 自动记录会议纪要', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
                       ],
                     ),
                   ),

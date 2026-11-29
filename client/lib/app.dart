@@ -52,6 +52,7 @@ class _AgentsAppState extends State<AgentsApp> {
     _settings.themeMode = widget.themeMode;
     _settings.chatLayout = widget.layout;
     if (widget.demo) {
+      _app.trySavedDeviceAtStartup = false;
       WidgetsBinding.instance.addPostFrameCallback((_) => _startDemo());
     }
   }

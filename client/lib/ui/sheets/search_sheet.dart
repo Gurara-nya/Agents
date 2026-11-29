@@ -70,6 +70,7 @@ class _RoomSearchBodyState extends State<_RoomSearchBody> {
     _debounce?.cancel();
     final q = _query.text.trim();
     if (q.isEmpty) {
+      ++_seq;
       setState(() {
         _loading = false;
         _error = null;
@@ -114,14 +115,17 @@ class _RoomSearchBodyState extends State<_RoomSearchBody> {
 
   Future<void> _openHit(SearchHit hit) async {
     final nav = Navigator.of(context);
+    final rootCtx = nav.context;
     nav.maybePop();
-    final mid = hit.messageId ?? hit.turnKey;
-    if (mid == null || mid.isEmpty) return;
-    await widget.room.jumpTo(mid);
-    if (hit.scope == 'process' && hit.turnKey != null && mounted) {
-      final msgNotifier = widget.room.byId(mid);
+    final resolvedId = hit.messageId ??
+        (hit.turnKey != null ? widget.room.byTurnKey(hit.turnKey!)?.value.id : null) ??
+        hit.turnKey;
+    if (resolvedId == null || resolvedId.isEmpty) return;
+    await widget.room.jumpTo(resolvedId);
+    if (hit.scope == 'process' && hit.turnKey != null && rootCtx.mounted) {
+      final msgNotifier = widget.room.byId(resolvedId) ?? widget.room.byTurnKey(hit.turnKey!);
       if (msgNotifier != null) {
-        openTurnDetail(context, room: widget.room, message: msgNotifier);
+        openTurnDetail(rootCtx, room: widget.room, message: msgNotifier);
       }
     }
   }
@@ -356,7 +360,7 @@ class _SearchHitTile extends StatelessWidget {
     final spans = <TextSpan>[];
     var cursor = 0;
     for (final (rawStart, rawEnd) in sorted) {
-      final s = rawStart.clamp(0, text.length);
+      final s = rawStart.clamp(cursor, text.length);
       final e = rawEnd.clamp(s, text.length);
       if (s > cursor) spans.add(TextSpan(text: text.substring(cursor, s)));
       if (e > s) {

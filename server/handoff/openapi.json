@@ -3116,6 +3116,353 @@
         ],
         "type": "object"
       },
+      "DebateState": {
+        "properties": {
+          "advocate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blind": {
+            "type": "boolean"
+          },
+          "depth": {
+            "type": "integer"
+          },
+          "devilsAdvocate": {
+            "enum": [
+              "auto",
+              "off"
+            ],
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": "string"
+          },
+          "history": {
+            "items": {
+              "properties": {
+                "confidence": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "member": {
+                  "type": "string"
+                },
+                "messageId": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "round": {
+                  "type": "integer"
+                },
+                "stance": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "issues": {
+            "items": {
+              "properties": {
+                "answer": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "evidence": {
+                          "type": "string"
+                        },
+                        "explanation": {
+                          "type": "string"
+                        },
+                        "messageId": {
+                          "type": "string"
+                        },
+                        "outcome": {
+                          "enum": [
+                            "concede",
+                            "defend",
+                            "refine"
+                          ],
+                          "type": "string"
+                        },
+                        "round": {
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "challengeMessageId": {
+                  "type": "string"
+                },
+                "claim": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "messageIds": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "objection": {
+                  "type": "string"
+                },
+                "raisedBy": {
+                  "type": "string"
+                },
+                "reraised": {
+                  "type": "integer"
+                },
+                "round": {
+                  "type": "integer"
+                },
+                "severity": {
+                  "enum": [
+                    "blocking",
+                    "major",
+                    "minor"
+                  ],
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "open",
+                    "conceded",
+                    "defended",
+                    "refined",
+                    "resolved",
+                    "escalated"
+                  ],
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "raisedBy",
+                "target",
+                "objection",
+                "severity",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "maxTurns": {
+            "type": "integer"
+          },
+          "moderator": {
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "position",
+              "challenge",
+              "rebuttal",
+              "verdict",
+              "done"
+            ],
+            "type": "string"
+          },
+          "phaseMembers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "phaseSource": {
+            "type": "string"
+          },
+          "positions": {
+            "additionalProperties": {
+              "properties": {
+                "arguments": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "assumptions": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "at": {
+                  "type": "string"
+                },
+                "confidence": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "inferred": {
+                  "type": "boolean"
+                },
+                "messageId": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "round": {
+                  "type": "integer"
+                },
+                "stance": {
+                  "type": "string"
+                },
+                "wouldChangeMind": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "stance",
+                "messageId"
+              ],
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "ready": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
+          "round": {
+            "type": "integer"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "turns": {
+            "additionalProperties": {
+              "properties": {
+                "member": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "round": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "usedTurns": {
+            "type": "integer"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "by": {
+                    "type": "string"
+                  },
+                  "confidence": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "consensus": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "dissent": {
+                    "items": {
+                      "properties": {
+                        "argument": {
+                          "type": "string"
+                        },
+                        "member": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "member",
+                        "argument"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "inferred": {
+                    "type": "boolean"
+                  },
+                  "messageId": {
+                    "type": "string"
+                  },
+                  "needsUser": {
+                    "type": "boolean"
+                  },
+                  "openQuestions": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rationale": {
+                    "type": "string"
+                  },
+                  "recommendation": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "recommendation"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "depth",
+          "moderator",
+          "phase",
+          "round",
+          "positions",
+          "issues"
+        ],
+        "type": "object"
+      },
       "DesktopSeat": {
         "properties": {
           "checkedAt": {
@@ -11194,6 +11541,47 @@
           "clientMessageId": {
             "type": "string"
           },
+          "discussion": {
+            "properties": {
+              "blind": {
+                "type": "boolean"
+              },
+              "depth": {
+                "anyOf": [
+                  {
+                    "maximum": 6,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "enum": [
+                      "quick",
+                      "standard",
+                      "deep"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              "devilsAdvocate": {
+                "enum": [
+                  "auto",
+                  "off"
+                ],
+                "type": "string"
+              },
+              "moderator": {
+                "type": "string"
+              },
+              "protocol": {
+                "enum": [
+                  "debate"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
           "mode": {
             "enum": [
               "group",
@@ -11592,6 +11980,9 @@
             },
             "type": "array"
           },
+          "debate": {
+            "$ref": "#/components/schemas/DebateState"
+          },
           "goal": {
             "type": "string"
           },
@@ -11621,6 +12012,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "protocol": {
+            "enum": [
+              "debate"
+            ],
+            "type": "string"
           },
           "roomId": {
             "type": "string"
@@ -12522,7 +12919,7 @@
   "info": {
     "description": "API v1，路径均在 Windows 宿主上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
     "title": "AgentsHost Windows Local API",
-    "version": "0.9.0"
+    "version": "0.10.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -32533,7 +32930,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Publish a public message and address the selected roundtable members.",
+      "description": "Address other roundtable members in the middle of your turn (it wakes them). Your final reply is already published to the table as your public statement, so do not repeat it here.",
       "inputSchema": {
         "properties": {
           "body": {
@@ -32722,6 +33119,211 @@
         "type": "object"
       },
       "name": "discussion_signal"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Debate turns only: record your current stance (position phase, or an update after a challenge or rebuttal). The host keeps the latest stance and confidence of every participant.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "type": "array"
+          },
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "type": "array"
+          },
+          "confidence": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "readyToConverge": {
+            "type": "boolean"
+          },
+          "stance": {
+            "type": "string"
+          },
+          "wouldChangeMind": {
+            "description": "What evidence would change your mind.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stance"
+        ],
+        "type": "object"
+      },
+      "name": "debate_position"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Debate challenge phase only: challenge one specific claim of another participant (at most 3 per turn) and get an issue id back. Pass issueId to press an issue you raised earlier that its target defended or refined.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "target",
+              "claim"
+            ]
+          },
+          {
+            "required": [
+              "issueId"
+            ]
+          }
+        ],
+        "properties": {
+          "claim": {
+            "description": "The claim being challenged, quoted or restated precisely.",
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "issueId": {
+            "type": "string"
+          },
+          "objection": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "blocking",
+              "major",
+              "minor"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "description": "Member id of the participant being challenged.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "objection"
+        ],
+        "type": "object"
+      },
+      "name": "debate_challenge"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Debate rebuttal phase only: answer one open issue aimed at you. Concede, defend (with a new argument or evidence) or refine your stance.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "issueId": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "concede",
+              "defend",
+              "refine"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "issueId",
+          "outcome",
+          "explanation"
+        ],
+        "type": "object"
+      },
+      "name": "debate_answer"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Debate moderator only, verdict phase: submit the recommendation, consensus, remaining dissent with the strongest argument of each side, open questions and whether the user must decide.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "consensus": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "type": "array"
+          },
+          "dissent": {
+            "items": {
+              "properties": {
+                "argument": {
+                  "type": "string"
+                },
+                "member": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "member",
+                "argument"
+              ],
+              "type": "object"
+            },
+            "maxItems": 12,
+            "type": "array"
+          },
+          "needsUser": {
+            "type": "boolean"
+          },
+          "openQuestions": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "type": "array"
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "recommendation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recommendation"
+        ],
+        "type": "object"
+      },
+      "name": "debate_verdict"
     },
     {
       "annotations": {

@@ -31,7 +31,7 @@ def add_wizard(msi, db):
         dlg.line("BottomLine", 0, 188, 390, 1)
         return dlg
 
-    options = page("OptionsDlg", "配置本机后端", "Port", "Apply", "Cancel")
+    options = page("OptionsDlg", "安装 AgentsHost 主机", "Port", "Apply", "Cancel")
     options.text(
         "Intro",
         18,
@@ -39,11 +39,11 @@ def add_wizard(msi, db):
         354,
         24,
         3,
-        "为当前 Windows 用户安装 AgentsHost [ProductVersion]。客户端和宿主在这台电脑上连接。",
+        "为当前 Windows 用户安装 AgentsHost [ProductVersion]。它是 Agents 客户端要连接的本机主机，负责调度各位 AI 成员。",
     )
-    options.text("PortLabel", 18, 81, 80, 13, 3, "本机连接端口")
+    options.text("PortLabel", 18, 81, 80, 13, 3, "连接端口")
     options.control("Port", "Edit", 103, 77, 60, 18, 3, "HOSTPORT", "{5}", "Login", None)
-    options.text("Address", 174, 81, 194, 16, 3, "1–65535，默认 18820")
+    options.text("Address", 174, 81, 194, 16, 3, "一般保持 18820，被占用时再换")
     options.checkbox(
         "Login",
         18,
@@ -52,7 +52,7 @@ def add_wizard(msi, db):
         18,
         3,
         "LoginChoice",
-        "每次登录 Windows 时自动启动后端",
+        "每次登录 Windows 时自动启动主机（推荐）",
         "Apply",
     )
     options.text("Location", 18, 129, 354, 14, 3, "程序目录  [INSTALLFOLDER]")
@@ -94,7 +94,7 @@ def add_wizard(msi, db):
         354,
         44,
         3,
-        "如果列表中出现 AgentsHost，请等待当前任务完成，从通知区域选择「停止宿主」，然后重试。",
+        "如果列表里有 AgentsHost：等成员的回复结束，右键任务栏右下角的 AgentsHost 图标，选「停止主机」，再点「重试」。",
     )
     busy.control("List", "ListBox", 18, 98, 354, 78, 3, "FileInUseProcess", None, None, None)
     busy.pushbutton("Retry", 246, 197, 58, 18, 3, "重试", "Cancel").event("EndDialog", "Retry")
@@ -125,7 +125,7 @@ def add_wizard(msi, db):
     ):
         error.pushbutton(button, 135, 102, 62, 18, 3, label, None).event("EndDialog", "Error" + value)
 
-    progress = page("ProgressDlg", "正在更新本机安装", "Cancel", "Cancel", "Cancel", modal=False)
+    progress = page("ProgressDlg", "正在安装 AgentsHost", "Cancel", "Cancel", "Cancel", modal=False)
     progress.text("Action", 18, 68, 354, 22, 3, "正在准备文件…").mapping("ActionText", "Text")
     bar = progress.control("Bar", "ProgressBar", 18, 98, 354, 12, 1, None, None, None, None)
     bar.mapping("SetProgress", "Progress")
@@ -140,7 +140,7 @@ def add_wizard(msi, db):
         352,
         40,
         3,
-        "中止后，Windows Installer 会撤销本次尚未完成的安装操作。",
+        "中止后，这次还没完成的安装会被撤销，电脑恢复到安装前的状态。",
     )
     cancel.pushbutton("Back", 233, 197, 68, 18, 3, "继续安装", "Stop").event("EndDialog", "Return")
     cancel.pushbutton("Stop", 310, 197, 62, 18, 3, "中止", "Back").event("EndDialog", "Exit")
@@ -153,9 +153,11 @@ def add_wizard(msi, db):
         354,
         66,
         3,
-        "连接地址  http://127.0.0.1:[HOSTPORT]\n\n"
-        "启动后，在 Windows 通知区域右键 AgentsHost，选择「获取配对码」。"
-        "在客户端填入地址和六位码，配对码五分钟内有效。",
+        "主机地址  http://127.0.0.1:[HOSTPORT]\n\n"
+        "接下来：\n"
+        "1. 打开 Agents 客户端，主机地址填上面这个。\n"
+        "2. 右键任务栏右下角的 AgentsHost 图标，选「获取配对码」。\n"
+        "3. 把 6 位配对码填进客户端（5 分钟内有效）。",
     ).condition("Hide", 'REMOVE~="ALL"')
     done.text(
         "Menu",
@@ -164,7 +166,7 @@ def add_wizard(msi, db):
         354,
         23,
         3,
-        "以后可从开始菜单的 AgentsHost 文件夹启动后端或查看环境诊断。",
+        "以后从开始菜单 → AgentsHost 启动主机；连不上时打开「环境诊断」看原因。",
     ).condition("Hide", 'REMOVE~="ALL"')
     done.checkbox(
         "Launch",
@@ -174,7 +176,7 @@ def add_wizard(msi, db):
         18,
         3,
         "StartWhenDone",
-        "现在启动后端并检查连接",
+        "现在启动主机并检查连接",
         "Finish",
     ).condition("Hide", 'REMOVE~="ALL"')
     removed = done.text(
@@ -192,13 +194,13 @@ def add_wizard(msi, db):
     finish.event("EndDialog", "Return", "1", 2)
 
     for name, title, message in (
-        ("CancelDlg", "操作已取消", "可以随时重新打开安装包。"),
+        ("CancelDlg", "已取消", "没有做任何改动。需要时可以重新打开安装包。"),
         (
             "ErrorDlg",
             "操作未完成",
             (
-                "请先从通知区域停止正在升级的宿主，再重新打开安装包。"
-                "如需详细原因，请使用部署脚本记录 Windows Installer 日志。"
+                "常见原因是旧的主机还在运行：请右键任务栏右下角的 AgentsHost 图标，选「停止主机」，"
+                "再重新打开安装包。想看详细原因，可以用安装包旁边的 Install-AgentsHost.ps1 安装，它会记录完整日志。"
             ),
         ),
     ):
@@ -209,7 +211,7 @@ def add_wizard(msi, db):
         db,
         "ActionText",
         [
-            ("InstallFiles", "正在复制后端和自带的运行环境…", None),
+            ("InstallFiles", "正在复制主机程序和自带的运行环境…", None),
             ("CreateShortcuts", "正在创建开始菜单入口…", None),
             ("WriteRegistryValues", "正在保存本机设置…", None),
             ("RemoveFiles", "正在移除已安装的文件…", None),

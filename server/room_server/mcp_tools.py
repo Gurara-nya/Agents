@@ -83,7 +83,7 @@ TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "send_message",
-        "description": "Publish a public message and address the selected roundtable members.",
+        "description": "Address other roundtable members in the middle of your turn (it wakes them). Your final reply is already published to the table as your public statement, so do not repeat it here.",
         "inputSchema": {
             "type": "object",
             "required": ["to", "body"],
@@ -177,6 +177,98 @@ TOOLS_CATALOG.append(
 next(t for t in TOOLS_CATALOG if t["name"] == "board_upsert_item")["inputSchema"]["properties"][
     "expectedVersion"
 ] = {"type": "integer", "minimum": 0}
+
+# 圆桌讨论协议（立论 → 质询 → 答辩 → 裁决）的结构化工具；只在讨论协议的回合里可用，宿主据此维护争点台账。
+_TEXT = {"type": "string"}
+_TEXTS = {"type": "array", "items": _TEXT, "maxItems": 12}
+_CONFIDENCE = {"type": "number", "minimum": 0, "maximum": 1}
+DEBATE_TOOLS = (
+    {
+        "name": "debate_position",
+        "description": "Debate turns only: record your current stance (position phase, or an update after a "
+        "challenge or rebuttal). The host keeps the latest stance and confidence of every participant.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["stance"],
+            "properties": {
+                "stance": _TEXT,
+                "arguments": _TEXTS,
+                "assumptions": _TEXTS,
+                "confidence": _CONFIDENCE,
+                "wouldChangeMind": {**_TEXT, "description": "What evidence would change your mind."},
+                "readyToConverge": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "debate_challenge",
+        "description": "Debate challenge phase only: challenge one specific claim of another participant "
+        "(at most 3 per turn) and get an issue id back. Pass issueId to press an issue you raised earlier "
+        "that its target defended or refined.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["objection"],
+            "anyOf": [{"required": ["target", "claim"]}, {"required": ["issueId"]}],
+            "properties": {
+                "target": {**_TEXT, "description": "Member id of the participant being challenged."},
+                "claim": {**_TEXT, "description": "The claim being challenged, quoted or restated precisely."},
+                "objection": _TEXT,
+                "evidence": _TEXT,
+                "severity": {"type": "string", "enum": ["blocking", "major", "minor"]},
+                "issueId": _TEXT,
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "debate_answer",
+        "description": "Debate rebuttal phase only: answer one open issue aimed at you. Concede, defend "
+        "(with a new argument or evidence) or refine your stance.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["issueId", "outcome", "explanation"],
+            "properties": {
+                "issueId": _TEXT,
+                "outcome": {"type": "string", "enum": ["concede", "defend", "refine"]},
+                "explanation": _TEXT,
+                "evidence": _TEXT,
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "debate_verdict",
+        "description": "Debate moderator only, verdict phase: submit the recommendation, consensus, remaining "
+        "dissent with the strongest argument of each side, open questions and whether the user must decide.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["recommendation"],
+            "properties": {
+                "recommendation": _TEXT,
+                "rationale": _TEXT,
+                "consensus": _TEXTS,
+                "dissent": {
+                    "type": "array",
+                    "maxItems": 12,
+                    "items": {
+                        "type": "object",
+                        "required": ["member", "argument"],
+                        "properties": {"member": _TEXT, "argument": _TEXT},
+                    },
+                },
+                "openQuestions": _TEXTS,
+                "confidence": _CONFIDENCE,
+                "needsUser": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+    },
+)
+for _tool in DEBATE_TOOLS:
+    _tool["annotations"] = {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False}
+    TOOLS_CATALOG.append(_tool)
+DEBATE_TOOL_NAMES = tuple(t["name"] for t in DEBATE_TOOLS)
 
 
 register_collaboration_tools(TOOLS_CATALOG)
@@ -281,6 +373,7 @@ class McpRouter:
                         "artifact_publish",
                         "send_message",
                         "discussion_signal",
+                        *DEBATE_TOOL_NAMES,
                         "task_create",
                         "task_claim",
                         "task_update",
@@ -378,6 +471,8 @@ class McpRouter:
             return self.scheduler.collab.tool(tool_name, room_id, member_id, args)
         if tool_name == "discussion_signal" and self.scheduler:
             return self.scheduler.discussion_signal(room_id, member_id, args)
+        if tool_name in DEBATE_TOOL_NAMES and self.scheduler:
+            return getattr(self.scheduler, tool_name)(room_id, member_id, args)
         if tool_name == "board_get":
             result = self.board.get_board(room_id).to_json()
             if self.scheduler:
@@ -447,6 +542,11 @@ class McpRouter:
         if tool_name == "send_message" and self.scheduler:
             return self.scheduler.tool_message(room_id, member_id, args)
         if tool_name == "get_message" and self.scheduler:
-            return self.scheduler.s.message(room_id, str(args["id"]))
+            message = self.scheduler.s.message(room_id, str(args["id"]))
+            if self.scheduler.debate_hidden(room_id, member_id, message):
+                from .fleet import Conflict
+
+                raise Conflict("立论阶段为独立作答，暂不能查看其他成员的立论")
+            return message
 
         raise ValueError(f"Unknown tool: {tool_name}")

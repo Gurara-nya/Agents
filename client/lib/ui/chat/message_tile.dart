@@ -17,7 +17,9 @@ import '../widgets/clamped.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
+import 'debate_labels.dart';
 import 'process_card.dart';
+import 'turn_report.dart';
 
 /// 时间线上的一条：用户气泡、成员卡片或系统事件。
 class MessageTile extends StatelessWidget {
@@ -42,10 +44,13 @@ class MessageTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final companions = room.companionPostsOf(notifier.value.id);
+    final listenable = companions.isEmpty ? notifier : Listenable.merge([notifier, ...companions]);
     return RepaintBoundary(
-      child: ValueListenableBuilder<Message>(
-        valueListenable: notifier,
-        builder: (context, m, _) {
+      child: ListenableBuilder(
+        listenable: listenable,
+        builder: (context, _) {
+          final m = notifier.value;
           final Widget child = switch (m) {
             Message(isEvent: true) => _EventRow(message: m),
             Message(isUser: true) => _UserBubble(
@@ -82,6 +87,15 @@ class _HighlightState extends State<_Highlight> with SingleTickerProviderStateMi
   void initState() {
     super.initState();
     widget.room.highlight.addListener(_onHighlight);
+  }
+
+  @override
+  void didUpdateWidget(covariant _Highlight oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.room, widget.room)) {
+      oldWidget.room.highlight.removeListener(_onHighlight);
+      widget.room.highlight.addListener(_onHighlight);
+    }
   }
 
   void _onHighlight() {
@@ -133,6 +147,8 @@ class _AgentCard extends StatefulWidget {
   State<_AgentCard> createState() => _AgentCardState();
 }
 
+final _cardRunRequests = Expando<Set<String>>('agentCardRunRequests');
+
 class _AgentCardState extends State<_AgentCard> {
   bool _hover = false;
 
@@ -141,6 +157,9 @@ class _AgentCardState extends State<_AgentCard> {
     final app = AppScope.of(context);
     final c = context.colors;
     final m = widget.message;
+    final effectiveBody = widget.room.effectiveBodyOf(m);
+    final effectiveAttachments = widget.room.effectiveAttachmentIdsOf(m);
+    final effectiveArtifacts = widget.room.effectiveArtifactIdsOf(m);
     final style = memberStyle(m.authorId, name: app.nameOf(m.authorId));
     final streaming = m.isStreaming;
     final avatarSize = widget.compact ? 26.0 : 28.0;
@@ -148,7 +167,7 @@ class _AgentCardState extends State<_AgentCard> {
     final body = <Widget>[
       Padding(
         padding: EdgeInsets.only(right: widget.compact ? 0 : 64, top: 3),
-        child: _Header(message: m),
+        child: _Header(message: m, to: widget.room.effectiveRecipientsOf(m)),
       ),
       if (m.replyToId != null) ...[const SizedBox(height: 6), _Quote(room: widget.room, id: m.replyToId!)],
       if (m.processRef != null) ...[
@@ -157,11 +176,11 @@ class _AgentCardState extends State<_AgentCard> {
       ] else ...[
         if (m.thoughts.isNotEmpty) ...[
           const SizedBox(height: 8),
-          _Thoughts(text: m.thoughts, seconds: m.thinkingSeconds, live: streaming && m.body.isEmpty, color: style.solid),
+          _Thoughts(text: m.thoughts, seconds: m.thinkingSeconds, live: streaming && effectiveBody.isEmpty, color: style.solid),
         ],
         if (m.toolCalls.isNotEmpty) ...[const SizedBox(height: 8), _ToolCalls(calls: m.toolCalls, color: style.solid)],
       ],
-      if (m.body.isNotEmpty) ...[
+      if (effectiveBody.isNotEmpty) ...[
         const SizedBox(height: 6),
         AnimatedSize(
           duration: const Duration(milliseconds: 140),
@@ -169,13 +188,17 @@ class _AgentCardState extends State<_AgentCard> {
           child: ClampedContent(
             enabled: !streaming && !widget.room.fresh.contains(m.id),
             child: SelectionArea(
-              child: MarkdownText(m.body, caretColor: streaming ? style.solid : null),
+              child: MarkdownText(effectiveBody, caretColor: streaming ? style.solid : null),
             ),
           ),
         ),
       ] else if (streaming && m.processRef == null && m.thoughts.isEmpty && m.toolCalls.isEmpty) ...[
         const SizedBox(height: 10),
         TypingDots(color: style.solid),
+      ],
+      if (widget.room.turnReportOf(m) case final report?) ...[
+        const SizedBox(height: 8),
+        TurnReport(text: report),
       ],
       if (m.meta['runId'] is String && (m.meta['orchestratorCard'] == true || m.authorId == orchestratorId)) ...[
         const SizedBox(height: 10),
@@ -184,7 +207,13 @@ class _AgentCardState extends State<_AgentCard> {
           builder: (context, _) {
             final rid = m.meta['runId'] as String;
             final run = widget.room.runDetails[rid];
-            if (run == null) return const SizedBox.shrink();
+            if (run == null) {
+              final requested = _cardRunRequests[widget.room] ??= <String>{};
+              if (requested.add(rid)) {
+                WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(widget.room.refreshRun(rid)));
+              }
+              return const SizedBox.shrink();
+            }
             return OrchestratorPlanCard(
               room: widget.room,
               run: run,
@@ -195,8 +224,8 @@ class _AgentCardState extends State<_AgentCard> {
           },
         ),
       ],
-      if (m.attachmentIds.isNotEmpty) ...[const SizedBox(height: 8), _AttachmentChips(roomId: m.roomId, ids: m.attachmentIds)],
-      if (m.artifactIds.isNotEmpty) ...[const SizedBox(height: 10), _ArtifactChips(room: widget.room, ids: m.artifactIds)],
+      if (effectiveAttachments.isNotEmpty) ...[const SizedBox(height: 8), _AttachmentChips(roomId: m.roomId, ids: effectiveAttachments)],
+      if (effectiveArtifacts.isNotEmpty) ...[const SizedBox(height: 10), _ArtifactChips(room: widget.room, ids: effectiveArtifacts)],
       if (m.state == MessageState.cancelled || m.state == MessageState.failed || m.state == MessageState.uncertain) ...[
         const SizedBox(height: 8),
         _StateNote(state: m.state),
@@ -276,7 +305,7 @@ class _AgentCardState extends State<_AgentCard> {
                   leading: const Icon(Icons.content_copy_rounded),
                   title: const Text('复制正文'),
                   onTap: () {
-                    Clipboard.setData(ClipboardData(text: m.body));
+                    Clipboard.setData(ClipboardData(text: widget.room.effectiveBodyOf(m)));
                     Navigator.pop(ctx);
                   },
                 ),
@@ -299,8 +328,11 @@ class _AgentCardState extends State<_AgentCard> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.message});
+  const _Header({required this.message, this.to});
   final Message message;
+
+  /// 合并了同回合伴随消息后的收件人（为空时用消息本身的）。
+  final List<String>? to;
 
   @override
   Widget build(BuildContext context) {
@@ -321,7 +353,19 @@ class _Header extends StatelessWidget {
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: style.ink(c.isDark)),
           ),
         ),
-        RecipientArrow(to: m.to),
+        RecipientArrow(to: to ?? m.to),
+        // 讨论协议：阶段、置信度、质询了谁、回应了哪些争点。
+        if (DebateStamp.of(m.meta) case final s?) ...[
+          Tag(debateCaption(s), color: c.accent, icon: debateIcon(s.phase)),
+          if (s.challenges.isNotEmpty)
+            Tag(
+              '质询 ${s.challenges.map((x) => app.nameOf(x.target)).toSet().join('、')}'
+              '${s.challenges.length > 1 ? ' ×${s.challenges.length}' : ''}',
+              color: s.challenges.any((x) => x.severity == IssueSeverity.blocking) ? c.danger : c.warning,
+            ),
+          if (s.answers.isNotEmpty)
+            Tag(s.answers.map((a) => '${a.outcome.label} ${a.issueId}').join(' · '), color: c.info),
+        ],
         if (m.purpose != null && m.purpose != 'normal' && m.purpose!.isNotEmpty)
           Tag(
             switch (m.purpose) {
@@ -433,7 +477,7 @@ class _HoverActions extends StatelessWidget {
                   size: 26,
                   iconSize: 14,
                   tooltip: '复制正文',
-                  onTap: () => Clipboard.setData(ClipboardData(text: message.body)),
+                  onTap: () => Clipboard.setData(ClipboardData(text: room.effectiveBodyOf(message))),
                 ),
                 if (AppScope.of(context).capabilities.roomsFork || AppScope.of(context).isDemo)
                   IconAction(
@@ -875,6 +919,7 @@ class _AttachmentChips extends StatefulWidget {
 
 class _AttachmentChipsState extends State<_AttachmentChips> {
   static final Map<String, AttachmentMeta> _cache = {};
+  static const int _maxCacheEntries = 512;
 
   @override
   void initState() {
@@ -885,20 +930,24 @@ class _AttachmentChipsState extends State<_AttachmentChips> {
   @override
   void didUpdateWidget(_AttachmentChips oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.ids.join(',') != widget.ids.join(',')) {
+    if (oldWidget.roomId != widget.roomId || oldWidget.ids.join(',') != widget.ids.join(',')) {
       _loadMetas();
     }
   }
 
+  String _cacheKey(String connKey, String id) => '$connKey/${widget.roomId}/$id';
+
   Future<void> _loadMetas() async {
     if (!mounted) return;
     final app = AppScope.read(context);
+    final connKey = app.connectionKey;
     var changed = false;
     for (final id in widget.ids) {
-      final key = '${widget.roomId}/$id';
+      final key = _cacheKey(connKey, id);
       if (_cache.containsKey(key)) continue;
       try {
         final meta = await app.backend.getAttachment(widget.roomId, id);
+        if (_cache.length >= _maxCacheEntries) _cache.remove(_cache.keys.first);
         _cache[key] = meta;
         changed = true;
       } on Object {
@@ -911,13 +960,14 @@ class _AttachmentChipsState extends State<_AttachmentChips> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final connKey = AppScope.read(context).connectionKey;
     return Wrap(
       spacing: 6,
       runSpacing: 6,
       children: [
         for (final id in widget.ids)
           Builder(builder: (context) {
-            final meta = _cache['${widget.roomId}/$id'];
+            final meta = _cache[_cacheKey(connKey, id)];
             final name = meta?.name ?? '附件 ${shortId(id, keep: 10)}';
             final visual = fileVisualOf(name);
             final tint = widget.onBubble ? Colors.white : visual.color(c.isDark);
@@ -1179,6 +1229,22 @@ class _EventRow extends StatelessWidget {
     final isHandoff = meta['type'] == 'handoff';
     final from = meta['from'] as String?;
     final to = meta['to'] as String?;
+    // 讨论的阶段切换与结束：用强调色的分隔条，并列出本阶段的发言人。
+    final debate = DebatePhaseEvent.of(meta);
+    final emphasized = debate != null && (debate.isPhase || debate.isDone);
+    // 交接事件的正文是宿主写的成员 ID（旧数据里是“carbon → astra”）；按当前显示名重新组织，和卡片上的名字一致。
+    final app = AppScope.of(context);
+    final n = meta['n'], limit = meta['limit'];
+    final step = n is num ? ' · ${meta['mode'] == 'discuss' ? '互评' : '交接'} $n${limit is num ? '/$limit' : ''}' : '';
+    // 只改写宿主自动生成的裸文本（“carbon → astra”“Sol → Neon”“本轮已交回用户”），带说明的交接正文保持原样。
+    final raw = message.body.trim();
+    final bare = isHandoff &&
+        from != null &&
+        to != null &&
+        (raw == '$from → $to' || raw == '${app.nameOf(from)} → ${app.nameOf(to)}' || raw == '本轮已交回用户');
+    final text = bare
+        ? (to == userId ? '${app.nameOf(from)} 交回给你$step' : '${app.nameOf(from)} → ${app.nameOf(to)}$step')
+        : message.body;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
@@ -1190,13 +1256,23 @@ class _EventRow extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.fromLTRB(6, 4, 12, 4),
               decoration: BoxDecoration(
-                color: Colors.transparent,
+                color: emphasized ? c.accent.withValues(alpha: c.isDark ? 0.1 : 0.07) : Colors.transparent,
                 borderRadius: BorderRadius.circular(20),
+                border: emphasized ? Border.all(color: c.accent.withValues(alpha: 0.24)) : null,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (isHandoff && from != null && to != null) ...[
+                  if (debate != null && debate.isPhase && debate.members.isNotEmpty) ...[
+                    const SizedBox(width: 2),
+                    Icon(debateIcon(debate.phase), size: 14, color: c.accent),
+                    const SizedBox(width: 6),
+                    for (final id in debate.members.take(4)) ...[
+                      MemberAvatar(memberId: id, size: 16, ring: false),
+                      const SizedBox(width: 2),
+                    ],
+                    const SizedBox(width: 6),
+                  ] else if (isHandoff && from != null && to != null) ...[
                     MemberAvatar(memberId: from, size: 18, ring: false),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -1206,15 +1282,19 @@ class _EventRow extends StatelessWidget {
                     const SizedBox(width: 8),
                   ] else ...[
                     const SizedBox(width: 4),
-                    Icon(_icon(meta['type']), size: 14, color: c.textTertiary),
+                    Icon(_icon(meta['type'], debate), size: 14, color: emphasized ? c.accent : c.textTertiary),
                     const SizedBox(width: 6),
                   ],
                   Flexible(
                     child: Text(
-                      message.body,
+                      text,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: c.textSecondary, fontWeight: FontWeight.w500),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: emphasized ? c.text : c.textSecondary,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ],
@@ -1228,8 +1308,12 @@ class _EventRow extends StatelessWidget {
     );
   }
 
-  IconData _icon(Object? type) => switch (type) {
+  IconData _icon(Object? type, DebatePhaseEvent? debate) => switch (type) {
         'relay.start' => Icons.route_rounded,
+        'discuss.start' => Icons.forum_outlined,
+        'debate.phase' => debateIcon(debate?.phase),
+        'debate.done' => Icons.gavel_rounded,
+        'debate.halted' => Icons.pause_circle_outline_rounded,
         'relay.pause' => Icons.pause_circle_outline_rounded,
         'relay.resume' => Icons.play_circle_outline_rounded,
         'relay.stop' => Icons.stop_circle_outlined,

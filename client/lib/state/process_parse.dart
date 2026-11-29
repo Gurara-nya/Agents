@@ -287,13 +287,19 @@ List<AnsiSpan> parseAnsi(String input) {
         fg = null;
         rgb = null;
       } else if (c == 38 && i + 2 < codes.length && codes[i + 1] == 5) {
-        final n = codes[i + 2];
+        final n = codes[i + 2].clamp(0, 255);
         fg = n < 16 ? n : null;
         rgb = n >= 16 ? _xterm256(n) : null;
         i += 2;
       } else if (c == 38 && i + 4 < codes.length && codes[i + 1] == 2) {
         fg = null;
         rgb = 0xFF000000 | (codes[i + 2].clamp(0, 255) << 16) | (codes[i + 3].clamp(0, 255) << 8) | codes[i + 4].clamp(0, 255);
+        i += 4;
+      } else if ((c == 48 || c == 58) && i + 2 < codes.length && codes[i + 1] == 5) {
+        // 跳过背景/下划线 256 色扩展参数，避免参数字节被误解析为前景色或样式码。
+        i += 2;
+      } else if ((c == 48 || c == 58) && i + 4 < codes.length && codes[i + 1] == 2) {
+        // 跳过背景/下划线 24-bit 真彩色扩展参数。
         i += 4;
       }
     }
@@ -302,7 +308,8 @@ List<AnsiSpan> parseAnsi(String input) {
   return out;
 }
 
-int _xterm256(int n) {
+int _xterm256(int raw) {
+  final n = raw.clamp(16, 255);
   if (n >= 232) {
     final v = 8 + (n - 232) * 10;
     return 0xFF000000 | (v << 16) | (v << 8) | v;

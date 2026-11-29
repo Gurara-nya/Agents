@@ -28,7 +28,7 @@ class _ClampedContentState extends State<ClampedContent> {
   bool get _over => widget.enabled && _full != null && _full! > widget.maxHeight + 60;
 
   void _measured(Size size) {
-    if (_full == size.height) return;
+    if (!mounted || _full == size.height) return;
     final first = _full == null;
     setState(() {
       _full = size.height;

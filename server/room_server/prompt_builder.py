@@ -31,6 +31,10 @@ class PromptBuilder:
     def prompt(self, row):
         room, member, key = row["room"], row["member"], row["reply"]
         src = self.s.message(room, row["source"])
+        task = self.s.task(room, row["task"]) if row["task"] else {}
+        # 讨论协议的回合：本轮指令始终是你的原始问题，再附一段宿主讨论简报；不再把上一位的发言当“接力棒”。
+        debating = bool(task and task.get("id") == row["task"] and task.get("protocol") == "debate")
+        question = self.s.message(room, task["roundId"]) if debating else src
         profile = self.s.profiles.profile(member)
         binding = self.s.binding(room, member)
         native = binding["native"] if binding else None
@@ -56,9 +60,19 @@ class PromptBuilder:
 
         add(
             "delivery",
-            f"[Agents delivery {row['id']} / {key}]\n按席位职责参与圆桌。公开发言用 send_message；用 get_message 查原话，attachment_preview 查附件，互评用 discussion_signal 提交结论。",
+            f"[Agents delivery {row['id']} / {key}]\n"
+            + (
+                "按席位职责参与圆桌讨论。用 get_message 查原话，attachment_preview 查附件；"
+                "立场、质询、答辩与裁决用 debate_position / debate_challenge / debate_answer / debate_verdict 提交。"
+                if debating
+                else "按席位职责参与圆桌。你的最终回复就是你本轮的公开发言，宿主会发布到圆桌（接力 / 讨论时同时交给下一位）；"
+                "不要再用 send_message 重复发布同样的内容，send_message 只用于回合中途另外点名、唤醒其他成员。"
+                "用 get_message 查原话，attachment_preview 查附件，互评用 discussion_signal 提交结论。"
+            ),
         )
-        add("request", src["body"], [src["id"]], budget // 3)
+        add("request", question["body"], [question["id"]], budget // 3)
+        if debating:
+            add("debate", self.debate_brief(room, member, task, row), [src["id"]], budget // 4)
         if previous.get("signature") != signature:
             add("roleInstructions", role, quota=budget // 8)
             add("roster", json.dumps(roster, ensure_ascii=False), quota=budget // 16)
@@ -72,7 +86,8 @@ class PromptBuilder:
         memory = self.s.obj("memory", room, "current", {}).get("markdown", "")
         if memory:
             add("memory", memory, quota=budget // 10)
-        if src.get("attachmentIds"):
+        origin = question if debating else src
+        if origin.get("attachmentIds"):
             add(
                 "attachments",
                 json.dumps(
@@ -82,17 +97,16 @@ class PromptBuilder:
                             for k, v in self.files.attachments.get(room, a).items()
                             if k in ("id", "name", "mime", "size", "sha256")
                         }
-                        for a in src["attachmentIds"]
+                        for a in origin["attachmentIds"]
                     ],
                     ensure_ascii=False,
                 ),
                 quota=budget // 12,
             )
-        if src.get("replyToId"):
+        if src.get("replyToId") and not debating:
             quoted = self.s.message(room, src["replyToId"])
             add("quote", quoted["body"], [quoted["id"]], budget // 8)
-        task = self.s.task(room, row["task"]) if row["task"] else {}
-        if task:
+        if task and not debating:
             hop = (task.get("chain") or [{}])[-1]
             signal = hop.get("signal") or {}
             add(
@@ -126,7 +140,8 @@ class PromptBuilder:
         if not previous and (warm := self.s.obj("forkSummary", room, member)):
             add("forkSource", warm.get("text", ""), warm.get("messageIds", []), budget // 8)
         recent = self.s.sql.execute(
-            """SELECT seq,id,json_extract(payload,'$.authorId') AS author,substr(json_extract(payload,'$.body'),1,1800) AS body
+            """SELECT seq,id,json_extract(payload,'$.authorId') AS author,substr(json_extract(payload,'$.body'),1,1800) AS body,
+            json_extract(payload,'$.replyToId') AS reply_to
             FROM host_messages WHERE room=? AND seq>? AND id!=? AND json_extract(payload,'$.state')='done'
             ORDER BY seq DESC LIMIT 128""",
             (room, cursor, key),
@@ -134,8 +149,13 @@ class PromptBuilder:
         # Reserve room for an explicit description of any range compacted out of the prompt.
         available = max(0, remaining - 800)
         selected = []
+        hidden = []
         for m in recent:
-            if m["id"] == src["id"]:
+            if m["id"] in (src["id"], question["id"]):
+                continue
+            if debating and self.debate_hidden(room, member, {"authorId": m["author"], "replyToId": m["reply_to"]}):
+                # 盲答期间被隐藏的立论不算“已读”，下一阶段仍会出现在公开消息里。
+                hidden.append(m["seq"])
                 continue
             line = f"{m['author']} [{m['id']}] {m['body']}"
             if len(line) + 1 > available:
@@ -182,7 +202,7 @@ class PromptBuilder:
         }
         for seg in record["segments"]:
             if seg["kind"] == "attachments":
-                seg["attachmentIds"] = src.get("attachmentIds", [])
+                seg["attachmentIds"] = origin.get("attachmentIds", [])
             if seg["kind"] == "board":
                 seg["focusItemId"] = board.focus_item_id
             if seg["kind"] == "compressed":
@@ -200,6 +220,7 @@ class PromptBuilder:
                 "attachments": "附件引用",
                 "quote": "引用原文",
                 "handoff": "交接结论",
+                "debate": "讨论简报",
                 "workItem": "工作项",
                 "approvedPlan": "已批准计划",
                 "review": "审阅目标",
@@ -208,7 +229,10 @@ class PromptBuilder:
             }.get(seg["kind"], seg["kind"])
         with self.s.transaction():
             self.s.save("turnContext", room, key, record)
-        return text, max((m["seq"] for m in recent), default=cursor)
+        seen = max((m["seq"] for m in recent), default=cursor)
+        if hidden:
+            seen = max(cursor, min(seen, min(hidden) - 1))
+        return text, seen
 
     def commit_context(self, room, member, key):
         record = self.s.obj("turnContext", room, key)

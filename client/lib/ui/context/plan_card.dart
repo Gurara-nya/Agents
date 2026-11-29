@@ -25,6 +25,17 @@ class _PlanCardState extends State<PlanCard> {
   String? _error;
 
   @override
+  void didUpdateWidget(covariant PlanCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.plan.id != widget.plan.id) {
+      _commentCtrl.clear();
+      _showRevise = false;
+      _busy = false;
+      _error = null;
+    }
+  }
+
+  @override
   void dispose() {
     _commentCtrl.dispose();
     super.dispose();

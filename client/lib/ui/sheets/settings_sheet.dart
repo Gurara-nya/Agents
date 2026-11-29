@@ -17,11 +17,11 @@ import 'sheet.dart';
 
 enum SettingsTab {
   general('常规'),
-  autocomplete('Tab 补全'),
+  autocomplete('输入补全'),
   stats('统计'),
-  hostOps('主机运维'),
+  hostOps('主机状态'),
   usage('用量'),
-  automations('ACP/自动'),
+  automations('自动化'),
   connection('连接');
 
   const SettingsTab(this.label);
@@ -166,7 +166,7 @@ class _GeneralTab extends StatelessWidget {
               selected: s.chatLayout,
               label: (l) => switch (l) {
                 ChatLayout.timeline => '时间线',
-                ChatLayout.flow => '回合流程',
+                ChatLayout.flow => '流程图',
                 ChatLayout.orchestrator => '指挥台',
               },
               onChanged: (l) => s.update((x) => x.chatLayout = l),
@@ -180,12 +180,23 @@ class _GeneralTab extends StatelessWidget {
           child: Switch(value: s.reduceMotion, onChanged: (v) => s.update((x) => x.reduceMotion = v)),
         ),
         SheetRow(
+          label: '显示旧版发送方式',
+          icon: Icons.history_toggle_off_rounded,
+          child: Tooltip(
+            message: '在输入区「对话 / 讨论 / 指挥」旁边显示接力、看板协作两种旧方式',
+            child: Switch(
+              value: s.showLegacySendModes,
+              onChanged: (v) => s.update((x) => x.showLegacySendModes = v),
+            ),
+          ),
+        ),
+        SheetRow(
           label: '毛玻璃',
           icon: Icons.blur_on_rounded,
           child: Switch(value: s.glass, onChanged: (v) => s.update((x) => x.glass = v)),
         ),
         SheetRow(
-          label: '多路流式降模糊',
+          label: '多人同时回复时减少模糊',
           icon: Icons.speed_rounded,
           child: Switch(
             value: s.adaptiveGlassOnStream,

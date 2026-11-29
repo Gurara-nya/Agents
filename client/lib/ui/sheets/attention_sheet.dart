@@ -119,15 +119,17 @@ class _AttentionBodyState extends State<_AttentionBody> {
   }
 
   void _jumpToItem(AppController app, _InboxItem item) {
-    Navigator.of(context).maybePop();
+    final nav = Navigator.of(context);
+    final rootCtx = nav.context;
+    nav.maybePop();
     if (item.roomId.isNotEmpty && app.roomId != item.roomId) {
-      app.selectRoom(item.roomId);
+      app.selectRoom(item.roomId, syncProject: true);
     }
     if (item.approval != null || item.plan != null) {
       app.showContext(ContextTab.approvals);
     } else if (item.proposal != null) {
       final rc = app.roomController;
-      if (rc != null) unawaited(showRoomMemorySheet(context, rc));
+      if (rc != null && rootCtx.mounted) unawaited(showRoomMemorySheet(rootCtx, rc));
     } else if (item.message != null) {
       unawaited(app.roomController?.jumpTo(item.message!.id));
     } else if (item.serverItem != null) {
@@ -140,11 +142,20 @@ class _AttentionBodyState extends State<_AttentionBody> {
         app.showContext(ContextTab.approvals);
       } else if (s.kind == 'memoryProposal' || s.source == 'memoryProposal') {
         final rc = app.roomController;
-        if (rc != null) unawaited(showRoomMemorySheet(context, rc));
+        if (rc != null && rootCtx.mounted) unawaited(showRoomMemorySheet(rootCtx, rc));
       } else if (s.messageId != null) {
         unawaited(app.roomController?.jumpTo(s.messageId!));
       }
     }
+  }
+
+  void _runInboxAction(Future<Object?> Function() action) {
+    unawaited(action().catchError((Object e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('操作失败：$e')));
+      }
+      return null;
+    }));
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e, AppController app, List<_InboxItem> items) {
@@ -174,30 +185,30 @@ class _AttentionBodyState extends State<_AttentionBody> {
     if (cur.approval != null) {
       if (k == LogicalKeyboardKey.keyA) {
         final allow = cur.approval!.options.where((o) => o.kind == PermissionKind.allowOnce).firstOrNull;
-        if (allow != null) unawaited(app.resolveApproval(cur.approval!, allow.id));
+        if (allow != null) _runInboxAction(() => app.resolveApproval(cur.approval!, allow.id));
         return KeyEventResult.handled;
       }
       if (k == LogicalKeyboardKey.keyD) {
         final reject = cur.approval!.options.where((o) => !o.kind.isAllow).firstOrNull;
-        if (reject != null) unawaited(app.resolveApproval(cur.approval!, reject.id));
+        if (reject != null) _runInboxAction(() => app.resolveApproval(cur.approval!, reject.id));
         return KeyEventResult.handled;
       }
     } else if (cur.plan != null) {
       if (k == LogicalKeyboardKey.keyA) {
-        unawaited(app.resolvePlan(cur.plan!.id, decision: 'approve', expectedVersion: cur.plan!.revision));
+        _runInboxAction(() => app.resolvePlan(cur.plan!.id, decision: 'approve', expectedVersion: cur.plan!.revision));
         return KeyEventResult.handled;
       }
       if (k == LogicalKeyboardKey.keyD) {
-        unawaited(app.resolvePlan(cur.plan!.id, decision: 'reject', expectedVersion: cur.plan!.revision));
+        _runInboxAction(() => app.resolvePlan(cur.plan!.id, decision: 'reject', expectedVersion: cur.plan!.revision));
         return KeyEventResult.handled;
       }
     } else if (cur.proposal != null) {
       if (k == LogicalKeyboardKey.keyA) {
-        unawaited(app.resolveMemoryProposal(cur.proposal!.roomId, cur.proposal!.id, decision: 'approve'));
+        _runInboxAction(() => app.resolveMemoryProposal(cur.proposal!.roomId, cur.proposal!.id, decision: 'approve'));
         return KeyEventResult.handled;
       }
       if (k == LogicalKeyboardKey.keyD) {
-        unawaited(app.resolveMemoryProposal(cur.proposal!.roomId, cur.proposal!.id, decision: 'reject'));
+        _runInboxAction(() => app.resolveMemoryProposal(cur.proposal!.roomId, cur.proposal!.id, decision: 'reject'));
         return KeyEventResult.handled;
       }
     }
@@ -244,7 +255,7 @@ class _AttentionBodyState extends State<_AttentionBody> {
                     children: [
                       Icon(Icons.notifications_active_outlined, size: 20, color: c.warning),
                       const SizedBox(width: 10),
-                      Text('注意力收件箱', style: context.textStyles.titleMedium),
+                      Text('待你处理', style: context.textStyles.titleMedium),
                       const SizedBox(width: 10),
                       if (items.isNotEmpty) Tag('${items.length} 项待处理', color: c.warning, filled: true),
                       if (app.serverAttention.value != null) ...[
@@ -290,9 +301,10 @@ class _AttentionBodyState extends State<_AttentionBody> {
                                 BatchApprovalBar(approvals: [for (final x in approvals) x.approval!]),
                                 for (final x in approvals)
                                   _SelectableWrapper(
+                                    key: ValueKey('a:${x.approval!.id}'),
                                     selected: selIdx == indexOfItem(x),
                                     onTap: () => setState(() => _selected = indexOfItem(x)),
-                                    child: ApprovalCard(approval: x.approval!, dense: true),
+                                    child: ApprovalCard(key: ValueKey(x.approval!.id), approval: x.approval!, dense: true),
                                   ),
                                 const SizedBox(height: 12),
                               ],
@@ -300,9 +312,10 @@ class _AttentionBodyState extends State<_AttentionBody> {
                                 SectionLabel('待回答提问（${questions.length}）'),
                                 for (final x in questions)
                                   _SelectableWrapper(
+                                    key: ValueKey('q:${x.question!.id}'),
                                     selected: selIdx == indexOfItem(x),
                                     onTap: () => setState(() => _selected = indexOfItem(x)),
-                                    child: QuestionCard(question: x.question!, dense: true),
+                                    child: QuestionCard(key: ValueKey(x.question!.id), question: x.question!, dense: true),
                                   ),
                                 const SizedBox(height: 12),
                               ],
@@ -310,9 +323,10 @@ class _AttentionBodyState extends State<_AttentionBody> {
                                 SectionLabel('待批准计划（${plans.length}）'),
                                 for (final x in plans)
                                   _SelectableWrapper(
+                                    key: ValueKey('p:${x.plan!.id}'),
                                     selected: selIdx == indexOfItem(x),
                                     onTap: () => setState(() => _selected = indexOfItem(x)),
-                                    child: PlanCard(plan: x.plan!, dense: true),
+                                    child: PlanCard(key: ValueKey(x.plan!.id), plan: x.plan!, dense: true),
                                   ),
                                 const SizedBox(height: 12),
                               ],
@@ -320,9 +334,10 @@ class _AttentionBodyState extends State<_AttentionBody> {
                                 SectionLabel('记忆修订提案（${proposals.length}）'),
                                 for (final x in proposals)
                                   _SelectableWrapper(
+                                    key: ValueKey('m:${x.proposal!.id}'),
                                     selected: selIdx == indexOfItem(x),
                                     onTap: () => setState(() => _selected = indexOfItem(x)),
-                                    child: _MemoryProposalInboxCard(proposal: x.proposal!),
+                                    child: _MemoryProposalInboxCard(key: ValueKey(x.proposal!.id), proposal: x.proposal!),
                                   ),
                                 const SizedBox(height: 12),
                               ],
@@ -330,13 +345,14 @@ class _AttentionBodyState extends State<_AttentionBody> {
                                 SectionLabel('审阅、告警与跨桌待办（${serverItems.length}）'),
                                 for (final x in serverItems)
                                   _SelectableWrapper(
+                                    key: ValueKey('s:${x.serverItem!.id}'),
                                     selected: selIdx == indexOfItem(x),
                                     onTap: () => _jumpToItem(app, x),
                                     child: _ServerAttentionRow(
                                       item: x.serverItem!,
                                       onAck: x.serverItem!.requiresDecision
                                           ? null
-                                          : () => unawaited(app.ackAttention(x.serverItem!.roomId, x.serverItem!.id)),
+                                          : () => _runInboxAction(() => app.ackAttention(x.serverItem!.roomId, x.serverItem!.id)),
                                     ),
                                   ),
                                 const SizedBox(height: 12),
@@ -395,7 +411,7 @@ class _InboxItem {
 }
 
 class _SelectableWrapper extends StatelessWidget {
-  const _SelectableWrapper({required this.selected, required this.onTap, required this.child});
+  const _SelectableWrapper({super.key, required this.selected, required this.onTap, required this.child});
   final bool selected;
   final VoidCallback onTap;
   final Widget child;
@@ -420,7 +436,7 @@ class _SelectableWrapper extends StatelessWidget {
 }
 
 class _MemoryProposalInboxCard extends StatefulWidget {
-  const _MemoryProposalInboxCard({required this.proposal});
+  const _MemoryProposalInboxCard({super.key, required this.proposal});
   final MemoryProposal proposal;
 
   @override
@@ -431,9 +447,14 @@ class _MemoryProposalInboxCardState extends State<_MemoryProposalInboxCard> {
   bool _busy = false;
 
   Future<void> _decide(AppController app, String decision) async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
       await app.resolveMemoryProposal(widget.proposal.roomId, widget.proposal.id, decision: decision);
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('处理记忆提案失败：$e')));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

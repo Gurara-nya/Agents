@@ -57,6 +57,81 @@ ITEM = obj(
     acceptance={"anyOf": [S, obj("argv", argv=IDS), {"type": "null"}]},
 )
 MEMORY = obj("roomId revision markdown etag", roomId=S, revision=I, markdown=S, etag=S, updatedAt=S)
+CONFIDENCE = {"type": ["number", "null"]}
+DEBATE_OPTIONS = obj(
+    protocol=enum("debate"),
+    depth={"anyOf": [{**I, "minimum": 1, "maximum": 6}, enum("quick", "standard", "deep")]},
+    moderator=S,
+    blind=B,
+    devilsAdvocate=enum("auto", "off"),
+)
+DEBATE_POSITION = obj(
+    "stance messageId",
+    stance=S,
+    arguments=IDS,
+    assumptions=IDS,
+    confidence=CONFIDENCE,
+    wouldChangeMind=S,
+    messageId=S,
+    round=I,
+    phase=S,
+    inferred=B,
+    at=S,
+)
+DEBATE_ISSUE = obj(
+    "id raisedBy target objection severity status",
+    id=S,
+    raisedBy=S,
+    target=S,
+    claim=S,
+    objection=S,
+    evidence=S,
+    severity=enum("blocking", "major", "minor"),
+    status=enum("open", "conceded", "defended", "refined", "resolved", "escalated"),
+    round=I,
+    reraised=I,
+    challengeMessageId=S,
+    messageIds=IDS,
+    answer=nullable(
+        obj(outcome=enum("concede", "defend", "refine"), explanation=S, evidence=S, messageId=S, round=I)
+    ),
+)
+DEBATE_VERDICT = obj(
+    "recommendation",
+    recommendation=S,
+    rationale=S,
+    consensus=IDS,
+    dissent=arr(obj("member argument", member=S, argument=S)),
+    openQuestions=IDS,
+    confidence=CONFIDENCE,
+    needsUser=B,
+    messageId=S,
+    by=S,
+    inferred=B,
+    at=S,
+)
+DEBATE = obj(
+    "depth moderator phase round positions issues",
+    depth=I,
+    moderator=S,
+    blind=B,
+    devilsAdvocate=enum("auto", "off"),
+    phase=enum("position", "challenge", "rebuttal", "verdict", "done"),
+    round=I,
+    phaseSource=S,
+    phaseMembers=IDS,
+    advocate=NS,
+    positions={"type": "object", "additionalProperties": DEBATE_POSITION},
+    history=arr(obj(member=S, round=I, phase=S, stance=S, confidence=CONFIDENCE, messageId=S)),
+    issues=arr(DEBATE_ISSUE),
+    ready={"type": "object", "additionalProperties": B},
+    turns={"type": "object", "additionalProperties": obj(member=S, phase=S, round=I, state=S)},
+    verdict=nullable(DEBATE_VERDICT),
+    maxTurns=I,
+    usedTurns=I,
+    startedAt=S,
+    finishedAt=S,
+)
 
 
 def types(s):
@@ -80,8 +155,12 @@ def types(s):
         if "mode" in props and "enum" in props["mode"] and "board" not in props["mode"]["enum"]:
             props["mode"]["enum"].append("board")
     s["SendRequest"]["properties"].update(
-        board=obj(items=arr(ITEM), budget={**I, "minimum": 1, "maximum": 100}), workItemId=S
+        board=obj(items=arr(ITEM), budget={**I, "minimum": 1, "maximum": 100}),
+        workItemId=S,
+        discussion=DEBATE_OPTIONS,
     )
+    s["DebateState"] = DEBATE
+    s["Task"]["properties"].update(protocol=enum("debate"), debate=ref("DebateState"))
     s["Message"]["properties"].update(
         purpose=PURPOSE, systemPurpose=enum("ack", "answer", "result", "attention")
     )

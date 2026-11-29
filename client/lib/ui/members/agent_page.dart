@@ -25,12 +25,13 @@ enum AgentPageTab { overview, role, model, permission }
 Future<void> showAgentPage(
   BuildContext context,
   String memberId, {
+  String? roomId,
   AgentPageTab initialTab = AgentPageTab.overview,
 }) =>
     showAdaptiveSheet<void>(
       context,
       maxWidth: 740,
-      builder: (_) => _AgentPageBody(memberId: memberId, initialTab: initialTab),
+      builder: (_) => _AgentPageBody(memberId: memberId, roomId: roomId, initialTab: initialTab),
     );
 
 class _PendingChange {
@@ -57,8 +58,9 @@ class _ConflictRow {
 }
 
 class _AgentPageBody extends StatefulWidget {
-  const _AgentPageBody({required this.memberId, required this.initialTab});
+  const _AgentPageBody({required this.memberId, this.roomId, required this.initialTab});
   final String memberId;
+  final String? roomId;
   final AgentPageTab initialTab;
 
   @override
@@ -83,6 +85,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   AgentOptions? _options;
   bool _refreshingCatalog = false;
   bool _loadingOptions = false;
+  int _optionsSeq = 0;
 
   // 审批规则状态（即时保存）
   ApprovalRulesDoc? _rulesDoc;
@@ -113,9 +116,12 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
 
   AppController get app => AppScope.read(context);
   String get id => widget.memberId;
+  String? get _roomId => widget.roomId ?? app.roomId;
+  Room? get _room => _roomId == null ? null : app.roomById(_roomId!);
   bool get _isSystemSeat => id == scribeId || id == orchestratorId;
-  bool get _inRoom => !_isSystemSeat && (app.room?.memberIds.contains(id) ?? false);
+  bool get _inRoom => !_isSystemSeat && (_room?.memberIds.contains(id) ?? false);
   bool get _supportsAgentPage => app.capabilities.membersAgentPage;
+  bool get _isKnownVendor => _baseProfile?.isKnownVendor ?? app.member(id)?.value.isKnownVendor ?? true;
 
   List<AgentPageTab> get _visibleTabs {
     if (_isSystemSeat) return const [AgentPageTab.overview, AgentPageTab.model];
@@ -148,23 +154,27 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   }
 
   Future<void> _initLoad() async {
+    if (!mounted) return;
     if (!_visibleTabs.contains(_tab)) {
       _tab = _visibleTabs.first;
     }
     if (_isSystemSeat) {
-      if (mounted) setState(() => _loading = false);
+      setState(() => _loading = false);
       return;
     }
     setState(() {
       _loading = true;
       _error = null;
     });
+    final a = app;
+    final rid = _roomId;
+    final inRoom = _inRoom && rid != null;
     try {
-      final profileFuture = app.fetchProfile(id);
+      final profileFuture = a.fetchProfile(id);
       Future<AgentSettings?> settingsFuture = Future.value(null);
-      if (_inRoom) {
-        settingsFuture = app.loadAgentSettings(id).then<AgentSettings?>((s) => s, onError: (_) => null);
-        unawaited(app.refreshWorkspace(id).then((_) {}, onError: (_) {}));
+      if (inRoom) {
+        settingsFuture = a.loadAgentSettings(id, rid).then<AgentSettings?>((s) => s, onError: (_) => null);
+        unawaited(a.refreshWorkspace(id, rid).then((_) {}, onError: (_) {}));
         unawaited(_loadRules());
       }
       final profile = await profileFuture;
@@ -174,9 +184,13 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       _baseSettings = settings;
       _syncDraftFromBase(profile: profile, settings: settings);
       setState(() => _loading = false);
-      unawaited(_loadCatalog(profile.vendor, refresh: false));
-      final optModel = _inRoom ? _activeDraftSeatModel() : _draftProfileModel;
-      if (optModel.isNotEmpty) unawaited(_loadOptions(profile.vendor, optModel));
+      if (profile.isKnownVendor) {
+        unawaited(_loadCatalog(profile.vendor, refresh: false));
+        final optModel = inRoom ? _activeDraftSeatModel() : _draftProfileModel;
+        if (optModel.isNotEmpty) unawaited(_loadOptions(profile.vendor, optModel));
+      } else if (profile.isCustomAcp && (a.capabilities.runtimesAcpProfiles || a.isDemo)) {
+        unawaited(_loadAcpCatalog(profile));
+      }
     } on Object catch (e) {
       if (mounted) {
         setState(() {
@@ -184,6 +198,20 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
           _error = describeMemberError(e);
         });
       }
+    }
+  }
+
+  Future<void> _loadAcpCatalog(MemberProfile profile) async {
+    if (!mounted) return;
+    try {
+      final profiles = await app.backend.listAcpProfiles();
+      if (!mounted) return;
+      final match = profiles.where((p) => p.effectiveVendor == profile.vendorId).firstOrNull;
+      if (match != null && match.models.isNotEmpty) {
+        setState(() => _catalog = ModelCatalog(vendor: profile.vendor, models: match.models));
+      }
+    } on Object {
+      // 忽略自定义 ACP 模型目录读取失败，用户仍可手动填写。
     }
   }
 
@@ -212,6 +240,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   String _activeDraftSeatModel() => _draftFollowDefault ? _draftProfileModel : _draftSeatModel;
 
   Future<void> _loadCatalog(Vendor vendor, {required bool refresh}) async {
+    if (!mounted || !_isKnownVendor) return;
     setState(() => _refreshingCatalog = true);
     try {
       final cat = await app.modelCatalog(vendor, refresh: refresh);
@@ -224,11 +253,12 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   }
 
   Future<void> _loadOptions(Vendor vendor, String model) async {
-    if (model.isEmpty) return;
+    if (!mounted || !_isKnownVendor || model.isEmpty) return;
+    final seq = ++_optionsSeq;
     setState(() => _loadingOptions = true);
     try {
       final opt = await app.agentOptions(vendor, model);
-      if (!mounted) return;
+      if (!mounted || seq != _optionsSeq) return;
       setState(() {
         _options = opt;
         if (_draftEffort != null && opt.reasoningEfforts.isNotEmpty && !opt.reasoningEfforts.contains(_draftEffort)) {
@@ -238,12 +268,13 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
     } on Object {
       // 容错：旧主机或离线目录仍使用 fallback 档位。
     } finally {
-      if (mounted) setState(() => _loadingOptions = false);
+      if (mounted && seq == _optionsSeq) setState(() => _loadingOptions = false);
     }
   }
 
   Future<void> _loadRules() async {
-    final rid = app.roomId;
+    if (!mounted) return;
+    final rid = _roomId;
     if (rid == null || !_inRoom || (!app.capabilities.approvalsRules && !app.isDemo)) return;
     setState(() {
       _rulesLoading = true;
@@ -267,30 +298,34 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
     }
   }
 
-  Future<void> _saveRules(List<ApprovalRule> next) async {
+  Future<bool> _saveRules(List<ApprovalRule> next) async {
+    if (!mounted) return false;
     final doc = _rulesDoc;
-    final rid = app.roomId;
-    if (doc == null || rid == null || _rulesBusy) return;
+    final rid = _roomId;
+    if (doc == null || rid == null || _rulesBusy) return false;
     setState(() {
       _rulesBusy = true;
       _rulesError = null;
     });
+    final a = app;
     try {
-      final saved = await app.putApprovalRules(rid, id, next, etag: doc.etag);
+      final saved = await a.putApprovalRules(rid, id, next, etag: doc.etag);
       if (mounted) {
         setState(() {
           _rulesDoc = saved;
           _rulesBusy = false;
         });
       }
+      return true;
     } on BackendException catch (e) {
-      if (e.conflict) await _loadRules();
+      if (e.conflict && mounted) await _loadRules();
       if (mounted) {
         setState(() {
           _rulesBusy = false;
           _rulesError = e.conflict ? '审批规则已在别处更新，已刷新最新版本，请重新操作。' : e.message;
         });
       }
+      return false;
     } on Object catch (e) {
       if (mounted) {
         setState(() {
@@ -298,6 +333,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
           _rulesError = '$e';
         });
       }
+      return false;
     }
   }
 
@@ -310,7 +346,8 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
     final changes = <_PendingChange>[];
     final p = _baseProfile;
     final s = _baseSettings;
-    final hasSession = app.room?.sessions[id] != null || (app.roomId != null && app.workspaceOf(app.roomId!, id)?.bound == true);
+    final rid = _roomId;
+    final hasSession = _room?.sessions[id] != null || (rid != null && app.workspaceOf(rid, id)?.bound == true);
     final runtimeEffect = hasSession ? '需重启实例' : '下一轮生效';
 
     if (p != null) {
@@ -350,11 +387,12 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
           effectNote: '下一轮生效',
         ));
       }
-      if (p.instructions != null && _instCtrl.text.trim() != p.instructions) {
+      final baseInst = p.instructions ?? '';
+      if (_instCtrl.text.trim() != baseInst) {
         changes.add(_PendingChange(
           tab: AgentPageTab.role,
           label: '每轮指令',
-          oldValue: p.instructions!.isEmpty ? '空' : _clip(p.instructions!),
+          oldValue: baseInst.isEmpty ? '空' : _clip(baseInst),
           newValue: _instCtrl.text.trim().isEmpty ? '空' : _clip(_instCtrl.text.trim()),
           effectNote: '下一轮生效',
         ));
@@ -421,7 +459,8 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
           effectNote: runtimeEffect,
         ));
       }
-      if (s.vendor == Vendor.google && _agentNameCtrl.text.trim() != (s.agentName ?? '')) {
+      final knownVendor = p?.isKnownVendor ?? s.isKnownVendor;
+      if (knownVendor && s.vendor == Vendor.google && _agentNameCtrl.text.trim() != (s.agentName ?? '')) {
         changes.add(_PendingChange(
           tab: AgentPageTab.permission,
           label: 'Agy Agent 名称',
@@ -430,7 +469,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
           effectNote: runtimeEffect,
         ));
       }
-      if (s.vendor == Vendor.openai && _draftApprovalsReviewer != s.approvalsReviewer) {
+      if (knownVendor && s.vendor == Vendor.openai && (_draftApprovalsReviewer ?? 'user') != (s.approvalsReviewer ?? 'user')) {
         changes.add(_PendingChange(
           tab: AgentPageTab.permission,
           label: '审批复核人',
@@ -452,7 +491,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
         if (_draftColor != p.color) 'color': _draftColor,
         if (!listEquals(_draftAliases, p.aliases)) 'aliases': _draftAliases,
         if (_descCtrl.text.trim() != p.description) 'description': _descCtrl.text.trim(),
-        if (p.instructions != null && _instCtrl.text.trim() != p.instructions) 'instructions': _instCtrl.text.trim(),
+        if (_instCtrl.text.trim() != (p.instructions ?? '')) 'instructions': _instCtrl.text.trim(),
         if (_draftProfileModel.trim().isNotEmpty && _draftProfileModel.trim() != p.model) 'model': _draftProfileModel.trim(),
       };
 
@@ -481,11 +520,12 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
     }
     if (_draftPlanGate != s.planGate) patch['planGate'] = _draftPlanGate;
     if (_draftIsolation != s.isolation) patch['isolation'] = _draftIsolation;
-    if (s.vendor == Vendor.google && _agentNameCtrl.text.trim() != (s.agentName ?? '')) {
+    final knownVendor = _baseProfile?.isKnownVendor ?? s.isKnownVendor;
+    if (knownVendor && s.vendor == Vendor.google && _agentNameCtrl.text.trim() != (s.agentName ?? '')) {
       patch['agentName'] = _agentNameCtrl.text.trim().isEmpty ? null : _agentNameCtrl.text.trim();
     }
-    if (s.vendor == Vendor.openai && _draftApprovalsReviewer != s.approvalsReviewer) {
-      patch['approvalsReviewer'] = _draftApprovalsReviewer;
+    if (knownVendor && s.vendor == Vendor.openai && (_draftApprovalsReviewer ?? 'user') != (s.approvalsReviewer ?? 'user')) {
+      patch['approvalsReviewer'] = _draftApprovalsReviewer ?? 'user';
     }
     return patch;
   }
@@ -585,11 +625,15 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   }
 
   Future<void> _executeSave() async {
+    if (!mounted) return;
     setState(() {
       _saving = true;
       _error = null;
       _aliasError = null;
     });
+    final a = app;
+    final rid = _roomId;
+    final inRoom = _inRoom && rid != null;
     try {
       final baseP = _baseProfile;
       final baseS = _baseSettings;
@@ -598,24 +642,24 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
         final pPatch = _buildProfilePatch(baseP);
         if (pPatch.isNotEmpty) {
           profileModelChanged = pPatch.containsKey('model');
-          final savedP = await app.updateProfile(baseP, pPatch);
+          final savedP = await a.updateProfile(baseP, pPatch);
           _baseProfile = savedP;
         }
       }
-      if (_inRoom && baseS != null) {
+      if (inRoom && baseS != null) {
         final sPatch = _buildSeatPatch(baseS);
         if (sPatch.isNotEmpty) {
           // 角色默认改变时先刷新最新 ETag（遵循 AGENT_PAGE.md）。
           var targetEtag = baseS.etag;
           if (profileModelChanged) {
-            final refreshed = await app.loadAgentSettings(id);
+            final refreshed = await a.loadAgentSettings(id, rid);
             _baseSettings = refreshed;
             targetEtag = refreshed.etag;
           }
-          final savedS = await app.updateAgentSettings(id, sPatch, etag: targetEtag);
+          final savedS = await a.updateAgentSettings(id, sPatch, etag: targetEtag, rid: rid);
           _baseSettings = savedS;
         } else if (profileModelChanged) {
-          _baseSettings = await app.loadAgentSettings(id);
+          _baseSettings = await a.loadAgentSettings(id, rid);
         }
       }
       if (!mounted) return;
@@ -627,7 +671,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       if (e.code == 'alias_conflict') {
         final conflictId = e.details['memberId']?.toString();
         final conflictName = e.details['memberName']?.toString() ??
-            (conflictId != null && conflictId.isNotEmpty ? app.nameOf(conflictId) : '其他成员');
+            (conflictId != null && conflictId.isNotEmpty ? a.nameOf(conflictId) : '其他成员');
         final alias = e.details['alias']?.toString() ?? '';
         setState(() {
           _saving = false;
@@ -659,11 +703,15 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
 
   /// 412 revision_conflict：保留用户草稿，拉取远端最新快照做并排对比，让用户决定覆盖或采纳远端值。
   Future<void> _handleRevisionConflict() async {
+    if (!mounted) return;
+    final a = app;
+    final rid = _roomId;
+    final inRoom = _inRoom && rid != null;
     MemberProfile? freshP;
     AgentSettings? freshS;
     try {
-      freshP = await app.fetchProfile(id);
-      if (_inRoom) freshS = await app.loadAgentSettings(id);
+      freshP = await a.fetchProfile(id);
+      if (inRoom) freshS = await a.loadAgentSettings(id, rid);
     } on Object catch (e) {
       if (mounted) setState(() => _error = '配置已在别处修改（412），刷新失败：${describeMemberError(e)}');
       return;
@@ -765,12 +813,14 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   // -------------------------------------------------------------------------
 
   Future<void> _verifyWorkspace() async {
+    final rid = _roomId;
+    if (rid == null) return;
     setState(() {
       _verifying = true;
       _error = null;
     });
     try {
-      await app.verifyWorkspace(id);
+      await app.verifyWorkspace(id, rid);
     } on Object catch (e) {
       if (mounted) setState(() => _error = describeMemberError(e));
     } finally {
@@ -781,8 +831,10 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   Future<void> _togglePast() async {
     setState(() => _pastOpen = !_pastOpen);
     if (!_pastOpen || _past != null) return;
+    final rid = _roomId;
+    if (rid == null) return;
     try {
-      final list = await app.pastSessions(id);
+      final list = await app.pastSessions(id, rid);
       if (mounted) setState(() => _past = list);
     } on Object catch (e) {
       if (mounted) {
@@ -795,10 +847,13 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   }
 
   Future<void> _restorePastSession(PastSession session) async {
+    final rid = _roomId;
+    if (rid == null) return;
     setState(() => _error = null);
+    final a = app;
     try {
-      await app.restorePastSession(id, session.sessionId);
-      final refreshed = await app.pastSessions(id);
+      await a.restorePastSession(id, session.sessionId, rid);
+      final refreshed = await a.pastSessions(id, rid);
       if (mounted) {
         setState(() => _past = refreshed);
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -811,30 +866,16 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   }
 
   Future<void> _steerMember(Member m) async {
-    final rid = app.roomId;
+    final rid = _roomId;
     if (rid == null) return;
-    final ctrl = TextEditingController();
+    final a = app;
     final text = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('插话给 ${m.name}'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          minLines: 2,
-          maxLines: 4,
-          decoration: const InputDecoration(hintText: '输入补充方向或纠偏提示，热注入当前回合…'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('发送插话')),
-        ],
-      ),
+      builder: (_) => _SteerDialog(memberName: m.name),
     );
-    ctrl.dispose();
     if (text == null || text.isEmpty || !mounted) return;
     try {
-      final receipt = await app.steerMember(rid, m.id, turnKey: m.turnKey ?? 'active', text: text);
+      final receipt = await a.steerMember(rid, m.id, turnKey: m.turnKey ?? 'active', text: text);
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('${m.name}：${receipt.label}')));
       }
@@ -843,9 +884,19 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
     }
   }
 
+  Future<void> _cancelTurn() async {
+    setState(() => _error = null);
+    try {
+      await app.cancelTurn(id, roomId: _roomId);
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = describeMemberError(e));
+    }
+  }
+
   Future<void> _removeFromRoom(Member m) async {
-    final room = app.room;
+    final room = _room;
     if (room == null) return;
+    final a = app;
     final ok = await confirmAction(
       context,
       title: '把 ${m.name} 移出「${room.name}」？',
@@ -859,7 +910,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       _error = null;
     });
     try {
-      await app.removeMember(id);
+      await a.removeMember(id, room.id);
       if (!mounted) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
       Navigator.of(context).maybePop();
@@ -920,16 +971,18 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       listenable: Listenable.merge(listenables),
       builder: (context, _) {
         final m = memberNotifier?.value;
-        final room = app.room;
+        final room = _room;
         final ws = (_inRoom && room != null) ? app.workspaceOf(room.id, id) : null;
         final liveSettings = (_inRoom && room != null) ? (app.agentSettingsOf(room.id, id) ?? _baseSettings) : _baseSettings;
         final displayName = _isSystemSeat
             ? (id == orchestratorId ? '指挥者' : '书记员')
             : (_baseProfile?.name ?? m?.name ?? app.nameOf(id));
         final displayDesc = _isSystemSeat
-            ? (id == orchestratorId ? '系统席位 · 统筹分工、调度与验收' : '系统席位 · 轻量双轨纪要')
+            ? (id == orchestratorId ? '系统成员 · 负责分工、跟进与验收' : '系统成员 · 自动记录会议纪要')
             : (_baseProfile?.description.isNotEmpty == true ? _baseProfile!.description : (m?.description ?? ''));
         final vendor = _baseProfile?.vendor ?? m?.vendor ?? Vendor.openai;
+        final isKnownVendor = _baseProfile?.isKnownVendor ?? m?.isKnownVendor ?? true;
+        final vendorLabel = _baseProfile?.vendorLabel ?? m?.vendorLabel ?? vendor.label;
         final changes = _computeChanges();
         final dirtyTabs = {for (final ch in changes) ch.tab};
         final tabs = _visibleTabs;
@@ -970,7 +1023,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
                               ),
                               if (!_isSystemSeat) ...[
                                 const SizedBox(width: 8),
-                                Tag(vendor.label, color: c.accent),
+                                Tag(vendorLabel, color: c.accent),
                               ],
                             ],
                           ),
@@ -1044,13 +1097,13 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
                                   onJumpModel: () => setState(() => _tab = AgentPageTab.model),
                                   onJumpPermission: () => setState(() => _tab = AgentPageTab.permission),
                                   onVerifyWorkspace: _verifyWorkspace,
-                                  onChangeWorkspace: () => showWorkspaceEditor(context, id),
+                                  onChangeWorkspace: () => showWorkspaceEditor(context, id, roomId: _roomId),
                                   onTogglePast: _togglePast,
                                   onRestorePast: (app.capabilities.workspacesRestoreSession || app.isDemo)
                                       ? _restorePastSession
                                       : null,
                                   onSteer: m == null ? () {} : () => _steerMember(m),
-                                  onCancelTurn: () => app.cancelTurn(id),
+                                  onCancelTurn: _cancelTurn,
                                   onRemoveFromRoom: m == null ? () {} : () => _removeFromRoom(m),
                                 ),
                               AgentPageTab.role => _baseProfile == null
@@ -1075,11 +1128,15 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
                                   memberId: id,
                                   inRoom: _inRoom,
                                   vendor: vendor,
+                                  vendorLabel: vendorLabel,
+                                  isCustomAcp: !isKnownVendor,
                                   scope: _inRoom ? _modelScope : ModelEditScope.profile,
                                   onScopeChanged: (sc) {
                                     setState(() => _modelScope = sc);
-                                    final targetM = sc == ModelEditScope.seat ? _activeDraftSeatModel() : _draftProfileModel;
-                                    unawaited(_loadOptions(vendor, targetM));
+                                    if (isKnownVendor) {
+                                      final targetM = sc == ModelEditScope.seat ? _activeDraftSeatModel() : _draftProfileModel;
+                                      unawaited(_loadOptions(vendor, targetM));
+                                    }
                                   },
                                   supportsAgentPage: _supportsAgentPage,
                                   profileDefaultModel: _draftProfileModel,
@@ -1101,20 +1158,21 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
                                         _draftSeatModel = picked;
                                       }
                                     });
-                                    unawaited(_loadOptions(vendor, picked));
+                                    if (isKnownVendor) unawaited(_loadOptions(vendor, picked));
                                   },
                                   onRestoreFollowDefault: () {
                                     setState(() {
                                       _draftFollowDefault = true;
                                       _draftSeatModel = _draftProfileModel;
                                     });
-                                    unawaited(_loadOptions(vendor, _draftProfileModel));
+                                    if (isKnownVendor) unawaited(_loadOptions(vendor, _draftProfileModel));
                                   },
                                   onEffortChanged: (eff) => setState(() => _draftEffort = eff),
-                                  onRefreshCatalog: () => unawaited(_loadCatalog(vendor, refresh: true)),
+                                  onRefreshCatalog: isKnownVendor ? () => unawaited(_loadCatalog(vendor, refresh: true)) : null,
                                 ),
                               AgentPageTab.permission => PermissionTab(
                                   vendor: vendor,
+                                  isCustomAcp: !isKnownVendor,
                                   model: _activeDraftSeatModel(),
                                   settings: liveSettings,
                                   options: _options,
@@ -1183,6 +1241,42 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
           ),
         );
       },
+    );
+  }
+}
+
+class _SteerDialog extends StatefulWidget {
+  const _SteerDialog({required this.memberName});
+  final String memberName;
+
+  @override
+  State<_SteerDialog> createState() => _SteerDialogState();
+}
+
+class _SteerDialogState extends State<_SteerDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('插话给 ${widget.memberName}'),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        minLines: 2,
+        maxLines: 4,
+        decoration: const InputDecoration(hintText: '输入补充方向或纠偏提示，热注入当前回合…'),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(onPressed: () => Navigator.pop(context, _ctrl.text.trim()), child: const Text('发送插话')),
+      ],
     );
   }
 }

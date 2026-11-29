@@ -37,6 +37,10 @@ class Collaboration(ReviewService):
                 if not task or member not in task["participantIds"] or task["status"] != "running":
                     raise ApiError(403, "outside_mandate", "当前回合无此授权")
                 if name == "handoff":
+                    if task.get("protocol") == "debate":
+                        raise ApiError(
+                            400, "debate_protocol", "讨论由宿主按阶段安排发言，请用 debate_challenge 指名质询"
+                        )
                     to = args.get("to")
                     if (
                         task["mode"] not in ("discuss", "relay")

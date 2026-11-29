@@ -12,6 +12,7 @@ class PermissionTab extends StatefulWidget {
   const PermissionTab({
     super.key,
     required this.vendor,
+    this.isCustomAcp = false,
     required this.model,
     required this.settings,
     required this.options,
@@ -34,6 +35,7 @@ class PermissionTab extends StatefulWidget {
   });
 
   final Vendor vendor;
+  final bool isCustomAcp;
   final String model;
   final AgentSettings? settings;
   final AgentOptions? options;
@@ -51,7 +53,7 @@ class PermissionTab extends StatefulWidget {
   final ValueChanged<String> onPlanGateChanged;
   final ValueChanged<String> onIsolationChanged;
   final ValueChanged<String?> onApprovalsReviewerChanged;
-  final Future<void> Function(List<ApprovalRule> next) onSaveRules;
+  final Future<bool> Function(List<ApprovalRule> next) onSaveRules;
   final VoidCallback onRefreshRules;
 
   @override
@@ -243,7 +245,7 @@ class _PermissionTabState extends State<PermissionTab> {
                         label: (v) => v == 'worktree' ? '独立 Worktree 分支' : '共享本桌目录',
                         onChanged: widget.onIsolationChanged,
                       ),
-                      if (widget.vendor == Vendor.google && opt.supportsAgentName) ...[
+                      if (!widget.isCustomAcp && widget.vendor == Vendor.google && opt.supportsAgentName) ...[
                         const SizedBox(height: 12),
                         Text('Agy Agent 名称（可选）', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.textSecondary)),
                         const SizedBox(height: 6),
@@ -258,7 +260,7 @@ class _PermissionTabState extends State<PermissionTab> {
                           ),
                         ),
                       ],
-                      if (widget.vendor == Vendor.openai && opt.approvalsReviewers.length > 1) ...[
+                      if (!widget.isCustomAcp && widget.vendor == Vendor.openai && opt.approvalsReviewers.length > 1) ...[
                         const SizedBox(height: 12),
                         Text('审批复核人', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.textSecondary)),
                         const SizedBox(height: 6),

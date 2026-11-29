@@ -27,6 +27,7 @@ class ModelEffortPicker extends StatefulWidget {
   const ModelEffortPicker({
     super.key,
     required this.vendor,
+    this.vendorLabel,
     required this.selectedModel,
     required this.onModelChanged,
     this.catalog,
@@ -40,6 +41,7 @@ class ModelEffortPicker extends StatefulWidget {
   });
 
   final Vendor vendor;
+  final String? vendorLabel;
   final String selectedModel;
   final ValueChanged<String> onModelChanged;
   final ModelCatalog? catalog;
@@ -79,7 +81,7 @@ class _ModelEffortPickerState extends State<ModelEffortPicker> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionLabel(
-          '可选模型（${widget.vendor.label}）',
+          '可选模型（${widget.vendorLabel ?? widget.vendor.label}）',
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -235,6 +237,8 @@ class ModelTab extends StatelessWidget {
     required this.memberId,
     required this.inRoom,
     required this.vendor,
+    this.vendorLabel,
+    this.isCustomAcp = false,
     required this.scope,
     required this.onScopeChanged,
     required this.supportsAgentPage,
@@ -250,12 +254,14 @@ class ModelTab extends StatelessWidget {
     required this.onSelectModel,
     required this.onRestoreFollowDefault,
     required this.onEffortChanged,
-    required this.onRefreshCatalog,
+    this.onRefreshCatalog,
   });
 
   final String memberId;
   final bool inRoom;
   final Vendor vendor;
+  final String? vendorLabel;
+  final bool isCustomAcp;
   final ModelEditScope scope;
   final ValueChanged<ModelEditScope> onScopeChanged;
   final bool supportsAgentPage;
@@ -271,7 +277,7 @@ class ModelTab extends StatelessWidget {
   final ValueChanged<String> onSelectModel;
   final VoidCallback onRestoreFollowDefault;
   final ValueChanged<String?> onEffortChanged;
-  final VoidCallback onRefreshCatalog;
+  final VoidCallback? onRefreshCatalog;
 
   @override
   Widget build(BuildContext context) {
@@ -410,11 +416,12 @@ class ModelTab extends StatelessWidget {
         const SizedBox(height: 14),
         ModelEffortPicker(
           vendor: vendor,
+          vendorLabel: vendorLabel,
           selectedModel: activeModel,
           catalog: catalog,
           options: options,
           selectedEffort: selectedEffort,
-          showEffort: editingSeat,
+          showEffort: editingSeat && !isCustomAcp,
           refreshingCatalog: refreshingCatalog,
           loadingOptions: loadingOptions,
           onModelChanged: onSelectModel,

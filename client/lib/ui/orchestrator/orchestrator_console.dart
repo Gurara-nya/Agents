@@ -65,9 +65,52 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
   final _taskInstCtrl = TextEditingController();
   String? _editingOwnerId;
   String? _syncedTaskKey;
+  String? _observedRunId;
+
+  @override
+  void initState() {
+    super.initState();
+    _observedRunId = widget.room.selectedRunId.value;
+    widget.room.selectedRunId.addListener(_onSelectedRunChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant OrchestratorConsole oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.room, widget.room)) {
+      oldWidget.room.selectedRunId.removeListener(_onSelectedRunChanged);
+      widget.room.selectedRunId.addListener(_onSelectedRunChanged);
+      _resetRunScopedState(widget.room.selectedRunId.value);
+    }
+  }
+
+  void _onSelectedRunChanged() {
+    final next = widget.room.selectedRunId.value;
+    if (next == _observedRunId) return;
+    if (mounted) {
+      setState(() => _resetRunScopedState(next));
+    } else {
+      _resetRunScopedState(next);
+    }
+  }
+
+  void _resetRunScopedState(String? nextRunId) {
+    _observedRunId = nextRunId;
+    _selectedTaskId = null;
+    _selectedChannelId = null;
+    _hoverTaskId = null;
+    _viewIteration = null;
+    _itemsExpanded = null;
+    _lastMergeReceipt = null;
+    _editingOwnerId = null;
+    _syncedTaskKey = null;
+    _statusTimer?.cancel();
+    _statusMsg = null;
+  }
 
   @override
   void dispose() {
+    widget.room.selectedRunId.removeListener(_onSelectedRunChanged);
     _statusTimer?.cancel();
     _taskInstCtrl.dispose();
     super.dispose();
@@ -593,6 +636,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
             children: [
               if (run.state == RunState.draft || run.state == RunState.compiling) ...[
                 OrchestratorPlanCard(
+                  key: ValueKey(run.id),
                   room: widget.room,
                   run: run,
                   onTapOrchestrator: widget.onTapOrchestrator,

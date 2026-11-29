@@ -26,9 +26,13 @@ List<_Line> _parse(String diff) {
   final out = <_Line>[];
   var oldNo = 0;
   var newNo = 0;
+  var inHunk = false;
   final hunk = RegExp(r'^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@');
   for (final raw in diff.split('\n')) {
-    if (raw.startsWith('---') || raw.startsWith('+++')) {
+    if (raw.startsWith('diff --git ') || raw.startsWith('index ') || raw.startsWith('new file mode ') || raw.startsWith('deleted file mode ')) {
+      inHunk = false;
+      out.add(_Line(_LineType.meta, raw, null, null));
+    } else if (!inHunk && (raw.startsWith('--- ') || raw.startsWith('+++ '))) {
       out.add(_Line(_LineType.meta, raw, null, null));
     } else if (raw.startsWith('@@')) {
       final m = hunk.firstMatch(raw);
@@ -36,7 +40,16 @@ List<_Line> _parse(String diff) {
         oldNo = int.parse(m.group(1)!);
         newNo = int.parse(m.group(2)!);
       }
+      inHunk = true;
       out.add(_Line(_LineType.hunk, raw, null, null));
+    } else if (raw.startsWith(r'\ ')) {
+      out.add(_Line(_LineType.meta, raw, null, null));
+    } else if (inHunk && raw.startsWith('+')) {
+      out.add(_Line(_LineType.add, raw.substring(1), null, newNo++));
+    } else if (inHunk && raw.startsWith('-')) {
+      out.add(_Line(_LineType.del, raw.substring(1), oldNo++, null));
+    } else if (!inHunk && (raw.startsWith('---') || raw.startsWith('+++'))) {
+      out.add(_Line(_LineType.meta, raw, null, null));
     } else if (raw.startsWith('+')) {
       out.add(_Line(_LineType.add, raw.substring(1), null, newNo++));
     } else if (raw.startsWith('-')) {
@@ -251,6 +264,27 @@ class _DiffViewState extends State<DiffView> {
                 final totalW = cons.maxWidth < 560 ? 560.0 : cons.maxWidth;
                 final halfW = (totalW - 1) / 2;
                 var hunkIdx = 0;
+                final splitChildren = <Widget>[];
+                for (final r in splitRows) {
+                  if (r.hunkHeader != null) {
+                    final ord = hunkIdx++;
+                    splitChildren.add(Container(
+                      key: _hunkKeys.putIfAbsent(ord, GlobalKey.new),
+                      color: c.accent.withValues(alpha: ord == _activeHunk ? 0.18 : 0.08),
+                      padding: const EdgeInsets.fromLTRB(10, 5, 16, 5),
+                      child: Text(r.hunkHeader!, style: mono.copyWith(color: c.accent, fontSize: 11.5)),
+                    ));
+                  } else {
+                    splitChildren.add(Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        splitCell(r.left, isRight: false, width: halfW),
+                        Container(width: 1, height: 18, color: c.divider),
+                        splitCell(r.right, isRight: true, width: halfW),
+                      ],
+                    ));
+                  }
+                }
                 return SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: SizedBox(
@@ -259,28 +293,7 @@ class _DiffViewState extends State<DiffView> {
                       padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final r in splitRows)
-                            if (r.hunkHeader != null)
-                              Builder(builder: (context) {
-                                final ord = hunkIdx++;
-                                return Container(
-                                  key: _hunkKeys.putIfAbsent(ord, GlobalKey.new),
-                                  color: c.accent.withValues(alpha: ord == _activeHunk ? 0.18 : 0.08),
-                                  padding: const EdgeInsets.fromLTRB(10, 5, 16, 5),
-                                  child: Text(r.hunkHeader!, style: mono.copyWith(color: c.accent, fontSize: 11.5)),
-                                );
-                              })
-                            else
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  splitCell(r.left, isRight: false, width: halfW),
-                                  Container(width: 1, height: 18, color: c.divider),
-                                  splitCell(r.right, isRight: true, width: halfW),
-                                ],
-                              ),
-                        ],
+                        children: splitChildren,
                       ),
                     ),
                   ),

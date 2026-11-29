@@ -84,7 +84,7 @@ class Sidebar extends StatelessWidget {
                 rowHeight: rowHeight + 2,
               ),
               const SizedBox(height: 14),
-              const _Header('系统席位'),
+              const _Header('系统成员'),
               if (app.capabilities.orchestratorV1 || app.isDemo)
                 _OrchestratorRow(height: rowHeight + 2),
               _ScribeRow(height: rowHeight + 2),
@@ -830,7 +830,13 @@ class _Footer extends StatelessWidget {
             ),
           ),
           ListenableBuilder(
-            listenable: Listenable.merge([app.pendingApprovals, app.pendingQuestions]),
+            listenable: Listenable.merge([
+              app.pendingApprovals,
+              app.pendingQuestions,
+              app.serverAttention,
+              app.collabTick,
+              ?app.roomController,
+            ]),
             builder: (context, _) {
               final count = app.attentionCount;
               return IconAction(
@@ -839,7 +845,7 @@ class _Footer extends StatelessWidget {
                 iconSize: 16,
                 color: count > 0 ? c.warning : null,
                 badge: count,
-                tooltip: '注意力收件箱（Ctrl+Shift+A）',
+                tooltip: '待处理（Ctrl+Shift+A）',
                 onTap: () => showAttentionSheet(context),
               );
             },
@@ -862,198 +868,221 @@ class _Footer extends StatelessWidget {
 Future<void> _showCreateRoomDialog(BuildContext context, AppController app, VoidCallback? onRoomOpened) async {
   final project = app.project;
   if (project == null) return;
-  final nameCtrl = TextEditingController();
-  final goalCtrl = TextEditingController();
-  final allMembers = [for (final n in app.members) n.value.id];
-  final selected = Set<String>.from(allMembers);
-  var creating = false;
-  String? error;
-
   await showAdaptiveSheet<void>(
     context,
     maxWidth: 480,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) {
-        final c = ctx.colors;
-        Future<void> submit() async {
-          final name = nameCtrl.text.trim();
-          if (name.isEmpty) {
-            setState(() => error = '请填写专题圆桌名称');
-            return;
-          }
-          setState(() {
-            creating = true;
-            error = null;
-          });
-          try {
-            await app.createRoom(name: name, memberIds: selected.toList(), goal: goalCtrl.text.trim());
-            if (!ctx.mounted) return;
-            Navigator.pop(ctx);
-            onRoomOpened?.call();
-          } on Object catch (e) {
-            if (ctx.mounted) {
-              setState(() {
-                creating = false;
-                error = '$e';
-              });
-            }
-          }
-        }
+    builder: (ctx) => _CreateRoomDialogBody(app: app, project: project, onRoomOpened: onRoomOpened),
+  );
+}
 
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 14, 10),
-              child: Row(
-                children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: c.accent.withValues(alpha: c.isDark ? 0.18 : 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(Icons.forum_outlined, size: 17, color: c.accent),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('新建专题圆桌', style: ctx.textStyles.titleMedium),
-                        Text(
-                          '${project.name} · 共用分支 ${project.git.branch}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconAction(icon: Icons.close_rounded, tooltip: '关闭', onTap: () => Navigator.pop(ctx)),
-                ],
+class _CreateRoomDialogBody extends StatefulWidget {
+  const _CreateRoomDialogBody({required this.app, required this.project, this.onRoomOpened});
+  final AppController app;
+  final Project project;
+  final VoidCallback? onRoomOpened;
+
+  @override
+  State<_CreateRoomDialogBody> createState() => _CreateRoomDialogBodyState();
+}
+
+class _CreateRoomDialogBodyState extends State<_CreateRoomDialogBody> {
+  final _nameCtrl = TextEditingController();
+  final _goalCtrl = TextEditingController();
+  late final List<String> _allMembers = [for (final n in widget.app.members) n.value.id];
+  late final Set<String> _selected = Set<String>.from(_allMembers);
+  bool _creating = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _goalCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_creating) return;
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = '请填写专题圆桌名称');
+      return;
+    }
+    setState(() {
+      _creating = true;
+      _error = null;
+    });
+    try {
+      await widget.app.createRoom(name: name, memberIds: _selected.toList(), goal: _goalCtrl.text.trim());
+      if (!mounted) return;
+      Navigator.pop(context);
+      widget.onRoomOpened?.call();
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _creating = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final app = widget.app;
+    final project = widget.project;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 14, 10),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: c.accent.withValues(alpha: c.isDark ? 0.18 : 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.forum_outlined, size: 17, color: c.accent),
               ),
-            ),
-            Divider(height: 1, color: c.divider),
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+              const SizedBox(width: 10),
+              Expanded(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Text(error!, style: TextStyle(fontSize: 12, color: c.danger)),
-                      ),
-                    TextField(
-                      controller: nameCtrl,
-                      autofocus: true,
-                      onChanged: (_) => setState(() => error = null),
-                      onSubmitted: (_) => submit(),
-                      style: TextStyle(fontSize: 13.5, color: c.text),
-                      decoration: InputDecoration(
-                        labelText: '专题圆桌名称',
-                        hintText: '例如：性能优化圆桌 / 接口联调',
-                        filled: true,
-                        fillColor: c.isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.03),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                        isDense: true,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: goalCtrl,
-                      style: TextStyle(fontSize: 13, color: c.text),
-                      decoration: InputDecoration(
-                        labelText: '会议桌初始目标（可选）',
-                        filled: true,
-                        fillColor: c.isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.03),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                        isDense: true,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Text('参会角色（各自绑定独立会话 ID）', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 7,
-                      runSpacing: 7,
-                      children: [
-                        for (final id in allMembers)
-                          Pressable(
-                            onTap: () => setState(() {
-                              if (selected.contains(id)) {
-                                if (selected.length > 1) selected.remove(id);
-                              } else {
-                                selected.add(id);
-                              }
-                            }),
-                            pressScale: 0.96,
-                            builder: (context, hi, _) {
-                              final on = selected.contains(id);
-                              final ink = memberStyle(id, name: app.nameOf(id)).ink(c.isDark);
-                              return AnimatedContainer(
-                                duration: Motion.fast,
-                                padding: const EdgeInsets.fromLTRB(5, 4, 10, 4),
-                                decoration: BoxDecoration(
-                                  color: on ? ink.withValues(alpha: c.isDark ? 0.2 : 0.12) : (hi ? c.hover : c.card),
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(color: on ? ink.withValues(alpha: 0.55) : c.paneBorder),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    MemberAvatar(memberId: id, name: app.nameOf(id), size: 20, ring: false),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      app.nameOf(id),
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: on ? FontWeight.w600 : FontWeight.w400,
-                                        color: on ? c.text : c.textSecondary,
-                                      ),
-                                    ),
-                                    if (on) ...[
-                                      const SizedBox(width: 4),
-                                      Icon(Icons.check_rounded, size: 13, color: ink),
-                                    ],
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                      ],
+                    Text('新建专题圆桌', style: context.textStyles.titleMedium),
+                    Text(
+                      '${project.name} · 共用分支 ${project.git.branch}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: c.textTertiary),
                     ),
                   ],
                 ),
               ),
-            ),
-            Divider(height: 1, color: c.divider),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(onPressed: creating ? null : () => Navigator.pop(ctx), child: const Text('取消')),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: creating ? null : submit,
-                    child: creating
-                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8))
-                        : const Text('创建圆桌'),
+              IconAction(icon: Icons.close_rounded, tooltip: '关闭', onTap: () => Navigator.pop(context)),
+            ],
+          ),
+        ),
+        Divider(height: 1, color: c.divider),
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(_error!, style: TextStyle(fontSize: 12, color: c.danger)),
                   ),
-                ],
-              ),
+                TextField(
+                  controller: _nameCtrl,
+                  autofocus: true,
+                  enabled: !_creating,
+                  onChanged: (_) => setState(() => _error = null),
+                  onSubmitted: (_) => _submit(),
+                  style: TextStyle(fontSize: 13.5, color: c.text),
+                  decoration: InputDecoration(
+                    labelText: '专题圆桌名称',
+                    hintText: '例如：性能优化圆桌 / 接口联调',
+                    filled: true,
+                    fillColor: c.isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.03),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _goalCtrl,
+                  enabled: !_creating,
+                  style: TextStyle(fontSize: 13, color: c.text),
+                  decoration: InputDecoration(
+                    labelText: '这个圆桌的目标（可选）',
+                    filled: true,
+                    fillColor: c.isDark ? Colors.white.withValues(alpha: 0.04) : Colors.black.withValues(alpha: 0.03),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text('参会角色（各自绑定独立会话 ID）', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 7,
+                  runSpacing: 7,
+                  children: [
+                    for (final id in _allMembers)
+                      Pressable(
+                        onTap: () => setState(() {
+                          if (_selected.contains(id)) {
+                            if (_selected.length > 1) _selected.remove(id);
+                          } else {
+                            _selected.add(id);
+                          }
+                        }),
+                        pressScale: 0.96,
+                        builder: (context, hi, _) {
+                          final on = _selected.contains(id);
+                          final ink = memberStyle(id, name: app.nameOf(id)).ink(c.isDark);
+                          return AnimatedContainer(
+                            duration: Motion.fast,
+                            padding: const EdgeInsets.fromLTRB(5, 4, 10, 4),
+                            decoration: BoxDecoration(
+                              color: on ? ink.withValues(alpha: c.isDark ? 0.2 : 0.12) : (hi ? c.hover : c.card),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: on ? ink.withValues(alpha: 0.55) : c.paneBorder),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                MemberAvatar(memberId: id, name: app.nameOf(id), size: 20, ring: false),
+                                const SizedBox(width: 6),
+                                Text(
+                                  app.nameOf(id),
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                                    color: on ? c.text : c.textSecondary,
+                                  ),
+                                ),
+                                if (on) ...[
+                                  const SizedBox(width: 4),
+                                  Icon(Icons.check_rounded, size: 13, color: ink),
+                                ],
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ],
             ),
-          ],
-        );
-      },
-    ),
-  );
-  nameCtrl.dispose();
-  goalCtrl.dispose();
+          ),
+        ),
+        Divider(height: 1, color: c.divider),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(onPressed: _creating ? null : () => Navigator.pop(context), child: const Text('取消')),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: _creating ? null : _submit,
+                child: _creating
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8))
+                    : const Text('创建圆桌'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }

@@ -125,7 +125,9 @@ class DeliveryQueue:
         if orch := getattr(self, "orchestrator", None):
             orch.completed(room, turn, "cancelled")
         task = self.s.task(room, row["task"])
-        if row["task"] and task.get("id") == row["task"] and task.get("status") in ("running", "paused"):
+        if row["task"] and task.get("id") == row["task"] and task.get("protocol") == "debate":
+            self.debate_settled(row, "cancelled")
+        elif row["task"] and task.get("id") == row["task"] and task.get("status") in ("running", "paused"):
             remaining = self.s.sql.execute(
                 "SELECT 1 FROM host_work WHERE room=? AND task=? AND state IN ('queued','preparing','working') LIMIT 1",
                 (room, row["task"]),

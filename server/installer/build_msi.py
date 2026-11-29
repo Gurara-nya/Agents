@@ -116,9 +116,9 @@ def payload(msi, db, folder):
         ],
     )
     shortcuts = (
-        ("StartHost", "Start|启动 AgentsHost", "[#HostExe]", "start --port [HOSTPORT]", "启动后端并显示连接地址"),
-        ("DiagnoseHost", "Diagnose|环境诊断", "[#HostExe]", "diagnose --port [HOSTPORT]", "查看服务状态、厂商 CLI 和日志位置"),
-        ("Guide", "Guide|使用指南", "[INSTALLFOLDER]QUICKSTART.txt", None, "首次连接、厂商安装入口和升级说明"),
+        ("StartHost", "Start|启动 AgentsHost", "[#HostExe]", "start --port [HOSTPORT]", "启动主机并显示连接地址和配对步骤"),
+        ("DiagnoseHost", "Diagnose|环境诊断", "[#HostExe]", "diagnose --port [HOSTPORT]", "连不上或成员不回答时，查看原因和解决办法"),
+        ("Guide", "Guide|使用指南", "[INSTALLFOLDER]QUICKSTART.txt", None, "第一次连接、安装 AI 工具和升级的说明"),
     )
     msi.add_data(db, "Shortcut", [
         (key, "HOSTMENU", name, "Settings", target, args, description, None, None, None, 1, "INSTALLFOLDER")

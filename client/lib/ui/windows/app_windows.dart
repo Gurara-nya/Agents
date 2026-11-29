@@ -89,6 +89,14 @@ class AppWindows extends ChangeNotifier {
     }
   }
 
+  /// 淘汰或重置某个圆桌的 RoomController 前，关闭该圆桌打开的原生详情窗。
+  void closeForRoom(String connectionKey, String roomId) {
+    final prefix = '$connectionKey:turn:$roomId:';
+    for (final e in entries.where((e) => e.key.startsWith(prefix)).toList()) {
+      e.controller.destroy();
+    }
+  }
+
   /// 关闭全部独立窗口。
   void closeAll() {
     for (final e in entries.toList()) {

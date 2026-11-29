@@ -22,7 +22,7 @@ class RulesSection extends StatefulWidget {
   final bool loading;
   final bool busy;
   final String? error;
-  final Future<void> Function(List<ApprovalRule> next) onSaveRules;
+  final Future<bool> Function(List<ApprovalRule> next) onSaveRules;
   final VoidCallback onRefresh;
 
   @override
@@ -53,8 +53,8 @@ class _RulesSectionState extends State<RulesSection> {
     } else {
       rule = ApprovalRule(id: '', match: 'pathGlob', decision: _decision, glob: raw);
     }
-    _patternCtrl.clear();
-    await widget.onSaveRules([...doc.rules, rule]);
+    final ok = await widget.onSaveRules([...doc.rules, rule]);
+    if (ok && mounted) _patternCtrl.clear();
   }
 
   Future<void> _removeRule(ApprovalRule target) async {
@@ -125,6 +125,20 @@ class _RulesSectionState extends State<RulesSection> {
               ),
             ),
           // 新增规则
+          if (doc == null)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+              decoration: BoxDecoration(
+                color: c.codeBg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: c.paneBorder),
+              ),
+              child: Text(
+                '当前宿主未启用规则列表或加载失败，点击右上角刷新重试。',
+                style: TextStyle(fontSize: 12, color: c.textSecondary, height: 1.45),
+              ),
+            )
+          else
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(

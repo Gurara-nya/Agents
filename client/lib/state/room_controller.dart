@@ -100,10 +100,108 @@ class RoomController extends ChangeNotifier {
 
   List<TimelineRound> _rounds = const [];
   final Map<String, String> _roundOf = {};
+  final Map<String, String> _foldedInto = {};
+  final Map<String, List<ValueNotifier<Message>>> _companionPosts = {};
+  String? _pendingJumpId;
 
   /// 按轮次组织的时间线（正序）。一轮 = 你的一条发言 + 它引发的全部成员回复与系统事件。
   List<TimelineRound> get rounds => _rounds;
-  String? roundOf(String messageId) => _roundOf[messageId];
+  String? roundOf(String messageId) => _roundOf[effectiveMessageId(messageId)];
+
+  /// 若某条消息（例如同回合内 `send_message` 面向用户/全群发出的伴随 `post_*`）已折叠进所属回合消息，
+  /// 返回其宿主回合消息 ID；否则返回原 ID。
+  String effectiveMessageId(String messageId) => _foldedInto[messageId] ?? messageId;
+
+  /// 与某条回合回复折叠合并的同回合伴随消息（例如 `meta.producerTurnKey` 指向本回合的 `post_*`）。
+  List<ValueNotifier<Message>> companionPostsOf(String messageId) => _companionPosts[messageId] ?? const [];
+
+  static String _normText(String s) => s.trim().replaceAll(RegExp(r'\s+'), ' ');
+
+  /// 回合的最终答复是不是对同回合 send_message 发言的“小结”（例如“已在圆桌回复……（post_…）”）：
+  /// 提到了伴随消息的 ID，或不比最长的伴随发言更长。进行中的回合不判定，避免正文来回跳。
+  bool _isTurnReport(Message m, List<ValueNotifier<Message>> companions) {
+    if (m.isStreaming) return false;
+    final own = _normText(m.body);
+    if (own.isEmpty) return false;
+    if (companions.any((c) => own.contains(c.value.id))) return true;
+    var longest = 0;
+    for (final c in companions) {
+      final len = _normText(c.value.body).length;
+      if (len > longest) longest = len;
+    }
+    return longest > 0 && own.length <= longest;
+  }
+
+  /// 回合回复的最终展示正文：并入同回合伴随发言并去重，一个模型一轮只显示一份正文。
+  /// 伴随发言是正文、最终答复只是小结时，小结改由 [turnReportOf] 单独提供。
+  String effectiveBodyOf(Message m) {
+    final companions = _companionPosts[m.id];
+    if (companions == null || companions.isEmpty) return m.body;
+    final report = _isTurnReport(m, companions);
+    final parts = <String>[];
+    final seen = <String>{};
+    void add(String raw) {
+      final text = raw.trim();
+      if (text.isEmpty) return;
+      final norm = _normText(text);
+      if (seen.any((s) => s.contains(norm))) return;
+      seen.add(norm);
+      parts.add(text);
+    }
+
+    // 按时间顺序：回合中途发出的消息在前，最终答复（不只是小结时）在后。
+    for (final c in companions) {
+      add(c.value.body);
+    }
+    if (!report) add(m.body);
+    return parts.isEmpty ? m.body : parts.join('\n\n');
+  }
+
+  /// 回合小结：同回合用 send_message 发了正文时，最终答复（“已发送 / 已完成……”）折叠显示在卡片底部。
+  String? turnReportOf(Message m) {
+    final companions = _companionPosts[m.id];
+    if (companions == null || companions.isEmpty || !_isTurnReport(m, companions)) return null;
+    final own = m.body.trim();
+    final norm = _normText(own);
+    if (own.isEmpty || companions.any((c) => _normText(c.value.body).contains(norm))) return null;
+    return own;
+  }
+
+  /// 回合卡片的收件人：回合本身与同回合伴随消息的收件人合并（去掉自己；有具体对象时去掉 system）。
+  List<String> effectiveRecipientsOf(Message m) {
+    final companions = _companionPosts[m.id];
+    if (companions == null || companions.isEmpty) return m.to;
+    final all = <String>{
+      ...m.to,
+      for (final c in companions) ...c.value.to,
+    }..remove(m.authorId);
+    if (all.length > 1) all.remove(systemId);
+    return all.toList();
+  }
+
+  /// 回合回复的有效附件 ID（含已折叠同回合伴随消息的附件，去重保序）。
+  List<String> effectiveAttachmentIdsOf(Message m) {
+    final companions = _companionPosts[m.id];
+    if (companions == null || companions.isEmpty) return m.attachmentIds;
+    return [
+      ...{
+        ...m.attachmentIds,
+        for (final c in companions) ...c.value.attachmentIds,
+      },
+    ];
+  }
+
+  /// 回合回复的有效产物 ID（含已折叠同回合伴随消息的产物，去重保序）。
+  List<String> effectiveArtifactIdsOf(Message m) {
+    final companions = _companionPosts[m.id];
+    if (companions == null || companions.isEmpty) return m.artifactIds;
+    return [
+      ...{
+        ...m.artifactIds,
+        for (final c in companions) ...c.value.artifactIds,
+      },
+    ];
+  }
 
   /// 尚未载入完整消息的更早轮次摘要（来自 `GET rooms/{r}/rounds`）。
   List<RoundSummary> get unloadedOlderRounds {
@@ -218,16 +316,91 @@ class RoomController extends ChangeNotifier {
     return !filtering || authorFilter.value.contains(m.authorId);
   }
 
-  /// 按作者统计已加载的发言条数（用于筛选提示）。
-  int countBy(Set<String> authors) =>
-      _messages.values.where((n) => !n.value.isEvent && authors.contains(n.value.authorId)).length;
+  /// 按作者统计已加载的发言条数（用于筛选提示；已折叠进回合的伴随消息不重复计数）。
+  int countBy(Set<String> authors) => _messages.values
+      .where((n) => !n.value.isEvent && !_foldedInto.containsKey(n.value.id) && authors.contains(n.value.authorId))
+      .length;
 
   void _rebuildRounds() {
     final rounds = <TimelineRound>[];
     final byId = <String, TimelineRound>{};
     _roundOf.clear();
+    _foldedInto.clear();
+    _companionPosts.clear();
+
+    // 预索引：turnKey -> 回合消息 ID、被引用的消息 ID、跨成员交接来源 ID。
+    final byTurnKey = <String, String>{};
+    final repliedTo = <String>{};
+    final handoffSources = <String>{};
+    for (final id in _order) {
+      final m = _messages[id]?.value;
+      if (m == null) continue;
+      if (!m.isEvent && !m.isUser) {
+        final tk = m.processRef?.turnKey;
+        if (tk != null && tk.isNotEmpty) byTurnKey[tk] = m.id;
+      }
+      if (m.replyToId != null) repliedTo.add(m.replyToId!);
+      if (m.isEvent && m.meta['type'] == 'handoff') {
+        final src = m.meta['fromMessageId'];
+        final to = m.meta['to'];
+        if (src is String && src.isNotEmpty && to != userId) {
+          handoffSources.add(src);
+        }
+      }
+    }
+
+    // 一位成员的一个回合只显示为一张卡片：回合里调用 send_message 发出的消息（meta.producerTurnKey 指向本回合，
+    // 无论发给谁、是否被接力引用）都并进这个回合。宿主会把回合的最终答复也公开发布，
+    // 所以不合并时，同一个模型一轮会出现“正文一条 + 『已发送……』小结一条”两条回复。
+    // 被引用的已合并消息通过 effectiveMessageId 映射回回合卡片（时间线归轮、回合流程连线、跳转）。
+    for (final id in _order) {
+      final n = _messages[id];
+      if (n == null) continue;
+      final m = n.value;
+      if (m.isEvent || m.isUser || m.processRef != null) continue;
+
+      String? parentId;
+      final producerKey = m.meta['producerTurnKey'];
+      final legacy = producerKey is! String || producerKey.isEmpty;
+      // 旧宿主没有回填 producerTurnKey 时只按正文一致判断，且不动发给其他成员 / 被接力引用的消息。
+      if (legacy && m.to.any((target) => target != userId && target != m.authorId)) continue;
+      if (legacy && (repliedTo.contains(m.id) || handoffSources.contains(m.id))) continue;
+      if (!legacy) {
+        final cand = byTurnKey[producerKey] ?? (_messages.containsKey(producerKey) ? producerKey : null);
+        final parent = cand == null ? null : _messages[cand]?.value;
+        if (parent != null &&
+            parent.id != m.id &&
+            !parent.isEvent &&
+            !parent.isUser &&
+            parent.authorId == m.authorId) {
+          parentId = parent.id;
+        }
+      } else if (m.id.startsWith('post_') && m.body.trim().isNotEmpty) {
+        // 兼容未回填 producerTurnKey 的旧宿主记录：仅在同轮同作者且正文一致时折叠。
+        final norm = _normText(m.body);
+        for (final otherId in _order) {
+          if (otherId == m.id) continue;
+          final other = _messages[otherId]?.value;
+          if (other == null || other.isEvent || other.isUser || other.processRef == null) continue;
+          if (other.authorId != m.authorId) continue;
+          final sameRound = (m.roundId != null && other.roundId == m.roundId) ||
+              (m.replyToId != null && other.replyToId == m.replyToId);
+          if (!sameRound) continue;
+          if (other.body.trim().isNotEmpty && _normText(other.body) == norm) {
+            parentId = other.id;
+            break;
+          }
+        }
+      }
+      if (parentId != null) {
+        _foldedInto[m.id] = parentId;
+        (_companionPosts[parentId] ??= []).add(n);
+      }
+    }
+
     TimelineRound? latest;
     for (final id in _order) {
+      if (_foldedInto.containsKey(id)) continue;
       final n = _messages[id];
       if (n == null) continue;
       final m = n.value;
@@ -241,7 +414,7 @@ class RoomController extends ChangeNotifier {
         continue;
       }
       if (target == null && m.replyToId != null) {
-        final rid = _roundOf[m.replyToId!];
+        final rid = _roundOf[effectiveMessageId(m.replyToId!)];
         if (rid != null) target = byId[rid];
       }
       target ??= latest;
@@ -253,6 +426,10 @@ class RoomController extends ChangeNotifier {
       }
       target.items.add(n);
       _roundOf[m.id] = target.id;
+    }
+    for (final entry in _foldedInto.entries) {
+      final parentRound = _roundOf[entry.value];
+      if (parentRound != null) _roundOf[entry.key] = parentRound;
     }
     _rounds = rounds;
   }
@@ -299,13 +476,14 @@ class RoomController extends ChangeNotifier {
   /// 需要用户注意的失败/待核对/阻塞消息（供注意力收件箱聚合）。
   List<Message> get attentionMessages => [
         for (final id in _order.reversed)
-          if (_messages[id]?.value case final m?)
-            if (!m.isEvent &&
-                (m.state == MessageState.failed ||
-                    m.state == MessageState.uncertain ||
-                    m.purpose == 'blocker' ||
-                    m.purpose == 'decision_needed'))
-              m,
+          if (!_foldedInto.containsKey(id))
+            if (_messages[id]?.value case final m?)
+              if (!m.isEvent &&
+                  (m.state == MessageState.failed ||
+                      m.state == MessageState.uncertain ||
+                      m.purpose == 'blocker' ||
+                      m.purpose == 'decision_needed'))
+                m,
       ];
 
   /// 将双轨纪要按 milestoneId 与时间锚点（alignedAt）对齐分组，最新节点在最下方（正序时间轴）。
@@ -344,7 +522,10 @@ class RoomController extends ChangeNotifier {
   List<MinuteEntry> scribeMinutesForRound(TimelineRound round) {
     final ids = <String>{
       if (round.root != null) round.root!.value.id,
-      for (final n in round.items) n.value.id,
+      for (final n in round.items) ...[
+        n.value.id,
+        for (final c in companionPostsOf(n.value.id)) c.value.id,
+      ],
     };
     final idx = _rounds.indexOf(round);
     final nextStart = (idx >= 0 && idx + 1 < _rounds.length) ? _rounds[idx + 1].start : null;
@@ -375,14 +556,28 @@ class RoomController extends ChangeNotifier {
       if (_disposed || generation != _loadGeneration) return;
       _snapshotCursor = snap.cursor;
       onSnapshot?.call(snap);
-      for (final n in _messages.values) {
-        n.dispose();
-      }
+      final oldMessages = Map<String, ValueNotifier<Message>>.of(_messages);
       _order.clear();
       _messages.clear();
       for (final m in snap.messages) {
+        final existing = _messages[m.id];
+        if (existing != null) {
+          if (m.revision >= existing.value.revision) {
+            existing.value = m;
+          }
+          continue;
+        }
         _order.add(m.id);
-        _messages[m.id] = ValueNotifier(m);
+        final reused = oldMessages.remove(m.id);
+        if (reused != null) {
+          reused.value = m;
+          _messages[m.id] = reused;
+        } else {
+          _messages[m.id] = ValueNotifier(m);
+        }
+      }
+      for (final stale in oldMessages.values) {
+        stale.dispose();
       }
       _rebuildRounds();
       task = snap.task;
@@ -415,6 +610,11 @@ class RoomController extends ChangeNotifier {
       if (capabilities.roomsMemory) unawaited(_loadMemoryProposals(generation));
       if (capabilities.orchestratorV1 || backend.isDemo) unawaited(_loadRuns(generation));
       if (selectedArtifact.value != null) unawaited(ensureArtifactDiff(selectedArtifact.value!));
+      final pendingJump = _pendingJumpId;
+      _pendingJumpId = null;
+      if (pendingJump != null) {
+        unawaited(jumpTo(pendingJump));
+      }
     } on Object catch (e) {
       if (_disposed) return;
       if (generation != _loadGeneration) return;
@@ -1023,7 +1223,15 @@ class RoomController extends ChangeNotifier {
         final existing = _messages[message.id];
         if (existing != null) {
           if (message.revision >= existing.value.revision) {
+            final prev = existing.value;
             existing.value = message;
+            if (prev.roundId != message.roundId ||
+                prev.replyToId != message.replyToId ||
+                prev.processRef?.turnKey != message.processRef?.turnKey ||
+                prev.meta['producerTurnKey'] != message.meta['producerTurnKey']) {
+              _rebuildRounds();
+              _notify();
+            }
           }
           return;
         }
@@ -1076,6 +1284,7 @@ class RoomController extends ChangeNotifier {
         if (p.artifactIds != null && p.artifactIds!.isNotEmpty) {
           selectedArtifact.value = p.artifactIds!.first;
         }
+        final wasStreaming = m.isStreaming;
         n.value = m.copyWith(
           body: p.body,
           to: p.to,
@@ -1092,8 +1301,18 @@ class RoomController extends ChangeNotifier {
           updatedAt: p.updatedAt ?? m.updatedAt,
           purpose: p.purpose,
           systemPurpose: p.systemPurpose,
+          meta: p.meta,
         );
-        if (p.state == MessageState.failed || p.state == MessageState.uncertain) {
+        final hasLegacyPost = _order.any((id) => id.startsWith('post_') && !_foldedInto.containsKey(id));
+        if (hasLegacyPost && (p.body != null || p.processRef != null)) {
+          final prevFolded = _foldedInto.length;
+          _rebuildRounds();
+          if (_foldedInto.length != prevFolded) _notify();
+        }
+        if (n.value.isStreaming != wasStreaming ||
+            p.state == MessageState.failed ||
+            p.state == MessageState.uncertain ||
+            _foldedInto.containsKey(p.messageId)) {
           _notify();
         }
       case RoundUpdated(:final round):
@@ -1350,6 +1569,7 @@ class RoomController extends ChangeNotifier {
     List<String> attachmentIds = const [],
     Json? board,
     Json? orchestrate,
+    DebateOptions? discussion,
   }) async {
     final req = SendMessageRequest(
       clientMessageId: newId('msg'),
@@ -1363,9 +1583,10 @@ class RoomController extends ChangeNotifier {
       attachmentIds: attachmentIds,
       board: board,
       orchestrate: orchestrate,
+      discussion: mode == SendMode.discuss ? discussion : null,
     );
     final wakes = mode != SendMode.group && mode != SendMode.orchestrate;
-    final firstHop = mode.usesBudget ? recipients.take(1).toList() : recipients;
+    final firstHop = req.firstWake;
     _apply(MessageCreated(Message(
       id: req.clientMessageId,
       roomId: roomId,
@@ -1383,6 +1604,7 @@ class RoomController extends ChangeNotifier {
     try {
       await backend.sendMessage(req);
     } on BackendException catch (e) {
+      if (_disposed) rethrow;
       if (e.code == 'run_limit') {
         final removed = _messages.remove(req.clientMessageId);
         if (removed != null) {
@@ -1406,7 +1628,13 @@ class RoomController extends ChangeNotifier {
 
   /// F3：支持跳转到尚未加载的历史消息（优先 `messages?around=<id>&limit=41`，回退单条查询）。
   Future<void> jumpTo(String messageId) async {
-    if (!_messages.containsKey(messageId)) {
+    if (_disposed) return;
+    if (loading) {
+      _pendingJumpId = messageId;
+      return;
+    }
+    var resolvedId = effectiveMessageId(messageId);
+    if (!_messages.containsKey(resolvedId)) {
       try {
         if (capabilities.messagesRounds) {
           final page = await backend.listMessages(roomId, around: messageId, limit: 41);
@@ -1415,7 +1643,8 @@ class RoomController extends ChangeNotifier {
             _mergeMessages(page.items, prune: false);
           }
         }
-        if (!_messages.containsKey(messageId)) {
+        resolvedId = effectiveMessageId(messageId);
+        if (!_messages.containsKey(resolvedId)) {
           final msg = await backend.getMessage(roomId, messageId);
           if (_disposed) return;
           _mergeMessages([msg], prune: false);
@@ -1425,18 +1654,21 @@ class RoomController extends ChangeNotifier {
         return;
       }
     }
-    final target = _messages[messageId]?.value;
+    if (_disposed) return;
+    resolvedId = effectiveMessageId(messageId);
+    final target = _messages[resolvedId]?.value;
     if (target != null && !visible(target)) {
       if (target.isEvent) showEvents.value = true;
       clearFilter();
     }
-    final rid = _roundOf[messageId];
+    final rid = _roundOf[resolvedId];
     final round = rid == null ? null : _rounds.where((r) => r.id == rid).firstOrNull;
-    if (round != null && isRoundCollapsed(round) && round.root?.value.id != messageId) {
+    if (round != null && isRoundCollapsed(round) && round.root?.value.id != resolvedId) {
       setRoundCollapsed(round.id, false);
     }
+    if (_disposed) return;
     highlight.value = null;
-    highlight.value = messageId;
+    highlight.value = resolvedId;
   }
 
   void _notify() {

@@ -250,5 +250,9 @@ class TurnRunner:
                 orch.completed(room, row["reply"], state)
             task = self.s.task(room, row["task"])
             if row["task"] and task.get("id") == row["task"] and task.get("status") != "stopped":
-                task.update(status="awaitingUser", holderId="user")
-                self.s.save_task(room, task)
+                if task.get("protocol") == "debate":
+                    # 讨论里一位成员失败只算本阶段弃权，其他人的发言照常推进。
+                    self.debate_settled(row, state)
+                else:
+                    task.update(status="awaitingUser", holderId="user")
+                    self.s.save_task(room, task)

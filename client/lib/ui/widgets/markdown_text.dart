@@ -377,14 +377,31 @@ class _WebLinkChipState extends State<_WebLinkChip> {
   bool _hover = false;
 
   void _openUrl(BuildContext context) {
+    final uri = Uri.tryParse(widget.url.trim());
+    final safeUrl = uri != null &&
+            (uri.scheme == 'http' || uri.scheme == 'https') &&
+            uri.host.isNotEmpty &&
+            !RegExp(r'[\x00-\x1F\x7F]').hasMatch(widget.url)
+        ? uri.toString()
+        : null;
+    if (safeUrl == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('不支持打开此链接格式')));
+      return;
+    }
     if (Platform.isWindows) {
-      unawaited(Process.start('cmd', ['/c', 'start', '', widget.url], runInShell: false).catchError((Object _) async {
-        await Clipboard.setData(ClipboardData(text: widget.url));
-        return Process.start('cmd', ['/c', 'exit', '0']);
-      }));
+      // 使用 rundll32 url.dll,FileProtocolHandler 直接交给系统默认浏览器，绕过 cmd.exe 对 &/|/^ 等元字符的解析。
+      unawaited(Process.start('rundll32', ['url.dll,FileProtocolHandler', safeUrl], runInShell: false).then(
+        (_) {},
+        onError: (Object _) {
+          Clipboard.setData(ClipboardData(text: safeUrl));
+          if (context.mounted) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已复制链接：$safeUrl')));
+          }
+        },
+      ));
     } else {
-      Clipboard.setData(ClipboardData(text: widget.url));
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已复制链接：${widget.url}')));
+      Clipboard.setData(ClipboardData(text: safeUrl));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已复制链接：$safeUrl')));
     }
   }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -501,7 +502,10 @@ String stepHeadline(TurnProcess p, ProcessStep s) {
         final stats = [if (add > 0) '+$add', if (del > 0) '−$del'].join(' ');
         return '${s.title} $stats';
       }
-      final n = (s.attributes['files'] as num?)?.toInt();
+      final rawFiles = s.attributes['files'];
+      final n = rawFiles is num
+          ? rawFiles.toInt()
+          : (rawFiles is List ? (rawFiles.isNotEmpty ? rawFiles.length : null) : (s.attributes['fileCount'] as num?)?.toInt());
       return n == null ? s.title : '${s.title} · $n 个文件';
     }
     final add = files.fold(0, (a, f) => a + f.additions), del = files.fold(0, (a, f) => a + f.deletions);
@@ -621,56 +625,65 @@ class ApprovalActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
-    final a = room.approvals.where((x) => x.id == approvalId).firstOrNull;
-    if (a == null || !a.isPending) return const SizedBox.shrink();
-    final ordered = [
-      ...a.options.where((o) => !o.kind.isAllow),
-      ...a.options.where((o) => o.kind == PermissionKind.allowAlways),
-      ...a.options.where((o) => o.kind == PermissionKind.allowOnce),
-    ];
-    Widget button(PermissionOption o) {
-      final primary = o.kind == PermissionKind.allowOnce;
-      final accentSubtle = o.kind == PermissionKind.allowAlways;
-      return Pressable(
-        onTap: () => AppScope.read(context).resolveApproval(a, o.id),
-        pressScale: 0.94,
-        // 注意不要给 Container 设 alignment：在 Wrap 里那会让每个按钮撑满整行，变成三条通栏大按钮。
-        builder: (context, hi, _) => AnimatedContainer(
-          duration: Motion.fast,
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: primary
-                ? Color.lerp(c.accent, Colors.white, hi ? 0.12 : 0)
-                : accentSubtle
-                    ? c.accent.withValues(alpha: hi ? 0.22 : 0.13)
-                    : (hi ? c.hover : (c.isDark ? Colors.white.withValues(alpha: 0.07) : Colors.black.withValues(alpha: 0.05))),
-            borderRadius: BorderRadius.circular(14),
-            border: accentSubtle ? Border.all(color: c.accent.withValues(alpha: 0.4)) : null,
-          ),
-          child: Align(
-            widthFactor: 1,
-            child: Text(
-              o.label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
-                color: primary ? Colors.white : (accentSubtle ? c.accent : c.text),
+    return ListenableBuilder(
+      listenable: room,
+      builder: (context, _) {
+        final c = context.colors;
+        final a = room.approvals.where((x) => x.id == approvalId).firstOrNull;
+        if (a == null || !a.isPending) return const SizedBox.shrink();
+        final ordered = [
+          ...a.options.where((o) => !o.kind.isAllow),
+          ...a.options.where((o) => o.kind == PermissionKind.allowAlways),
+          ...a.options.where((o) => o.kind == PermissionKind.allowOnce),
+        ];
+        Widget button(PermissionOption o) {
+          final primary = o.kind == PermissionKind.allowOnce;
+          final accentSubtle = o.kind == PermissionKind.allowAlways;
+          return Pressable(
+            onTap: () => unawaited(AppScope.read(context).resolveApproval(a, o.id).catchError((Object e) {
+              if (context.mounted) {
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('提交失败：$e')));
+              }
+            })),
+            pressScale: 0.94,
+            // 注意不要给 Container 设 alignment：在 Wrap 里那会让每个按钮撑满整行，变成三条通栏大按钮。
+            builder: (context, hi, _) => AnimatedContainer(
+              duration: Motion.fast,
+              height: 28,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: primary
+                    ? Color.lerp(c.accent, Colors.white, hi ? 0.12 : 0)
+                    : accentSubtle
+                        ? c.accent.withValues(alpha: hi ? 0.22 : 0.13)
+                        : (hi ? c.hover : (c.isDark ? Colors.white.withValues(alpha: 0.07) : Colors.black.withValues(alpha: 0.05))),
+                borderRadius: BorderRadius.circular(14),
+                border: accentSubtle ? Border.all(color: c.accent.withValues(alpha: 0.4)) : null,
+              ),
+              child: Align(
+                widthFactor: 1,
+                child: Text(
+                  o.label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
+                    color: primary ? Colors.white : (accentSubtle ? c.accent : c.text),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-      );
-    }
+          );
+        }
 
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        children: [for (final o in ordered) button(o)],
-      ),
+        return Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [for (final o in ordered) button(o)],
+          ),
+        );
+      },
     );
   }
 }
@@ -708,7 +721,7 @@ class _StopTurnButtonState extends State<StopTurnButton> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await app.cancelTurn(widget.memberId, roomId: widget.roomId, turnKey: widget.turnKey);
-      messenger?.showSnackBar(SnackBar(content: Text('已请求停止 ${app.nameOf(widget.memberId)} 的本轮任务')));
+      messenger?.showSnackBar(SnackBar(content: Text('已让 ${app.nameOf(widget.memberId)} 停止这一轮回复')));
     } on Object catch (e) {
       messenger?.showSnackBar(SnackBar(content: Text('停止失败：$e')));
     } finally {
@@ -721,7 +734,7 @@ class _StopTurnButtonState extends State<StopTurnButton> {
     final c = context.colors;
     return Pressable(
       onTap: _stopping ? null : _stop,
-      tooltip: '停止此卡片的当前任务',
+      tooltip: '停止这一轮回复（已经输出的内容会保留）',
       pressScale: 0.93,
       builder: (context, hi, _) => AnimatedContainer(
         duration: Motion.fast,
@@ -740,7 +753,7 @@ class _StopTurnButtonState extends State<StopTurnButton> {
               Icon(Icons.stop_circle_outlined, size: widget.compact ? 12 : 14, color: c.danger),
             const SizedBox(width: 4),
             Text(
-              _stopping ? '停止中' : (widget.compact ? '停止' : '停止任务'),
+              _stopping ? '正在停止' : (widget.compact ? '停止' : '停止回复'),
               style: TextStyle(fontSize: widget.compact ? 10.5 : 11.5, fontWeight: FontWeight.w500, color: c.danger),
             ),
           ],

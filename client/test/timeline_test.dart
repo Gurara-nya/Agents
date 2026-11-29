@@ -45,8 +45,15 @@ void main() {
     expect(astra, findsWidgets);
     expect(carbon, findsOneWidget);
 
-    // 只看 Carbon：Astra 的发言隐藏，标题栏副标题提示正在筛选。
-    await tester.tap(find.byTooltip('只看 Carbon（Ctrl 点击多选，右键查看详情）'));
+    // 只看 Carbon（顶栏放不下头像筛选条时在「视图选项」里）：Astra 的发言隐藏，标题栏副标题提示正在筛选。
+    final inline = find.byTooltip('只看 Carbon（Ctrl 点击多选，右键查看详情）');
+    if (inline.evaluate().isNotEmpty) {
+      await tester.tap(inline);
+    } else {
+      await tester.tap(find.byTooltip('视图选项'));
+      await pumpFor(tester, const Duration(milliseconds: 400));
+      await tester.tap(find.text('只看 Carbon'));
+    }
     await pumpFor(tester, const Duration(milliseconds: 600));
     expect(find.textContaining('只看 Carbon'), findsWidgets);
     expect(astra, findsNothing);

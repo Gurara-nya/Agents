@@ -40,6 +40,9 @@ class AppSettings extends ChangeNotifier {
   /// Windows 桌面端点击关闭按钮时最小化到系统托盘，保持后台连接（右键托盘图标可完全退出）。
   bool closeToTray = true;
 
+  /// 输入区显示旧版发送方式（接力、看板协作）。默认隐藏，只保留「对话 / 讨论 / 指挥」。
+  bool showLegacySendModes = false;
+
   /// 前端 Tab 输入补全快捷键组合。
   AutocompleteShortcuts autocompleteShortcuts = const AutocompleteShortcuts();
 
@@ -69,14 +72,18 @@ class AppSettings extends ChangeNotifier {
     if (data['closeToTray'] is bool) {
       closeToTray = data['closeToTray'] as bool;
     }
+    if (data['showLegacySendModes'] is bool) {
+      showLegacySendModes = data['showLegacySendModes'] as bool;
+    }
     if (data['autocompleteShortcuts'] is Map) {
-      final sc = (data['autocompleteShortcuts'] as Map).cast<String, Object?>();
+      final sc = data['autocompleteShortcuts'] as Map;
+      String? str(String k) => sc[k] is String ? sc[k] as String : null;
       autocompleteShortcuts = AutocompleteShortcuts(
-        acceptAll: ShortcutBinding.fromWire(sc['acceptAll'] as String?) ?? autocompleteShortcuts.acceptAll,
-        acceptWord: ShortcutBinding.fromWire(sc['acceptWord'] as String?) ?? autocompleteShortcuts.acceptWord,
-        refreshPredict: ShortcutBinding.fromWire(sc['refreshPredict'] as String?) ?? autocompleteShortcuts.refreshPredict,
-        cycleStyle: ShortcutBinding.fromWire(sc['cycleStyle'] as String?) ?? autocompleteShortcuts.cycleStyle,
-        openSettings: ShortcutBinding.fromWire(sc['openSettings'] as String?) ?? autocompleteShortcuts.openSettings,
+        acceptAll: ShortcutBinding.fromWire(str('acceptAll')) ?? autocompleteShortcuts.acceptAll,
+        acceptWord: ShortcutBinding.fromWire(str('acceptWord')) ?? autocompleteShortcuts.acceptWord,
+        refreshPredict: ShortcutBinding.fromWire(str('refreshPredict')) ?? autocompleteShortcuts.refreshPredict,
+        cycleStyle: ShortcutBinding.fromWire(str('cycleStyle')) ?? autocompleteShortcuts.cycleStyle,
+        openSettings: ShortcutBinding.fromWire(str('openSettings')) ?? autocompleteShortcuts.openSettings,
       );
     }
     if (data['serverUrl'] is String && (data['serverUrl'] as String).trim().isNotEmpty) {
@@ -102,6 +109,7 @@ class AppSettings extends ChangeNotifier {
         'adaptiveGlassOnStream': adaptiveGlassOnStream,
         'autocompleteAnimations': autocompleteAnimations,
         'closeToTray': closeToTray,
+        'showLegacySendModes': showLegacySendModes,
         'autocompleteShortcuts': {
           'acceptAll': autocompleteShortcuts.acceptAll.wire,
           'acceptWord': autocompleteShortcuts.acceptWord.wire,

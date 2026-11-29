@@ -40,11 +40,14 @@ class _HabitsSheetBodyState extends State<_HabitsSheetBody> {
   OrchestratorHabits? _roomHabits;
   List<HabitSuggestion> _suggestions = const [];
   final _editor = TextEditingController();
+  bool _resolving = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_load()));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_load());
+    });
   }
 
   @override
@@ -54,6 +57,7 @@ class _HabitsSheetBodyState extends State<_HabitsSheetBody> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     final app = AppScope.read(context);
     setState(() {
       _loading = true;
@@ -78,7 +82,7 @@ class _HabitsSheetBodyState extends State<_HabitsSheetBody> {
   }
 
   void _switchScope(bool roomScope) {
-    if (_roomScope == roomScope) return;
+    if (_saving || _roomScope == roomScope) return;
     setState(() {
       _roomScope = roomScope;
       _editor.text = (_roomScope ? _roomHabits?.markdown : _hostHabits?.markdown) ?? '';
@@ -86,8 +90,10 @@ class _HabitsSheetBodyState extends State<_HabitsSheetBody> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final app = AppScope.read(context);
-    final cur = _roomScope ? _roomHabits : _hostHabits;
+    final savingRoomScope = _roomScope;
+    final cur = savingRoomScope ? _roomHabits : _hostHabits;
     if (cur == null) return;
     setState(() {
       _saving = true;
@@ -96,12 +102,12 @@ class _HabitsSheetBodyState extends State<_HabitsSheetBody> {
     try {
       final updated = await app.backend.putOrchestratorHabits(
         _editor.text,
-        roomId: _roomScope ? widget.roomId : null,
+        roomId: savingRoomScope ? widget.roomId : null,
         etag: cur.etag,
       );
       if (!mounted) return;
       setState(() {
-        if (_roomScope) {
+        if (savingRoomScope) {
           _roomHabits = updated;
         } else {
           _hostHabits = updated;
@@ -109,18 +115,28 @@ class _HabitsSheetBodyState extends State<_HabitsSheetBody> {
       });
     } on BackendException catch (e) {
       if (mounted) setState(() => _error = e.message);
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
   Future<void> _resolveSuggestion(HabitSuggestion s, String decision) async {
+    if (_resolving) return;
     final app = AppScope.read(context);
+    setState(() {
+      _resolving = true;
+      _error = null;
+    });
     try {
       await app.backend.resolveHabitSuggestion(s.id, decision: decision, scope: _roomScope ? 'room' : 'host');
+      if (!mounted) return;
       await _load();
     } on Object catch (e) {
       if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _resolving = false);
     }
   }
 
@@ -159,13 +175,13 @@ class _HabitsSheetBodyState extends State<_HabitsSheetBody> {
                   ChoiceChip(
                     label: const Text('全局默认习惯'),
                     selected: !_roomScope,
-                    onSelected: (_) => _switchScope(false),
+                    onSelected: _saving ? null : (_) => _switchScope(false),
                   ),
                   const SizedBox(width: 8),
                   ChoiceChip(
                     label: const Text('仅本圆桌覆盖'),
                     selected: _roomScope,
-                    onSelected: (_) => _switchScope(true),
+                    onSelected: _saving ? null : (_) => _switchScope(true),
                   ),
                 ],
               ),
@@ -205,11 +221,11 @@ class _HabitsSheetBodyState extends State<_HabitsSheetBody> {
                                 ),
                               ),
                               TextButton(
-                                onPressed: () => _resolveSuggestion(s, 'dismiss'),
+                                onPressed: _resolving ? null : () => _resolveSuggestion(s, 'dismiss'),
                                 child: const Text('忽略'),
                               ),
                               FilledButton.tonal(
-                                onPressed: () => _resolveSuggestion(s, 'accept'),
+                                onPressed: _resolving ? null : () => _resolveSuggestion(s, 'accept'),
                                 child: const Text('采纳写入'),
                               ),
                             ],
@@ -245,7 +261,7 @@ class _HabitsSheetBodyState extends State<_HabitsSheetBody> {
                 TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('关闭')),
                 const SizedBox(width: 8),
                 FilledButton.icon(
-                  onPressed: _saving || _loading ? null : _save,
+                  onPressed: (_saving || _loading || (_roomScope ? _roomHabits : _hostHabits) == null) ? null : _save,
                   icon: const Icon(Icons.save_rounded, size: 16),
                   label: Text(_saving ? '保存中…' : '保存习惯'),
                 ),
@@ -289,15 +305,19 @@ class _TemplatesSheetBody extends StatefulWidget {
 class _TemplatesSheetBodyState extends State<_TemplatesSheetBody> {
   List<OrchestratorTemplate> _templates = const [];
   bool _loading = true;
+  bool _mutating = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_load()));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_load());
+    });
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     final app = AppScope.read(context);
     setState(() {
       _loading = true;
@@ -315,52 +335,47 @@ class _TemplatesSheetBodyState extends State<_TemplatesSheetBody> {
 
   Future<void> _saveCurrentRun() async {
     final run = widget.saveFromRun;
-    if (run == null) return;
-    final nameCtrl = TextEditingController(text: run.title);
-    final descCtrl = TextEditingController(text: run.plan?.goal ?? '');
-    final ok = await showDialog<bool>(
+    if (run == null || _mutating) return;
+    final res = await showDialog<({String name, String desc})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('保存为常用安排模板'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: '模板名称')),
-            const SizedBox(height: 10),
-            TextField(controller: descCtrl, decoration: const InputDecoration(labelText: '适用场景说明')),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('保存')),
-        ],
-      ),
+      builder: (_) => _SaveTemplateDialog(initialName: run.title, initialDesc: run.plan?.goal ?? ''),
     );
-    final name = nameCtrl.text.trim();
-    final desc = descCtrl.text.trim();
-    nameCtrl.dispose();
-    descCtrl.dispose();
-    if (ok != true || name.isEmpty || !mounted) return;
+    if (res == null || res.name.isEmpty || !mounted) return;
+    setState(() {
+      _mutating = true;
+      _error = null;
+    });
     try {
       await AppScope.read(context).backend.createOrchestratorTemplate(
-            name: name,
-            description: desc,
+            name: res.name,
+            description: res.desc,
             sourceRunId: run.id,
             roomId: run.roomId,
             planSkeleton: run.plan?.toJson(),
           );
+      if (!mounted) return;
       await _load();
     } on Object catch (e) {
       if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _mutating = false);
     }
   }
 
   Future<void> _delete(OrchestratorTemplate tpl) async {
+    if (_mutating) return;
+    setState(() {
+      _mutating = true;
+      _error = null;
+    });
     try {
       await AppScope.read(context).backend.deleteOrchestratorTemplate(tpl.id, etag: tpl.etag);
+      if (!mounted) return;
       await _load();
     } on Object catch (e) {
       if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _mutating = false);
     }
   }
 
@@ -469,7 +484,7 @@ class _TemplatesSheetBodyState extends State<_TemplatesSheetBody> {
                                   ),
                                   IconButton(
                                     tooltip: '删除模板',
-                                    onPressed: () => _delete(tpl),
+                                    onPressed: _mutating ? null : () => _delete(tpl),
                                     icon: Icon(Icons.delete_outline_rounded, size: 18, color: c.textTertiary),
                                   ),
                                   const SizedBox(width: 4),
@@ -488,4 +503,45 @@ class _TemplatesSheetBodyState extends State<_TemplatesSheetBody> {
       ),
     );
   }
+}
+
+class _SaveTemplateDialog extends StatefulWidget {
+  const _SaveTemplateDialog({required this.initialName, required this.initialDesc});
+  final String initialName;
+  final String initialDesc;
+
+  @override
+  State<_SaveTemplateDialog> createState() => _SaveTemplateDialogState();
+}
+
+class _SaveTemplateDialogState extends State<_SaveTemplateDialog> {
+  late final _nameCtrl = TextEditingController(text: widget.initialName);
+  late final _descCtrl = TextEditingController(text: widget.initialDesc);
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('保存为常用安排模板'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: '模板名称')),
+            const SizedBox(height: 10),
+            TextField(controller: _descCtrl, decoration: const InputDecoration(labelText: '适用场景说明')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, (name: _nameCtrl.text.trim(), desc: _descCtrl.text.trim())),
+            child: const Text('保存'),
+          ),
+        ],
+      );
 }

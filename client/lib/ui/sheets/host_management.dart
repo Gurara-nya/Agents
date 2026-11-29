@@ -117,7 +117,7 @@ class _HostViewState extends State<_HostView> {
   Future<void> _models() async {
     if (room == null) return;
     final data = await widget.remote.request('GET', '$memberPath/models');
-    models = (data['models'] as List).cast<String>();
+    models = (data['models'] as List? ?? const []).map((e) => '$e').toSet().toList();
   }
 
   Future<void> _register() async {
@@ -129,9 +129,10 @@ class _HostViewState extends State<_HostView> {
   }
 
   Future<void> _attach(Json s) async {
-    final allowed = (widget.app.room?.memberIds ?? [])
-        .where((id) => widget.app.member(id)?.value.vendor.name == s['vendor'])
-        .toList();
+    final allowed = (widget.app.room?.memberIds ?? []).where((id) {
+      final m = widget.app.member(id)?.value;
+      return m != null && (m.vendorId ?? m.vendor.name) == s['vendor'];
+    }).toList();
     if (allowed.isEmpty) throw StateError('先在当前项目创建含该厂商成员的圆桌');
     String selected = allowed.first;
     final ok = await showAdaptiveSheet<bool>(
@@ -148,9 +149,9 @@ class _HostViewState extends State<_HostView> {
               children: [
                 Text('移交原生会话', style: ctx.textStyles.titleMedium),
                 const SizedBox(height: 8),
-                Text(s['title'].toString(), style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text)),
+                Text(s['title']?.toString() ?? '未命名会话', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text)),
                 const SizedBox(height: 3),
-                Text(s['cwd'].toString(), style: monoStyle(ctx, size: 11, color: c.textTertiary)),
+                Text(s['cwd']?.toString() ?? '', style: monoStyle(ctx, size: 11, color: c.textTertiary)),
                 const SizedBox(height: 12),
                 Text(
                   '在原端结束操作后确认移交。接入前的原话由你选取后公开。',

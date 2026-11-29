@@ -65,90 +65,96 @@ class RoundBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final root = round.root;
-    final items = [for (final n in round.items) if (room.visible(n.value)) n];
-    final toggle = round.items.isEmpty
-        ? null
-        : _RoundToggle(collapsed: collapsed, onTap: () => room.setRoundCollapsed(round.id, !collapsed));
-    final scribeNotes = room.scribeMinutesForRound(round);
-    final isLatestRound = room.rounds.isNotEmpty && room.rounds.last.id == round.id;
-    final scribeLive = isLatestRound && AppScope.of(context).scribe.value.status == ScribeStatus.summarizing;
-    final showScribe = root != null && !room.filtering && (scribeNotes.isNotEmpty || scribeLive);
+    final app = AppScope.of(context);
+    return ValueListenableBuilder<ScribeInfo>(
+      valueListenable: app.scribe,
+      builder: (context, scribe, _) {
+        final root = round.root;
+        final items = [for (final n in round.items) if (room.visible(n.value)) n];
+        final toggle = round.items.isEmpty
+            ? null
+            : _RoundToggle(collapsed: collapsed, onTap: () => room.setRoundCollapsed(round.id, !collapsed));
+        final scribeNotes = room.scribeMinutesForRound(round);
+        final isLatestRound = room.rounds.isNotEmpty && room.rounds.last.id == round.id;
+        final scribeLive = isLatestRound && scribe.status == ScribeStatus.summarizing;
+        final showScribe = root != null && !room.filtering && (scribeNotes.isNotEmpty || scribeLive);
 
-    Widget buildRootRow(ValueNotifier<Message> rootNode) {
-      if (!showScribe) return _message(rootNode, trailing: toggle);
-      return LayoutBuilder(
-        builder: (context, box) {
-          final sideBySide = !compact && box.maxWidth >= 680;
-          if (!sideBySide) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _message(rootNode, trailing: toggle),
-                Padding(
-                  padding: EdgeInsets.fromLTRB(compact ? 4 : 40, 2, 4, 6),
-                  child: RoundScribeCard(
-                    room: room,
-                    entries: scribeNotes,
-                    isLatestRound: isLatestRound,
-                    compact: true,
+        Widget buildRootRow(ValueNotifier<Message> rootNode) {
+          if (!showScribe) return _message(rootNode, trailing: toggle);
+          return LayoutBuilder(
+            builder: (context, box) {
+              final sideBySide = !compact && box.maxWidth >= 680;
+              if (!sideBySide) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _message(rootNode, trailing: toggle),
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(compact ? 4 : 40, 2, 4, 6),
+                      child: RoundScribeCard(
+                        room: room,
+                        entries: scribeNotes,
+                        isLatestRound: isLatestRound,
+                        compact: true,
+                      ),
+                    ),
+                  ],
+                );
+              }
+              final scribeW = math.min(310.0, math.max(240.0, box.maxWidth * 0.36));
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _message(rootNode, trailing: toggle, compactIndent: true)),
+                  const Padding(padding: EdgeInsets.only(top: 34), child: RoundScribeConnector(width: 22)),
+                  SizedBox(
+                    width: scribeW,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: RoundScribeCard(room: room, entries: scribeNotes, isLatestRound: isLatestRound),
+                    ),
                   ),
-                ),
-              ],
-            );
-          }
-          final scribeW = math.min(310.0, math.max(240.0, box.maxWidth * 0.36));
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _message(rootNode, trailing: toggle, compactIndent: true)),
-              const Padding(padding: EdgeInsets.only(top: 34), child: RoundScribeConnector(width: 22)),
-              SizedBox(
-                width: scribeW,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: RoundScribeCard(room: room, entries: scribeNotes, isLatestRound: isLatestRound),
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           );
-        },
-      );
-    }
+        }
 
-    final children = <Widget>[
-      if (root != null)
-        if (!room.filtering || room.authorFilter.value.contains(userId))
-          buildRootRow(root)
-        else
-          _RootContext(root: root.value, trailing: toggle),
-    ];
-    final Widget body;
-    final fanoutTargets = <String>{
-      if (root != null) ...root.value.to.where((id) => id != userId),
-      ...round.authors,
-    };
-    if (collapsed) {
-      body = _RoundSummary(room: room, round: round, onExpand: () => room.setRoundCollapsed(round.id, false));
-    } else if (round.mode == SendMode.fanout && !room.filtering && fanoutTargets.length >= 2) {
-      body = _FanoutGroup(room: room, round: round, build: _message);
-    } else {
-      body = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [for (final n in items) _message(n)],
-      );
-    }
-    children.add(AnimatedSize(
-      duration: Motion.medium,
-      curve: Motion.emphasized,
-      alignment: Alignment.topCenter,
-      child: body,
-    ));
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: children),
+        final children = <Widget>[
+          if (root != null)
+            if (!room.filtering || room.authorFilter.value.contains(userId))
+              buildRootRow(root)
+            else
+              _RootContext(root: root.value, trailing: toggle),
+        ];
+        final Widget body;
+        final fanoutTargets = <String>{
+          if (root != null) ...root.value.to.where((id) => id != userId),
+          ...round.authors,
+        };
+        if (collapsed) {
+          body = _RoundSummary(room: room, round: round, onExpand: () => room.setRoundCollapsed(round.id, false));
+        } else if (round.mode == SendMode.fanout && !room.filtering && fanoutTargets.length >= 2) {
+          body = _FanoutGroup(room: room, round: round, build: _message);
+        } else {
+          body = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [for (final n in items) _message(n)],
+          );
+        }
+        children.add(AnimatedSize(
+          duration: Motion.medium,
+          curve: Motion.emphasized,
+          alignment: Alignment.topCenter,
+          child: body,
+        ));
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: children),
+        );
+      },
     );
   }
 }
@@ -248,9 +254,9 @@ class _RoundSummary extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.textSecondary),
                       ),
-                      if (last != null && last.body.isNotEmpty)
+                      if (last != null && room.effectiveBodyOf(last).isNotEmpty)
                         Text(
-                          '${app.nameOf(last.authorId)}：${excerpt(last.body)}',
+                          '${app.nameOf(last.authorId)}：${excerpt(room.effectiveBodyOf(last))}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 12, color: c.textTertiary),
@@ -312,6 +318,15 @@ class _FanoutGroupState extends State<_FanoutGroup> {
   void initState() {
     super.initState();
     widget.room.highlight.addListener(_onJump);
+  }
+
+  @override
+  void didUpdateWidget(covariant _FanoutGroup oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.room, widget.room)) {
+      oldWidget.room.highlight.removeListener(_onJump);
+      widget.room.highlight.addListener(_onJump);
+    }
   }
 
   @override
@@ -388,45 +403,40 @@ class _FanoutGroupState extends State<_FanoutGroup> {
                 ],
               ),
             ),
-            AnimatedSwitcher(
-              duration: Motion.medium,
-              switchInCurve: Motion.emphasizedDecel,
-              transitionBuilder: (child, a) => FadeTransition(opacity: a, child: child),
-              layoutBuilder: (current, previous) => Stack(
-                alignment: Alignment.topCenter,
-                children: [...previous, ?current],
-              ),
-              child: mine.isNotEmpty
-                  ? Column(
-                      key: ValueKey(sel),
+            // 使用单分支入场过渡，避免 AnimatedSwitcher 同时保留新旧分支引发 GlobalKey 冲突。
+            mine.isNotEmpty
+                ? FadeSlideIn(
+                    key: ValueKey('fanout:$sel'),
+                    offset: const Offset(0, 4),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       mainAxisSize: MainAxisSize.min,
                       children: [for (final n in mine) widget.build(n)],
-                    )
-                  : Container(
-                      key: ValueKey('placeholder:$sel'),
-                      margin: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: context.colors.card,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: context.colors.divider),
-                      ),
-                      child: Row(
-                        children: [
-                          MemberAvatar(memberId: sel, size: 28, ring: true),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              '${AppScope.of(context).nameOf(sel)} · $waitingLabel',
-                              style: TextStyle(fontSize: 12.5, color: context.colors.textSecondary),
-                            ),
-                          ),
-                          TypingDots(color: memberStyle(sel).ink(context.colors.isDark), size: 3.5),
-                        ],
-                      ),
                     ),
-            ),
+                  )
+                : Container(
+                    key: ValueKey('placeholder:$sel'),
+                    margin: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: context.colors.card,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: context.colors.divider),
+                    ),
+                    child: Row(
+                      children: [
+                        MemberAvatar(memberId: sel, size: 28, ring: true),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '${AppScope.of(context).nameOf(sel)} · $waitingLabel',
+                            style: TextStyle(fontSize: 12.5, color: context.colors.textSecondary),
+                          ),
+                        ),
+                        TypingDots(color: memberStyle(sel).ink(context.colors.isDark), size: 3.5),
+                      ],
+                    ),
+                  ),
             for (final n in events) widget.build(n),
           ],
         );

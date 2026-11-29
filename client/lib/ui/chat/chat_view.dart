@@ -62,6 +62,16 @@ class _ChatViewState extends State<ChatView> {
   }
 
   @override
+  void didUpdateWidget(covariant ChatView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.room, widget.room)) {
+      oldWidget.room.highlight.removeListener(_onHighlight);
+      widget.room.highlight.addListener(_onHighlight);
+      _keys.clear();
+    }
+  }
+
+  @override
   void dispose() {
     widget.room.highlight.removeListener(_onHighlight);
     _scroll.dispose();
@@ -260,7 +270,12 @@ class _ChatViewState extends State<ChatView> {
                           if (qs.isEmpty) return const SizedBox.shrink();
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 8),
-                            child: QuestionCard(question: qs.first, dense: true, maxBodyHeight: 190),
+                            child: QuestionCard(
+                              key: ValueKey(qs.first.id),
+                              question: qs.first,
+                              dense: true,
+                              maxBodyHeight: 190,
+                            ),
                           );
                         },
                       ),
@@ -442,8 +457,9 @@ class _ChatHeader extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, cons) {
             // 顶栏按可用宽度逐级收纳，保证圆桌名与副标题可读（标题列至少留 130px）：
-            // 先省掉副标题里的分支名（侧栏顶部已有），再把成员头像筛选条收进「视图选项」菜单，最后才隐藏「指挥台」三个字。
-            const minTitle = 130.0, branchTitle = 280.0, restWithLabel = 372.0, restNoLabel = 332.0;
+            // 先省掉副标题里的分支名（侧栏顶部已有），再把成员头像筛选条收进「视图选项」菜单，
+            // 最后才把「时间线 / 流程图 / 指挥台 / 待处理」的文字收成只剩图标。
+            const minTitle = 140.0, branchTitle = 280.0, restWithLabel = 500.0, restNoLabel = 332.0;
             final w = cons.maxWidth;
             final filterW = 56.0 + (r.memberIds.length + 1) * 29;
             var inlineFilter = !compact;
@@ -554,7 +570,7 @@ class _ChatHeader extends StatelessWidget {
                     iconSize: 18,
                     color: c.warning,
                     badge: h.degraded.length,
-                    tooltip: '主机有 ${h.degraded.length} 项后台降级告警，点击查看主机运维',
+                    tooltip: '主机有 ${h.degraded.length} 项功能暂时不正常，点击查看主机状态',
                     onTap: () => showSettingsSheet(context, initialTab: SettingsTab.hostOps),
                   ),
                 );
@@ -574,7 +590,8 @@ class _ChatHeader extends StatelessWidget {
             SizedBox(width: compact ? 2 : 4),
             _ViewMenu(room: room, memberIds: r.memberIds, filterInMenu: !inlineFilter),
             SizedBox(width: compact ? 4 : 8),
-            if (onToggleContext != null) _Toolbar(room: room, compact: compact, onToggleContext: onToggleContext!),
+            if (onToggleContext != null)
+              _Toolbar(room: room, compact: compact, showLabel: showLabel, onToggleContext: onToggleContext!),
           ],
         );
   }
@@ -582,9 +599,12 @@ class _ChatHeader extends StatelessWidget {
 
 /// 右上角的玻璃工具胶囊：会议桌开关 + 待审批。
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.room, required this.compact, required this.onToggleContext});
+  const _Toolbar({required this.room, required this.compact, required this.onToggleContext, this.showLabel = true});
   final RoomController room;
   final bool compact;
+
+  /// 顶栏宽度够时在铃铛旁写上「待处理」。
+  final bool showLabel;
   final VoidCallback onToggleContext;
 
   @override
@@ -605,25 +625,18 @@ class _Toolbar extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (attention > 0)
+              if (attention > 0 || waiting > 0)
                 _ToolbarButton(
                   icon: Icons.notifications_active_outlined,
-                  tooltip: '注意力收件箱（$attention 项待处理 · Ctrl+Shift+A）',
+                  label: compact || !showLabel ? null : '待处理',
+                  tooltip: '待处理：需要你批准、回答或决定的事（${attention > waiting ? attention : waiting} 项 · Ctrl+Shift+A）',
                   color: c.warning,
-                  badge: attention,
+                  badge: attention > waiting ? attention : waiting,
                   onTap: () => showAttentionSheet(context),
-                ),
-              if (waiting > 0 && waiting != attention)
-                _ToolbarButton(
-                  icon: Icons.front_hand_outlined,
-                  tooltip: '$waiting 项待审批',
-                  color: c.warning,
-                  badge: waiting,
-                  onTap: () => app.showContext(ContextTab.approvals),
                 ),
               _ToolbarButton(
                 icon: compact ? Icons.dashboard_customize_outlined : Icons.view_sidebar_outlined,
-                tooltip: open ? '收起会议桌' : '打开会议桌：跟踪面板、纪要、产物、审批',
+                tooltip: open ? '收起协作面板' : '打开协作面板：任务、纪要、产物、审批',
                 active: open && !compact,
                 onTap: onToggleContext,
               ),
@@ -643,9 +656,13 @@ class _ToolbarButton extends StatelessWidget {
     this.active = false,
     this.color,
     this.badge = 0,
+    this.label,
   });
 
   final IconData icon;
+
+  /// 图标旁的文字（宽度允许时显示），让入口一眼看懂。
+  final String? label;
   final String tooltip;
   final VoidCallback onTap;
   final bool active;
@@ -671,6 +688,10 @@ class _ToolbarButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 18, color: color ?? (active ? c.accent : c.textSecondary)),
+            if (label != null) ...[
+              const SizedBox(width: 4),
+              Text(label!, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: color ?? c.text)),
+            ],
             if (badge > 0) ...[
               const SizedBox(width: 4),
               Text('$badge', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color ?? c.text)),
@@ -945,7 +966,7 @@ class _ViewMenu extends StatelessWidget {
           MenuItemButton(
             leadingIcon: Icon(room.showEvents.value ? Icons.check_rounded : Icons.remove_rounded, size: 16),
             onPressed: () => room.setShowEvents(!room.showEvents.value),
-            child: const Text('显示交接与系统事件'),
+            child: const Text('显示系统提示（交接、阶段切换等）'),
           ),
           if (app.capabilities.orchestratorV1 || app.isDemo) ...[
             const Divider(height: 9),
@@ -957,7 +978,7 @@ class _ViewMenu extends StatelessWidget {
             MenuItemButton(
               leadingIcon: const Icon(Icons.bookmarks_outlined, size: 16),
               onPressed: () => showOrchestratorTemplatesSheet(context, roomId: room.roomId, saveFromRun: room.selectedRun),
-              child: const Text('常用安排模板库…'),
+              child: const Text('安排模板…'),
             ),
           ],
           if (app.capabilities.roomsMemory || app.capabilities.roomsWarm || app.isDemo) const Divider(height: 9),
@@ -965,7 +986,7 @@ class _ViewMenu extends StatelessWidget {
             MenuItemButton(
               leadingIcon: const Icon(Icons.auto_stories_outlined, size: 16),
               onPressed: () => showRoomMemorySheet(context, room),
-              child: const Text('圆桌长期记忆（MEMORY.md）…'),
+              child: const Text('长期记忆…'),
             ),
           if (app.capabilities.roomsWarm || app.isDemo)
             MenuItemButton(
@@ -976,15 +997,15 @@ class _ViewMenu extends StatelessWidget {
                   if (!context.mounted) return;
                   final ready = results.where((x) => x.state == 'ready').length;
                   ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                    SnackBar(content: Text('已预热 $ready/${results.length} 位成员进程，首轮响应将更快')),
+                    SnackBar(content: Text('已提前启动 $ready/${results.length} 位成员，第一次回复会更快')),
                   );
                 } on Object catch (e) {
                   if (context.mounted) {
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('预热失败：$e')));
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('提前启动失败：$e')));
                   }
                 }
               },
-              child: const Text('预热本桌成员进程'),
+              child: const Text('提前启动成员（第一次回复更快）'),
             ),
           if (filterInMenu) ...[
             const Divider(height: 9),
@@ -1162,10 +1183,14 @@ class _LayoutToggle extends StatelessWidget {
                         ),
                     ],
                   ),
-                  if (v == ChatLayout.orchestrator && !compact && showLabel) ...[
+                  if (!compact && showLabel) ...[
                     const SizedBox(width: 4),
                     Text(
-                      '指挥台',
+                      switch (v) {
+                        ChatLayout.timeline => '时间线',
+                        ChatLayout.flow => '流程图',
+                        ChatLayout.orchestrator => '指挥台',
+                      },
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
@@ -1200,14 +1225,14 @@ class _LayoutToggle extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              seg(Icons.forum_outlined, '时间线', ChatLayout.timeline),
+              seg(Icons.forum_outlined, '时间线：按时间看所有发言', ChatLayout.timeline),
               const SizedBox(width: 2),
-              seg(Icons.account_tree_outlined, '回合流程：你的发言是节点，成员回复是卡片', ChatLayout.flow),
+              seg(Icons.account_tree_outlined, '流程图：看每条回复由谁引出、交给了谁', ChatLayout.flow),
               if (showOrch) ...[
                 const SizedBox(width: 2),
                 seg(
                   Icons.hub_outlined,
-                  '指挥台：实时任务编排与一键干预',
+                  '指挥台：看指挥者的分工、进度，并随时调整',
                   ChatLayout.orchestrator,
                   pulse: hasLiveRun,
                   badge: pendingItems,

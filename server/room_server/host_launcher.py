@@ -30,17 +30,23 @@ def health(port):
 
 def startup_check(command, root, port, *, no_tray=False):
     address = f"http://127.0.0.1:{port}"
-    pairing = "在 Windows 通知区域打开 AgentsHost，选择「获取配对码」，然后在客户端填写地址和六位码。"
+    pairing = (
+        "接下来：\n"
+        f"1. 打开 Agents 客户端，主机地址填 {address}\n"
+        "2. 右键任务栏右下角的 AgentsHost 图标，选「获取配对码」\n"
+        "3. 把 6 位配对码填进客户端（5 分钟内有效）"
+    )
     info = health(port)
     if info:
         if info.get("version") != HOST_VERSION:
             return False, (
-                f"{address} 正在运行 AgentsHost {info.get('version', '未知版本')}。"
-                f"要使用当前安装的 {HOST_VERSION}，请等任务完成，从原宿主托盘停止服务，再重新启动。"
+                f"这台电脑上已经有一个 AgentsHost {info.get('version', '（版本未知）')} 在 {address} 运行。\n\n"
+                f"要换成刚安装的 {HOST_VERSION}：等成员的回复结束，右键任务栏右下角的 AgentsHost 图标，"
+                "选「停止主机」，然后再启动一次。"
             )
         return (
             True,
-            f"{address} 已有可连接的 AgentsHost {info.get('version', '')}。\n\n{pairing}",
+            f"AgentsHost {info.get('version', '')} 已经在运行，可以连接。\n\n{pairing}",
         )
     try:
         with socket.socket() as probe:
@@ -49,7 +55,8 @@ def startup_check(command, root, port, *, no_tray=False):
     except OSError:
         return (
             False,
-            f"端口 {port} 无法使用。请检查占用此端口的程序，或在安装向导中选择其他端口。",
+            f"端口 {port} 已被其他程序占用。\n\n可以关掉占用它的程序；或者重新打开安装包，换一个端口（例如 {port + 1}），"
+            "客户端里的主机地址也要改成同一个端口。",
         )
 
     args = [*command, "serve", "--data-dir", str(root), "--port", str(port)]
@@ -58,7 +65,7 @@ def startup_check(command, root, port, *, no_tray=False):
     try:
         child = subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW)
     except OSError as exc:
-        return False, f"无法启动宿主程序。\n{exc}"
+        return False, f"AgentsHost 没能启动：{exc}\n\n可以从开始菜单打开「AgentsHost → 环境诊断」查看原因。"
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         info = health(port)
@@ -71,7 +78,8 @@ def startup_check(command, root, port, *, no_tray=False):
             break
         time.sleep(0.2)
     return False, (
-        f"宿主尚未就绪。请检查通知区域是否已在其他端口运行同一数据目录的宿主。\n\n"
+        "AgentsHost 启动超时。常见原因是另一个 AgentsHost 已经在用同一个数据目录"
+        "（看看任务栏右下角有没有它的图标）。\n\n"
         f"连接地址  {address}\n诊断日志  {root / 'host.log'}"
     )
 
@@ -79,7 +87,7 @@ def startup_check(command, root, port, *, no_tray=False):
 def diagnostics(root, port):
     info = health(port)
     lines = [
-        f"服务状态  {'可连接 · ' + str(info.get('version', '')) if info else '未就绪'}",
+        f"主机状态  {'正在运行，可以连接 · ' + str(info.get('version', '')) if info else '没有运行（可从开始菜单启动 AgentsHost）'}",
         f"连接地址  http://127.0.0.1:{port}",
         f"数据目录  {root}",
         f"诊断日志  {root / 'host.log'}",
@@ -95,7 +103,7 @@ def diagnostics(root, port):
                 raise FileNotFoundError(path)
             lines.append(f"{name}  {path}")
         except (OSError, RuntimeError, subprocess.SubprocessError):
-            lines.append(f"{name}  未找到，请安装对应 CLI 或设置 {override}。")
-    lines.append(f"Git  {shutil.which('git') or '未找到，可按项目需要安装 Git。'}")
-    lines.append("\n使用哪个厂商的成员，就先用当前 Windows 账户完成该厂商的登录。")
+            lines.append(f"{name}  未找到。要让这类成员回答，请先安装并登录它（或设置环境变量 {override} 指向它）。")
+    lines.append(f"Git  {shutil.which('git') or '未找到。项目要用 Git 时再安装即可。'}")
+    lines.append("\n提示：用哪家的 AI 成员，就先在这台电脑上用当前 Windows 账户登录那家的工具。")
     return "\n".join(lines)

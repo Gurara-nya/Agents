@@ -13,6 +13,7 @@ class PrefsStore {
 
   final File? _file;
   final bool _enabled;
+  Future<void> _writeQueue = Future<void>.value();
 
   bool get enabled => _enabled && _file != null;
   String? get path => _file?.path;
@@ -56,15 +57,23 @@ class PrefsStore {
     }
   }
 
-  Future<void> write(Map<String, Object?> data) async {
-    if (!enabled) return;
+  Future<void> write(Map<String, Object?> data) {
+    if (!enabled) return Future<void>.value();
+    final snapshot = Map<String, Object?>.of(data);
+    final next = _writeQueue.then((_) => _writeSerial(snapshot));
+    _writeQueue = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _writeSerial(Map<String, Object?> data) async {
     final file = _file!;
+    File? tmp;
     try {
       final parent = file.parent;
       if (!parent.existsSync()) {
         await parent.create(recursive: true);
       }
-      final tmp = File('${file.path}.tmp.$pid.${DateTime.now().microsecondsSinceEpoch}');
+      tmp = File('${file.path}.tmp.$pid.${DateTime.now().microsecondsSinceEpoch}');
       final payload = const JsonEncoder.withIndent('  ').convert(data);
       await tmp.writeAsString(payload, flush: true);
       try {
@@ -73,8 +82,16 @@ class PrefsStore {
         if (file.existsSync()) await file.delete();
         await tmp.rename(file.path);
       }
+      tmp = null;
     } on Object catch (e) {
       DiagLog.record('prefs.write', e);
+      if (tmp != null) {
+        try {
+          if (tmp.existsSync()) await tmp.delete();
+        } on Object {
+          // 忽略残留临时文件清理失败
+        }
+      }
     }
   }
 }

@@ -14,6 +14,7 @@ import '../../state/app_controller.dart';
 import '../../state/process_parse.dart';
 import '../../state/room_controller.dart';
 import '../../state/turn_process.dart';
+import '../chat/turn_report.dart';
 import '../context/approval_card.dart';
 import '../context/diff_view.dart';
 import '../sheets/file_preview_sheet.dart';
@@ -196,28 +197,55 @@ class _TurnDetailState extends State<TurnDetail> {
   SteerReceipt? _lastSteer;
   String? _steerError;
 
+  Listenable? _merged;
+
   void _onClockTick() {
     if (mounted) setState(() {});
+  }
+
+  void _rebuildMerged() {
+    final companions = widget.room.companionPostsOf(widget.message.value.id);
+    _merged = Listenable.merge([widget.message, ...companions, ?_p]);
+  }
+
+  void _attachProcess() {
+    final ref = widget.message.value.processRef;
+    if (ref == null) return;
+    final next = widget.room.process(ref.turnKey, initialSummary: ref.summary);
+    if (identical(_p, next)) return;
+    _p?.removeListener(_onContentUpdate);
+    _p = next;
+    if (_p!.live) _followLatest = true;
+    if (widget.room.capabilities.fileEvidence) {
+      unawaited(_p!.ensureSteps());
+      unawaited(_p!.loadFiles());
+    } else {
+      unawaited(_p!.ensureSteps().then((_) => _p?.ensureFileDetails()));
+    }
+    _p!.addListener(_onContentUpdate);
+    _rebuildMerged();
   }
 
   @override
   void initState() {
     super.initState();
-    final ref = widget.message.value.processRef;
-    if (ref != null) {
-      _p = widget.room.process(ref.turnKey, initialSummary: ref.summary);
-      if (_p!.live) _followLatest = true;
-      // 0.7 优先走 /process/files 去重接口；旧宿主则等步骤加载完再读取变更正文拆分。
-      if (widget.room.capabilities.fileEvidence) {
-        unawaited(_p!.ensureSteps());
-        unawaited(_p!.loadFiles());
-      } else {
-        unawaited(_p!.ensureSteps().then((_) => _p?.ensureFileDetails()));
-      }
-    }
+    _attachProcess();
     widget.message.addListener(_onContentUpdate);
-    _p?.addListener(_onContentUpdate);
+    _rebuildMerged();
     if (_followLatest) _scheduleFollowScroll(jump: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant TurnDetail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.message, widget.message) || !identical(oldWidget.room, widget.room)) {
+      oldWidget.message.removeListener(_onContentUpdate);
+      _p?.removeListener(_onContentUpdate);
+      _p = null;
+      _attachProcess();
+      widget.message.addListener(_onContentUpdate);
+      _rebuildMerged();
+    }
   }
 
   @override
@@ -234,6 +262,10 @@ class _TurnDetailState extends State<TurnDetail> {
   }
 
   void _onContentUpdate() {
+    if (_p == null && widget.message.value.processRef != null) {
+      _attachProcess();
+      if (mounted) setState(() {});
+    }
     if (_followLatest) _scheduleFollowScroll();
   }
 
@@ -325,7 +357,7 @@ class _TurnDetailState extends State<TurnDetail> {
   @override
   Widget build(BuildContext context) {
     final content = ListenableBuilder(
-      listenable: Listenable.merge([widget.message, ?_p]),
+      listenable: _merged ?? widget.message,
       builder: (context, _) => _build(context),
     );
     if (widget.standalone) return content;
@@ -584,16 +616,28 @@ class _TurnDetailState extends State<TurnDetail> {
           icon: m.isStreaming ? Icons.more_horiz_rounded : Icons.mark_chat_read_outlined,
           tone: m.isStreaming ? ink : c.success,
           label: m.isStreaming ? '正在回复' : '最终回复',
-          badge: m.to.isEmpty
+          badge: widget.room.effectiveRecipientsOf(m).isEmpty
               ? null
-              : (m.isStreaming ? '将交付给 ${m.to.map(app.nameOf).join('、')}' : '已交付 ${m.to.map(app.nameOf).join('、')}'),
+              : (m.isStreaming
+                  ? '将交付给 ${widget.room.effectiveRecipientsOf(m).map(app.nameOf).join('、')}'
+                  : '已交付 ${widget.room.effectiveRecipientsOf(m).map(app.nameOf).join('、')}'),
           last: true,
           live: m.isStreaming,
           child: _Bubble(
             strong: true,
-            child: m.body.trim().isEmpty
-                ? Text(m.isStreaming ? '还在思考…' : '（没有正文）', style: TextStyle(fontSize: 13, color: c.textTertiary))
-                : MarkdownText(m.body, fontSize: 13.5, caretColor: m.isStreaming ? ink : null),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                widget.room.effectiveBodyOf(m).trim().isEmpty
+                    ? Text(m.isStreaming ? '还在思考…' : '（没有正文）', style: TextStyle(fontSize: 13, color: c.textTertiary))
+                    : MarkdownText(widget.room.effectiveBodyOf(m), fontSize: 13.5, caretColor: m.isStreaming ? ink : null),
+                if (widget.room.turnReportOf(m) case final report?) ...[
+                  const SizedBox(height: 8),
+                  TurnReport(text: report),
+                ],
+              ],
+            ),
           ),
         ),
       ],
@@ -802,17 +846,18 @@ class _TurnDetailState extends State<TurnDetail> {
         children: [
           if (changed.isNotEmpty) ...[
             _SectionTitle('改动的文件', count: changed.length, trailing: _evidenceTotals(context, changed)),
-            for (final f in changed) _TurnFileRow(p: p, file: f, initiallyOpen: changed.length == 1),
+            for (final f in changed) _TurnFileRow(key: ValueKey(f.id), p: p, file: f, initiallyOpen: changed.length == 1),
             const SizedBox(height: 14),
           ],
           if (proposed.isNotEmpty) ...[
             _SectionTitle('待审提案', count: proposed.length, trailing: _evidenceTotals(context, proposed)),
-            for (final f in proposed) _TurnFileRow(p: p, file: f, initiallyOpen: changed.isEmpty && proposed.length == 1),
+            for (final f in proposed)
+              _TurnFileRow(key: ValueKey(f.id), p: p, file: f, initiallyOpen: changed.isEmpty && proposed.length == 1),
             const SizedBox(height: 14),
           ],
           if (read.isNotEmpty) ...[
             _SectionTitle('读取的文件', count: read.length),
-            for (final f in read) _TurnFileRow(p: p, file: f),
+            for (final f in read) _TurnFileRow(key: ValueKey(f.id), p: p, file: f),
           ],
         ],
       );
@@ -829,12 +874,12 @@ class _TurnDetailState extends State<TurnDetail> {
       children: [
         if (changed.isNotEmpty) ...[
           _SectionTitle('改动的文件', count: changed.length, trailing: _totals(context, changed)),
-          for (final f in changed) _FileTouchRow(file: f, initiallyOpen: changed.length == 1),
+          for (final f in changed) _FileTouchRow(key: ValueKey(f.path), file: f, initiallyOpen: changed.length == 1),
           const SizedBox(height: 14),
         ],
         if (read.isNotEmpty) ...[
           _SectionTitle('读取的文件', count: read.length),
-          for (final f in read) _FileTouchRow(file: f),
+          for (final f in read) _FileTouchRow(key: ValueKey(f.path), file: f),
         ],
       ],
     );
@@ -906,58 +951,74 @@ class _RailEntry extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            width: 62,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 7),
-              child: Text(hms(time), style: monoStyle(context, size: 10.5, color: c.textTertiary)),
-            ),
+    return Stack(
+      children: [
+        if (!last)
+          Positioned(
+            left: 72.25,
+            top: 26,
+            bottom: 0,
+            width: 1.5,
+            child: ColoredBox(color: c.divider),
           ),
-          SizedBox(
-            width: 22,
-            child: Column(
-              children: [
-                const SizedBox(height: 6),
-                Container(
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(color: tone.withValues(alpha: 0.15), shape: BoxShape.circle),
-                  child: live
-                      ? Padding(padding: const EdgeInsets.all(3), child: CircularProgressIndicator(strokeWidth: 1.4, color: tone))
-                      : Icon(icon, size: 10, color: tone),
-                ),
-                if (!last) Expanded(child: Container(width: 1.5, margin: const EdgeInsets.only(top: 4), color: c.divider)),
-              ],
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(6, 5, 4, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.textSecondary)),
-                      if (badge != null) ...[
-                        const SizedBox(width: 8),
-                        Tag(badge!, color: tone),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  child,
-                ],
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 62,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 7),
+                child: Text(hms(time), style: monoStyle(context, size: 10.5, color: c.textTertiary)),
               ),
             ),
-          ),
-        ],
-      ),
+            SizedBox(
+              width: 22,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Center(
+                  child: Container(
+                    width: 16,
+                    height: 16,
+                    decoration: BoxDecoration(color: tone.withValues(alpha: 0.15), shape: BoxShape.circle),
+                    child: live
+                        ? Padding(padding: const EdgeInsets.all(3), child: CircularProgressIndicator(strokeWidth: 1.4, color: tone))
+                        : Icon(icon, size: 10, color: tone),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 5, 4, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.textSecondary),
+                          ),
+                        ),
+                        if (badge != null) ...[
+                          const SizedBox(width: 8),
+                          Flexible(child: Tag(badge!, color: tone)),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    child,
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -1207,30 +1268,36 @@ class _TimelineRow extends StatelessWidget {
     final duration = s.durationMs ?? a?.durationMs;
     final mono = a?.isCommand == true || s.group == 'changes';
     final expandable = s.hasDetail || s.hasText || s.group == 'approvals' || s.kind == 'plan' || stepArgumentEntries(s).isNotEmpty;
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            width: 62,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 7),
-              child: Text(hms(s.startedAt), style: monoStyle(context, size: 10.5, color: c.textTertiary)),
-            ),
+    return Stack(
+      children: [
+        if (!last)
+          Positioned(
+            left: 72.25,
+            top: 25,
+            bottom: 0,
+            width: 1.5,
+            child: ColoredBox(color: c.divider),
           ),
-          // 竖线 + 节点
-          SizedBox(
-            width: 22,
-            child: Column(
-              children: [
-                const SizedBox(height: 7),
-                StepStatusIcon(status: s.status, ink: ink, size: 14),
-                if (!last) Expanded(child: Container(width: 1.5, margin: const EdgeInsets.only(top: 4), color: c.divider)),
-              ],
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 62,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 7),
+                child: Text(hms(s.startedAt), style: monoStyle(context, size: 10.5, color: c.textTertiary)),
+              ),
             ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
+            // 节点图标（竖线由外层 Stack 定位，避免 IntrinsicHeight 与内嵌 DiffView 的 LayoutBuilder 冲突）。
+            SizedBox(
+              width: 22,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 7),
+                child: Center(child: StepStatusIcon(status: s.status, ink: ink, size: 14)),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
             child: Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Column(
@@ -1288,6 +1355,7 @@ class _TimelineRow extends StatelessWidget {
           ),
         ],
       ),
+      ],
     );
   }
 }
@@ -1489,17 +1557,23 @@ class _CommandBlock extends StatelessWidget {
         if (approval != null)
           Padding(
             padding: const EdgeInsets.only(top: 4, left: 4),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.front_hand_outlined, size: 13, color: approval.status.isLive ? c.warning : c.textTertiary),
-                const SizedBox(width: 6),
-                Text(
-                  approval.status.isLive
-                      ? '等待你审批'
-                      : approval.status == StepStatus.done
-                          ? '已批准'
-                          : approval.status.label,
-                  style: TextStyle(fontSize: 11.5, color: approval.status.isLive ? c.warning : c.textTertiary),
+                Row(
+                  children: [
+                    Icon(Icons.front_hand_outlined, size: 13, color: approval.status.isLive ? c.warning : c.textTertiary),
+                    const SizedBox(width: 6),
+                    Text(
+                      approval.status.isLive
+                          ? '等待你审批'
+                          : approval.status == StepStatus.done
+                              ? '已批准'
+                              : approval.status.label,
+                      style: TextStyle(fontSize: 11.5, color: approval.status.isLive ? c.warning : c.textTertiary),
+                    ),
+                  ],
                 ),
                 if (approval.status.isLive) ApprovalActions(room: room, approvalId: approval.attr('approvalId')),
               ],
@@ -1511,7 +1585,7 @@ class _CommandBlock extends StatelessWidget {
 }
 
 class _FileTouchRow extends StatefulWidget {
-  const _FileTouchRow({required this.file, this.initiallyOpen = false});
+  const _FileTouchRow({super.key, required this.file, this.initiallyOpen = false});
   final FileTouch file;
   final bool initiallyOpen;
 
@@ -1563,7 +1637,7 @@ class _FileTouchRowState extends State<_FileTouchRow> {
 
 /// 0.7.0 去重后的回合文件证据行：支持待审提案标记、重命名、缺失统计提示与分页懒加载补丁。
 class _TurnFileRow extends StatefulWidget {
-  const _TurnFileRow({required this.p, required this.file, this.initiallyOpen = false});
+  const _TurnFileRow({super.key, required this.p, required this.file, this.initiallyOpen = false});
   final TurnProcess p;
   final TurnFileEvidence file;
   final bool initiallyOpen;
@@ -1579,6 +1653,22 @@ class _TurnFileRowState extends State<_TurnFileRow> {
   void initState() {
     super.initState();
     if (_open && !widget.p.filePatches.containsKey(widget.file.id)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(widget.p.loadFilePatch(widget.file));
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _TurnFileRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_open &&
+        widget.file.patchLength > 0 &&
+        (oldWidget.file.id != widget.file.id ||
+            oldWidget.file.patchVersion != widget.file.patchVersion ||
+            !widget.p.filePatches.containsKey(widget.file.id)) &&
+        !widget.p.filePatchLoading.contains(widget.file.id) &&
+        !widget.p.filePatchFailed.contains(widget.file.id)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(widget.p.loadFilePatch(widget.file));
       });

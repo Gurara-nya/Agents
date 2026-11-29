@@ -305,7 +305,7 @@ class FadeSlideIn extends StatefulWidget {
 
 class _FadeSlideInState extends State<FadeSlideIn> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: widget.duration);
-  late final Animation<double> _t = CurvedAnimation(parent: _c, curve: Motion.emphasizedDecel);
+  late final CurvedAnimation _t = CurvedAnimation(parent: _c, curve: Motion.emphasizedDecel);
   Timer? _timer;
   bool _started = false;
 
@@ -328,6 +328,7 @@ class _FadeSlideInState extends State<FadeSlideIn> with SingleTickerProviderStat
   @override
   void dispose() {
     _timer?.cancel();
+    _t.dispose();
     _c.dispose();
     super.dispose();
   }
@@ -357,8 +358,8 @@ class RiseIn extends StatefulWidget {
 
 class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 520));
-  late final Animation<double> _size = CurvedAnimation(parent: _c, curve: Motion.emphasized);
-  late final Animation<double> _fade = CurvedAnimation(parent: _c, curve: const Interval(0.15, 1, curve: Curves.easeOut));
+  late final CurvedAnimation _size = CurvedAnimation(parent: _c, curve: Motion.emphasized);
+  late final CurvedAnimation _fade = CurvedAnimation(parent: _c, curve: const Interval(0.15, 1, curve: Curves.easeOut));
   bool _started = false;
 
   @override
@@ -375,6 +376,8 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    _size.dispose();
+    _fade.dispose();
     _c.dispose();
     super.dispose();
   }
@@ -472,6 +475,7 @@ class BlinkingCaret extends StatefulWidget {
 
 class _BlinkingCaretState extends State<BlinkingCaret> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+  late final CurvedAnimation _opacity = CurvedAnimation(parent: _c, curve: Curves.easeInOut);
 
   @override
   void didChangeDependencies() {
@@ -485,6 +489,7 @@ class _BlinkingCaretState extends State<BlinkingCaret> with SingleTickerProvider
 
   @override
   void dispose() {
+    _opacity.dispose();
     _c.dispose();
     super.dispose();
   }
@@ -492,7 +497,7 @@ class _BlinkingCaretState extends State<BlinkingCaret> with SingleTickerProvider
   @override
   Widget build(BuildContext context) {
     return FadeTransition(
-      opacity: CurvedAnimation(parent: _c, curve: Curves.easeInOut),
+      opacity: _opacity,
       child: Container(
         width: 7,
         height: widget.height,

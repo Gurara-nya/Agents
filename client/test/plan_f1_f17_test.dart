@@ -425,7 +425,7 @@ void main() {
       ));
       await tester.tap(find.text('收件箱'));
       await pumpFor(tester, const Duration(milliseconds: 400));
-      expect(find.text('注意力收件箱'), findsOneWidget);
+      expect(find.text('待你处理'), findsOneWidget);
       expect(find.textContaining('待审批'), findsWidgets);
       expect(find.textContaining('待回答提问'), findsWidgets);
       await _teardownApp(tester, app);

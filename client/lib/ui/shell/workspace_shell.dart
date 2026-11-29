@@ -212,8 +212,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     final c = context.colors;
     final Widget child = switch (page) {
       _Page.rooms => Sidebar(framed: false, onRoomOpened: () => _go(_Page.chat)),
-      _Page.chat => ChatView(
-          room: room!,
+      _Page.chat => _chatSwitcher(
+          room,
           compact: true,
           onBack: () => _go(_Page.rooms),
           onToggleContext: () => _go(_Page.context),
@@ -237,7 +237,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                 framed: false,
                 onJump: (id) {
                   _go(_Page.chat);
-                  Future<void>.delayed(const Duration(milliseconds: 480), () => room.jumpTo(id));
+                  Future<void>.delayed(const Duration(milliseconds: 480), () {
+                    if (!mounted || app.roomController != room) return;
+                    room.jumpTo(id);
+                  });
                 },
               ),
             ),

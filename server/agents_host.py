@@ -67,7 +67,7 @@ def launch():
     ui = base / "agents_client.exe"
     if not ui.is_file():
         raise FileNotFoundError(f"未找到 Windows 前端 {ui}")
-    choose_startup(Path(os.environ["LOCALAPPDATA"])/"AgentsHost",lambda:ctypes.windll.user32.MessageBoxW(None,"是否在登录 Windows 时启动圆桌宿主？","AgentsHost",0x24)==6)
+    choose_startup(Path(os.environ["LOCALAPPDATA"])/"AgentsHost",lambda:ctypes.windll.user32.MessageBoxW(None,"要在每次登录 Windows 时自动启动 AgentsHost 吗？\n\n自动启动后，打开客户端就能直接连上。以后可以在任务栏右下角的 AgentsHost 图标菜单里关闭。","AgentsHost",0x24)==6)
     env = logon_environment()
     for key in ("AGENTS_CODEX_EXE", "AGENTS_AGY_EXE"):
         if key in os.environ:
@@ -82,7 +82,7 @@ def launch():
             pass
         time.sleep(0.2)
     else:
-        notify("AgentsHost", "本机服务未就绪，请检查托盘和 host.log。")
+        notify("AgentsHost", "AgentsHost 没有按时启动。\n\n请看看任务栏右下角的 AgentsHost 图标是否已经在运行；也可以从开始菜单打开「AgentsHost → 环境诊断」查看原因。", error=True)
         return
     subprocess.Popen([str(ui)], cwd=base)
 
@@ -102,7 +102,9 @@ def tray(server, loop, done, root):
 
         code = asyncio.run_coroutine_threadsafe(fresh(), loop).result(5)
         notify(
-            "AgentsHost 配对", f"本机地址 http://127.0.0.1:{server.port}\n一次性配对码 {code}\n五分钟内有效。"
+            "AgentsHost 配对",
+            f"在 Agents 客户端里填写：\n\n主机地址  http://127.0.0.1:{server.port}\n配对码  {code}\n\n"
+            "配对码 5 分钟内有效，只能用一次。",
         )
 
     def stop(*_):
@@ -115,17 +117,17 @@ def tray(server, loop, done, root):
 
     paired_ui = (Path(sys.executable).resolve().parent.parent / "agents_client.exe").is_file()
     default_home = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AgentsHost").resolve()
-    items = [pystray.MenuItem("打开工作台", open_ui, default=True)] if paired_ui else []
+    items = [pystray.MenuItem("打开 Agents", open_ui, default=True)] if paired_ui else []
     items += [
         pystray.MenuItem("获取配对码", pair, default=not paired_ui),
-        pystray.MenuItem("查看诊断日志", lambda *_: os.startfile(root / "host.log")),
+        pystray.MenuItem("查看运行日志", lambda *_: os.startfile(root / "host.log")),
     ]
     if paired_ui and server.port == 18820 and root == default_home:
         items += [
-            pystray.MenuItem("启用登录启动", lambda *_: startup(True),checked=lambda _:startup_enabled()),
-            pystray.MenuItem("关闭登录启动", lambda *_: startup(False)),
+            pystray.MenuItem("登录 Windows 时自动启动", lambda *_: startup(True),checked=lambda _:startup_enabled()),
+            pystray.MenuItem("不再自动启动", lambda *_: startup(False)),
         ]
-    items.append(pystray.MenuItem("停止宿主", stop))
+    items.append(pystray.MenuItem("停止主机", stop))
     icon = pystray.Icon(
         "AgentsHost-" + str(server.port), im, f"AgentsHost {HOST_VERSION} · {server.port}", menu=pystray.Menu(*items)
     )

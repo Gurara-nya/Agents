@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agents-room-server"
-version = "0.9.0"
+version = "0.10.0"
 description = "Agents roundtable host service: tracking board, dual-track time-aligned minutes, lifecycle hooks, and local HTTP MCP."
 requires-python = ">=3.11"
 dependencies = ["aiohttp>=3.12,<4", "pystray>=0.19,<0.20", "Pillow>=11,<14", "dulwich>=1.2,<2", "pypdfium2>=5.10,<6", "defusedxml>=0.7,<1", "jsonschema>=4.23,<5", "markdown-it-py>=3,<5", "tzdata; sys_platform == 'win32'"]

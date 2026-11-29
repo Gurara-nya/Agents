@@ -38,7 +38,7 @@ class _RoomMemoryBodyState extends State<_RoomMemoryBody> {
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
@@ -48,6 +48,7 @@ class _RoomMemoryBodyState extends State<_RoomMemoryBody> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -102,14 +103,22 @@ class _RoomMemoryBodyState extends State<_RoomMemoryBody> {
     }
   }
 
+  bool _resolving = false;
+
   Future<void> _resolveProposal(MemoryProposal p, String decision) async {
+    if (_resolving) return;
     final app = AppScope.read(context);
-    setState(() => _error = null);
+    setState(() {
+      _resolving = true;
+      _error = null;
+    });
     try {
       await app.resolveMemoryProposal(widget.room.roomId, p.id, decision: decision);
-      await _load();
+      if (mounted) await _load();
     } on Object catch (e) {
       if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _resolving = false);
     }
   }
 
@@ -190,13 +199,13 @@ class _RoomMemoryBodyState extends State<_RoomMemoryBody> {
                                     mainAxisAlignment: MainAxisAlignment.end,
                                     children: [
                                       TextButton(
-                                        onPressed: () => _resolveProposal(p, 'reject'),
+                                        onPressed: _resolving ? null : () => _resolveProposal(p, 'reject'),
                                         style: TextButton.styleFrom(foregroundColor: c.danger),
                                         child: const Text('拒绝'),
                                       ),
                                       const SizedBox(width: 6),
                                       FilledButton(
-                                        onPressed: () => _resolveProposal(p, 'approve'),
+                                        onPressed: _resolving ? null : () => _resolveProposal(p, 'approve'),
                                         child: const Text('批准合并'),
                                       ),
                                     ],
@@ -242,7 +251,7 @@ class _RoomMemoryBodyState extends State<_RoomMemoryBody> {
                 TextButton(onPressed: () => Navigator.of(context).maybePop(), child: const Text('关闭')),
                 const SizedBox(width: 8),
                 FilledButton.icon(
-                  onPressed: _loading || _saving ? null : _save,
+                  onPressed: _loading || _saving || _memory == null ? null : _save,
                   icon: _saving
                       ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.white))
                       : const Icon(Icons.save_outlined, size: 16),

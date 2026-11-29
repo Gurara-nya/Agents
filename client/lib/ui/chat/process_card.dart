@@ -116,7 +116,13 @@ class _ProcessCardState extends State<ProcessCard> {
   @override
   void didUpdateWidget(ProcessCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.message.processRef?.turnKey != widget.message.processRef?.turnKey) _bind();
+    final oldKey = oldWidget.message.processRef?.turnKey;
+    final newRef = widget.message.processRef;
+    if (!identical(oldWidget.room, widget.room) || oldKey != newRef?.turnKey) {
+      _bind();
+    } else if (newRef?.summary != null) {
+      _p.adoptSummary(newRef!.summary!);
+    }
   }
 
   @override

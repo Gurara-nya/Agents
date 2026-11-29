@@ -2,15 +2,15 @@
 
 ## 安装与部署
 
-**给普通用户发 MSI 即可。** 双击 `agents-host-0.9.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
+**给普通用户发 MSI 即可。** 双击 `agents-host-0.10.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
 
 | 日常操作 | 入口 |
 | --- | --- |
 | 启动、确认能否连接 | 开始菜单 → AgentsHost → 启动 AgentsHost |
 | 检查模型环境 | 开始菜单 → AgentsHost → 环境诊断。使用 Codex 的成员需要本机 Codex CLI 及登录，使用 Antigravity 的成员需要桌面版、agy CLI 及登录 |
-| 换端口、修改登录启动或修复程序 | 先在通知区域停止宿主，再打开同版本 MSI，修改选项并应用 |
-| 从便携版迁移 | 等任务完成，关闭旧版的登录启动并从托盘停止旧宿主，再安装 MSI。标准数据目录中的历史和配对自动沿用 |
-| 升级、备份和卸载 | 停止宿主后可备份 `%LOCALAPPDATA%\AgentsHost`，运行新版 MSI 即可升级。Windows「已安装的应用」提供卸载入口，圆桌、附件和配对数据保留 |
+| 换端口、修改登录启动或修复程序 | 先右键任务栏右下角的 AgentsHost 图标选「停止主机」，再打开同版本 MSI，修改选项并点「安装」 |
+| 从便携版迁移 | 等任务完成，在旧版托盘菜单里关闭登录启动并停止旧主机，再安装 MSI。标准数据目录中的历史和配对自动沿用 |
+| 升级、备份和卸载 | 「停止主机」后可备份 `%LOCALAPPDATA%\AgentsHost`，运行新版 MSI 即可升级。Windows「已安装的应用」提供卸载入口，圆桌、附件和配对数据保留 |
 
 开始菜单里的「使用指南」也提供厂商的安装和登录入口。[Codex CLI](https://developers.openai.com/codex/cli/) · [Antigravity 入门指南](https://antigravity.google/docs/cli/tutorial/)
 
@@ -21,11 +21,11 @@
 ```powershell
 .\Install-AgentsHost.ps1 -Quiet -Port 18820 -StartAtLogon On
 # 多个 MSI 共存时，用 -Package 指定文件
-.\Install-AgentsHost.ps1 -Package '.\agents-host-0.9.0-windows-x64.msi' -Quiet -StartAtLogon Off
+.\Install-AgentsHost.ps1 -Package '.\agents-host-0.10.0-windows-x64.msi' -Quiet -StartAtLogon Off
 & "$env:LOCALAPPDATA\Programs\AgentsHost\AgentsHost.exe" start --port 18820
 ```
 
-在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-0.9.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
+在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-0.10.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
 
 后端监听本机回环地址。使用者在自己的电脑上安装、运行和配对。需要连接同一个集中宿主的团队应另行配置远程访问。
 
@@ -55,7 +55,7 @@ GitHub Actions 中手动运行 **Release Windows backend** 可下载安装产物
 以下为原生工作台与默认 18820 实例的运行说明。
 
 
-使用前后端一体的旧便携包时，将它完整解压到固定目录，双击 **Start Agents.cmd**。它启动 Flutter 前端和独立的 AgentsHost，首次会询问是否启用登录启动。通知区域的 AgentsHost 图标提供「获取配对码」「打开工作台」「查看诊断日志」「关闭登录启动」和「停止宿主」。首次在前端填写五分钟有效的一次性配对码。已配对客户端重开时自动连接。
+使用前后端一体的旧便携包时，将它完整解压到固定目录，双击 **Start Agents.cmd**。它启动 Flutter 前端和独立的 AgentsHost，首次会询问是否启用登录启动。通知区域的 AgentsHost 图标提供「打开 Agents」「获取配对码」「查看运行日志」「登录 Windows 时自动启动 / 不再自动启动」和「停止主机」。首次在前端填写五分钟有效的一次性配对码。已配对客户端重开时自动连接。
 
 ## 第一次使用
 
@@ -82,7 +82,7 @@ AgentsHost（当前用户登录会话，127.0.0.1:18820）
 
 - 宿主通过独立标准输入输出连接官方进程。Windows Job Object 约束宿主创建的子进程树。停止角色只影响对应的受管实例。本机目录与受管会话分别记录，外部状态不可核实时显示「外部状态未知」。
 - 设备凭据保存在 Windows Credential Manager，宿主只保存其哈希。每个角色有单独的本机 MCP 凭据。Codex 仅预授权该成员的圆桌工具；操作系统命令、额外权限及项目写入沿用原生策略。
-- 权威数据在 `%LOCALAPPDATA%\AgentsHost\rooms.sqlite3`。可读镜像在 `exports`，诊断日志在 `host.log`。在停止宿主后可以复制整个数据目录。启动时自动扩展旧原型数据库。
+- 权威数据在 `%LOCALAPPDATA%\AgentsHost\rooms.sqlite3`。可读镜像在 `exports`，诊断日志在 `host.log`。「停止主机」后可以复制整个数据目录。启动时自动扩展旧原型数据库。
 - 消息与指定收件人的投递原子入库。客户端从带序号的快照续接 WebSocket。异常退出后，宿主核对已发出的原生回合；缺少完成凭据的操作显示「待核对」。失去原生连接的旧审批会过期。恢复 Agy 会话时重新应用模型与模式。
 - 默认探测官方 CLI 的安装路径。也可通过当前用户环境变量 `AGENTS_CODEX_EXE`、`AGENTS_AGY_EXE` 指定官方可执行文件的绝对路径。主机管理页显示实际路径与版本。测试其他本机实例时，可使用 `agents_client.exe --host=http://127.0.0.1:端口/`。
 - 登录启动项位于当前用户的 Windows Run 注册表项。移动发行目录后重新运行启动入口即可更新路径。命令行也支持 `AgentsHost.exe enable-startup`、`disable-startup`，以及 `serve --no-tray --data-dir <目录> --port <端口>`。

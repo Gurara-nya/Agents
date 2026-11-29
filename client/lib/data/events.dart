@@ -54,6 +54,7 @@ sealed class BackendEvent {
           attachmentIds: (src['attachmentIds'] as List?)?.map((e) => e.toString()).toList(),
           processRef: src['processRef'] is Map ? ProcessRef.fromJson((src['processRef'] as Map).cast<String, Object?>()) : null,
           excerpt: src['excerpt'] as String?,
+          meta: src['meta'] is Map ? (src['meta'] as Map).cast<String, Object?>() : null,
           revision: (data['revision'] as num?)?.toInt() ?? (src['revision'] as num?)?.toInt(),
           updatedAt: (data['updatedAt'] ?? src['updatedAt']) is String
               ? DateTime.tryParse((data['updatedAt'] ?? src['updatedAt']) as String)
@@ -314,6 +315,7 @@ final class MessagePatched extends BackendEvent {
     this.attachmentIds,
     this.processRef,
     this.excerpt,
+    this.meta,
     this.revision,
     this.updatedAt,
     this.purpose,
@@ -334,6 +336,9 @@ final class MessagePatched extends BackendEvent {
   final List<String>? attachmentIds;
   final ProcessRef? processRef;
   final String? excerpt;
+
+  /// 宿主整体替换的 meta（例如讨论协议在回合结束后写入的 meta.debate）。
+  final Json? meta;
   final int? revision;
   final DateTime? updatedAt;
   final String? purpose;

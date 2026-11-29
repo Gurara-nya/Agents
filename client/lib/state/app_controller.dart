@@ -17,12 +17,12 @@ import 'settings.dart';
 
 enum ConnectionPhase { disconnected, connecting, connected }
 
-/// 右栏「会议桌」的 4 个页签：跟踪面板、双轨纪要、产物与差异、原生审批。
+/// 右栏「协作面板」的 4 个页签：任务、纪要、产物、审批。
 enum ContextTab { board, minutes, artifacts, approvals }
 
 extension ContextTabLabel on ContextTab {
   String get label => switch (this) {
-        ContextTab.board => '跟踪面板',
+        ContextTab.board => '任务',
         ContextTab.minutes => '纪要',
         ContextTab.artifacts => '产物',
         ContextTab.approvals => '审批',
@@ -54,6 +54,7 @@ class AppController extends ChangeNotifier {
   StreamSubscription<BackendEvent>? _sub;
   Timer? _pingTimer;
   Timer? _cleanupTimer;
+  final List<RoomController> _pendingCleanup = [];
   bool _disposed = false;
 
   bool trySavedDeviceAtStartup = true;
@@ -270,10 +271,11 @@ class AppController extends ChangeNotifier {
     if (patch.isEmpty) return base;
     try {
       final p = await backend.updateProfile(base.id, patch, etag: base.etag);
-      _applyProfile(p.instructions == null && base.instructions != null && !patch.containsKey('instructions')
+      final merged = p.instructions == null && base.instructions != null && !patch.containsKey('instructions')
           ? p.copyWith(instructions: base.instructions)
-          : p);
-      return p;
+          : p;
+      _applyProfile(merged);
+      return merged;
     } on BackendException catch (e) {
       if (e.conflict) {
         unawaited(fetchProfile(base.id).then((_) {}, onError: (Object err) => DiagLog.record('profile.refresh', err)));
@@ -326,31 +328,37 @@ class AppController extends ChangeNotifier {
   }
 
   /// 换目录。成员已有原生会话时须 newSession=true，否则抛出 code=session_rebind_required。
-  Future<MemberWorkspace> setWorkspace(String memberId, WorkspaceTarget target, {bool newSession = false}) async {
-    final rid = roomId!;
-    final cur = workspaceOf(rid, memberId) ?? await refreshWorkspace(memberId, rid);
+  Future<MemberWorkspace> setWorkspace(
+    String memberId,
+    WorkspaceTarget target, {
+    bool newSession = false,
+    String? rid,
+  }) async {
+    final targetRoom = rid ?? roomId!;
+    final cur = workspaceOf(targetRoom, memberId) ?? await refreshWorkspace(memberId, targetRoom);
     try {
-      final w = await backend.setWorkspace(rid, memberId, target, etag: cur.etag, newSession: newSession);
+      final w = await backend.setWorkspace(targetRoom, memberId, target, etag: cur.etag, newSession: newSession);
       _putWorkspace(w);
       return w;
     } on BackendException catch (e) {
-      if (e.conflict) await refreshWorkspace(memberId, rid);
+      if (e.conflict) await refreshWorkspace(memberId, targetRoom);
       rethrow;
     }
   }
 
-  Future<List<PastSession>> pastSessions(String memberId) => backend.pastSessions(roomId!, memberId);
+  Future<List<PastSession>> pastSessions(String memberId, [String? rid]) =>
+      backend.pastSessions(rid ?? roomId!, memberId);
 
   /// F7：恢复因换目录留存的历史原生会话。
-  Future<MemberWorkspace> restorePastSession(String memberId, String sessionId) async {
-    final rid = roomId!;
-    final cur = workspaceOf(rid, memberId) ?? await refreshWorkspace(memberId, rid);
+  Future<MemberWorkspace> restorePastSession(String memberId, String sessionId, [String? rid]) async {
+    final targetRoom = rid ?? roomId!;
+    final cur = workspaceOf(targetRoom, memberId) ?? await refreshWorkspace(memberId, targetRoom);
     try {
-      final w = await backend.restorePastSession(rid, memberId, sessionId, etag: cur.etag);
+      final w = await backend.restorePastSession(targetRoom, memberId, sessionId, etag: cur.etag);
       _putWorkspace(w);
       return w;
     } on BackendException catch (e) {
-      if (e.conflict) await refreshWorkspace(memberId, rid);
+      if (e.conflict) await refreshWorkspace(memberId, targetRoom);
       rethrow;
     }
   }
@@ -371,17 +379,17 @@ class AppController extends ChangeNotifier {
   }
 
   /// 移出圆桌：公开消息与历史回合保留，重新加入可续接原会话。
-  Future<void> removeMember(String memberId) async {
-    final rid = roomId!;
-    final ws = workspaceOf(rid, memberId) ?? await refreshWorkspace(memberId, rid);
+  Future<void> removeMember(String memberId, [String? rid]) async {
+    final targetRoom = rid ?? roomId!;
+    final ws = workspaceOf(targetRoom, memberId) ?? await refreshWorkspace(memberId, targetRoom);
     try {
-      await backend.removeMember(rid, memberId, etag: ws.etag);
+      await backend.removeMember(targetRoom, memberId, etag: ws.etag);
     } on BackendException catch (e) {
-      if (e.conflict) await refreshWorkspace(memberId, rid);
+      if (e.conflict) await refreshWorkspace(memberId, targetRoom);
       rethrow;
     }
-    final r = _rooms[rid];
-    if (r != null) _applyRoster(rid, [for (final id in r.memberIds) if (id != memberId) id]);
+    final r = _rooms[targetRoom];
+    if (r != null) _applyRoster(targetRoom, [for (final id in r.memberIds) if (id != memberId) id]);
   }
 
   /// 成员运行设置：roomId/memberId → 设置。
@@ -563,6 +571,9 @@ class AppController extends ChangeNotifier {
       _backend = backend;
       host = info;
       capabilities = caps;
+      for (final n in _members.values) {
+        n.dispose();
+      }
       _members.clear();
       for (final m in ms) {
         registerMemberLook(m.id, name: m.name, color: m.color, builtin: m.builtin);
@@ -638,14 +649,12 @@ class AppController extends ChangeNotifier {
     final old = List.of(_controllers.values);
     _controllers.clear();
     _roomLru.clear();
+    _pendingCleanup.addAll(old);
     _cleanupTimer?.cancel();
-    _cleanupTimer = Timer(const Duration(milliseconds: 800), () {
-      _cleanupTimer = null;
-      for (final c in old) {
-        c.removeListener(_syncAttention);
-        c.dispose();
-      }
-    });
+    _cleanupTimer = Timer(const Duration(milliseconds: 800), _flushPendingCleanup);
+    for (final n in _members.values) {
+      n.dispose();
+    }
     _members.clear();
     _workspaces.clear();
     profiles.value = const [];
@@ -687,7 +696,23 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void selectRoom(String id) {
+  void _flushPendingCleanup() {
+    _cleanupTimer?.cancel();
+    _cleanupTimer = null;
+    if (_pendingCleanup.isEmpty) return;
+    final list = List.of(_pendingCleanup);
+    _pendingCleanup.clear();
+    for (final c in list) {
+      c.removeListener(_syncAttention);
+      c.dispose();
+    }
+  }
+
+  void selectRoom(String id, {bool syncProject = false}) {
+    if (syncProject) {
+      final owner = projects.where((p) => p.rooms.any((r) => r.id == id)).firstOrNull;
+      if (owner != null) projectId = owner.id;
+    }
     final changed = roomId != id;
     roomId = id;
     if (remote != null) {
@@ -724,6 +749,7 @@ class AppController extends ChangeNotifier {
       _roomLru.removeAt(0);
       final removed = _controllers.remove(candidate);
       if (removed != null) {
+        AppWindows.instance.closeForRoom(connectionKey, candidate);
         removed.removeListener(_syncAttention);
         removed.dispose();
       }
@@ -1009,8 +1035,11 @@ class AppController extends ChangeNotifier {
           } else {
             _roomLru.remove(rid);
             final removed = _controllers.remove(rid);
-            removed?.removeListener(_syncAttention);
-            removed?.dispose();
+            if (removed != null) {
+              AppWindows.instance.closeForRoom(connectionKey, rid);
+              removed.removeListener(_syncAttention);
+              removed.dispose();
+            }
           }
         }
         roomsTick.value++;
@@ -1118,8 +1147,11 @@ class AppController extends ChangeNotifier {
       final b = _backend;
       if (b == null || phase != ConnectionPhase.connected) return;
       try {
-        latency.value = await b.ping();
+        final ms = await b.ping();
+        if (_disposed || !identical(_backend, b)) return;
+        latency.value = ms;
       } on Object catch (e) {
+        if (_disposed || !identical(_backend, b)) return;
         DiagLog.record('host.ping', e);
         latency.value = null;
       }
@@ -1135,13 +1167,27 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     AppWindows.instance.closeForConnection(connectionKey);
     _pingTimer?.cancel();
-    _cleanupTimer?.cancel();
+    _flushPendingCleanup();
     for (final c in _controllers.values) {
       c.removeListener(_syncAttention);
       c.dispose();
     }
     _controllers.clear();
     _roomLru.clear();
+    for (final n in _members.values) {
+      n.dispose();
+    }
+    _members.clear();
+    latency.dispose();
+    mood.dispose();
+    scribe.dispose();
+    roomsTick.dispose();
+    contextTab.dispose();
+    contextOpen.dispose();
+    contextReveal.dispose();
+    presenceTick.dispose();
+    profiles.dispose();
+    workspacesTick.dispose();
     pendingApprovals.dispose();
     pendingQuestions.dispose();
     serverAttention.dispose();
