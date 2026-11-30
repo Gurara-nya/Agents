@@ -135,7 +135,7 @@ agents --demo
 
 ## 发布
 
-1. 改版本号：主机改 `server/pyproject.toml` 和 `server/room_server/version.py`，客户端改 `client/pubspec.yaml` 和 `client/lib/core/version.dart`。
+1. 改版本号：主机改 `server/pyproject.toml` 和 `server/room_server/version.py`，再运行 `python server/export_api.py`（`openapi.json` 里也写着主机版本）；客户端改 `client/pubspec.yaml` 和 `client/lib/core/version.dart`。
 2. 提交并推送后，为两边各打一个标签并推送：
 
    ```bash
