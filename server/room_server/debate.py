@@ -17,6 +17,9 @@ DEPTHS = {"quick": 1, "standard": 2, "deep": 4}
 UNRESOLVED = ("open", "defended", "refined")
 TERMINAL_WORK = ("done", "failed", "cancelled", "uncertain", "expired")
 CHALLENGES_PER_TURN = 3
+# 讨论不设轮数上限：分歧处理完、各方都表示可以收敛，或一轮下来没有新的实质进展时进入裁决。
+# 这里只留一个防止无限循环的安全阀，到了也是直接裁决，不会停下来等你。
+SAFETY_ROUNDS = 10
 PHASE_LABEL = {"position": "立论", "challenge": "质询", "rebuttal": "答辩", "verdict": "裁决", "done": "结束"}
 SEVERITY_LABEL = {"blocking": "阻塞", "major": "重要", "minor": "次要"}
 STATUS_LABEL = {
@@ -30,16 +33,16 @@ STATUS_LABEL = {
 
 
 def debate_options(raw, participants, members):
-    """校验并补全客户端传来的讨论参数。"""
+    """校验并补全客户端传来的讨论参数。旧客户端传来的 depth 只做兼容校验，不再限制轮数。"""
     if not isinstance(raw, dict):
         raise ValueError("讨论参数无效")
     if raw.get("protocol", "debate") != "debate":
         raise ValueError("不支持的讨论协议")
-    depth = raw.get("depth", 2)
+    depth = raw.get("depth")
     if isinstance(depth, str):
-        depth = DEPTHS.get(depth)
-    if not isinstance(depth, int) or isinstance(depth, bool) or not 1 <= depth <= 6:
-        raise ValueError("讨论深度须为 1–6 轮")
+        depth = DEPTHS.get(depth, 0)
+    if depth is not None and (not isinstance(depth, int) or isinstance(depth, bool) or not 0 <= depth <= 64):
+        raise ValueError("讨论参数无效")
     moderator = raw.get("moderator") or "auto"
     if moderator == "auto":
         outside = [m for m in members if m not in participants]
@@ -50,12 +53,12 @@ def debate_options(raw, participants, members):
     advocate = raw.get("devilsAdvocate", "auto")
     if not isinstance(blind, bool) or advocate not in ("auto", "off"):
         raise ValueError("讨论参数无效")
-    return {"depth": depth, "moderator": moderator, "blind": blind, "devilsAdvocate": advocate}
+    return {"depth": None, "moderator": moderator, "blind": blind, "devilsAdvocate": advocate}
 
 
 def debate_budget(participants, opts):
-    """回合上限 = 人数 ×（1 + 2 × 轮数）+ 裁决。"""
-    return len(participants) * (1 + 2 * opts["depth"]) + (0 if opts["moderator"] == "user" else 1)
+    """安全阀对应的回合数（人数 ×（1 + 2 × 安全轮数）+ 裁决）；只用来防止无限循环，界面上不展示。"""
+    return len(participants) * (1 + 2 * SAFETY_ROUNDS) + (0 if opts["moderator"] == "user" else 1)
 
 
 def new_debate(opts, participants, root):
@@ -398,6 +401,8 @@ class DebateMachine:
             info["answers"] = answers
         if turn["phase"] == "challenge" and debate.get("advocate") == turn["member"]:
             info["advocate"] = True
+        if turn["phase"] != "verdict" and turn["member"] in debate["ready"]:
+            info["ready"] = bool(debate["ready"][turn["member"]])
         if turn["phase"] == "verdict" and debate.get("verdict"):
             info["verdict"] = {
                 "recommendation": _short(debate["verdict"]["recommendation"], 240),
@@ -415,8 +420,18 @@ class DebateMachine:
         people = task["participantIds"]
         phase = debate["phase"]
         source_turns = [t for t in debate["turns"].values() if t["phase"] == phase and t["round"] == debate["round"]]
-        if phase in ("position", "challenge", "rebuttal") and not any(t.get("state") == "done" for t in source_turns):
-            self._debate_halt(room, task, f"本阶段（{PHASE_LABEL[phase]}）没有成员成功发言，讨论已暂停在这里")
+        if phase in PHASES[:4] and not any(t.get("state") == "done" for t in source_turns):
+            # 本阶段没有人成功发言（多半是运行时临时故障）：先自动重来一次，仍失败再停下来说明原因。
+            retries = debate.setdefault("retries", {})
+            key = f"{phase}:{debate['round']}"
+            if retries.get(key, 0) < 1:
+                retries[key] = retries.get(key, 0) + 1
+                self._debate_phase(room, task, phase, debate["round"], list(debate["phaseMembers"]), retry=True)
+                return
+            if phase == "verdict":
+                self._debate_finish(room, task)
+                return
+            self._debate_halt(room, task, phase)
             return
         if phase == "position":
             self._debate_phase(room, task, "challenge", 1, people)
@@ -438,19 +453,46 @@ class DebateMachine:
         elif phase == "verdict":
             self._debate_finish(room, task)
 
+    @staticmethod
+    def _debate_progress(debate, round_no):
+        """这一轮（质询 + 答辩）有没有实质进展：新的重要 / 阻塞争点、让步或修正、置信度明显变化。
+
+        只是把上一轮的争点再追问一遍、对方继续坚持，不算进展——双方僵持时就该交给主持人裁决。
+        """
+        for i in debate["issues"]:
+            if i.get("round") == round_no and i.get("reraised") != round_no and i["severity"] != "minor":
+                return True
+            answer = i.get("answer") or {}
+            if answer.get("round") == round_no and answer.get("outcome") in ("concede", "refine"):
+                return True
+        before, now = {}, {}
+        for h in debate["history"]:
+            if h.get("confidence") is None:
+                continue
+            if h["round"] == round_no:
+                now[h["member"]] = h["confidence"]
+            elif h["round"] < round_no:
+                before[h["member"]] = h["confidence"]
+        return any(abs(now[m] - before[m]) >= 0.05 for m in now if m in before)
+
     def _debate_next(self, room, task):
-        """一轮质询 + 答辩结束：继续下一轮，或进入裁决。"""
+        """一轮质询 + 答辩结束：还有值得争的就继续下一轮，否则进入裁决。不设轮数上限。"""
         debate = task["debate"]
         people = task["participantIds"]
-        blocking = any(i["severity"] == "blocking" and i["status"] in UNRESOLVED for i in debate["issues"])
+        unresolved = [i for i in debate["issues"] if i["status"] in UNRESOLVED]
+        blocking = any(i["severity"] == "blocking" for i in unresolved)
         all_ready = all(debate["ready"].get(m) for m in people)
-        room_for_more = debate["usedTurns"] + 2 * len(people) + 1 <= debate["maxTurns"]
-        if debate["round"] >= debate["depth"] or (not blocking and all_ready) or not room_for_more:
+        # 有进展就再给一轮：成员可以继续追问、提出新分歧或表示可以收敛；一轮下来没有新进展就裁决。
+        if (
+            (not blocking and all_ready)
+            or not self._debate_progress(debate, debate["round"])
+            or debate["round"] >= SAFETY_ROUNDS
+        ):
             self._debate_verdict_phase(room, task)
         else:
             self._debate_phase(room, task, "challenge", debate["round"] + 1, people)
 
-    def _debate_phase(self, room, task, phase, round_no, members):
+    def _debate_phase(self, room, task, phase, round_no, members, *, retry=False):
         debate = task["debate"]
         people = task["participantIds"]
         debate.update(phase=phase, round=round_no, phaseMembers=list(members))
@@ -466,7 +508,10 @@ class DebateMachine:
             + (f"（反方：{names([debate['advocate']])}）" if debate["advocate"] else ""),
             "rebuttal": f"第 {round_no} 轮 · 答辩：{names(members)} 逐条回应 {open_count} 条未决争点",
             "verdict": f"裁决：由 {names(members)} 主持，给出结论、保留分歧与需要你决定的点",
+            "position": f"立论：{names(members)} 各自独立作答",
         }[phase]
+        if retry:
+            text += "（上次本阶段没有成员成功发言，自动重来一次）"
         event = self.s.post(
             room,
             "system",
@@ -482,6 +527,7 @@ class DebateMachine:
                 "members": list(members),
                 "advocate": debate["advocate"],
                 "moderator": debate["moderator"],
+                **({"retry": True} if retry else {}),
             },
         )
         debate["phaseSource"] = event["id"]
@@ -511,9 +557,17 @@ class DebateMachine:
         task["criteria"][0]["done"] = bool(verdict) and not needs
         escalated = [i for i in debate["issues"] if i["status"] == "escalated"]
         if verdict and not verdict.get("needsUser"):
-            text = f"讨论结束：{self.s.profiles.profile(verdict['by'])['name']} 已裁决"
+            text = f"讨论结束：{self.s.profiles.profile(verdict['by'])['name']} 已给出结论"
+        elif verdict:
+            text = (
+                f"讨论结束：{self.s.profiles.profile(verdict['by'])['name']} 已给出结论，"
+                + (f"有 {len(escalated)} 个分歧" if escalated else "有几点")
+                + "需要你拍板（直接在输入框回复你的决定即可）"
+            )
         else:
-            text = "讨论结束：等你裁决" + (f"（{len(escalated)} 条争点交给你）" if escalated else "")
+            text = "讨论结束：没能形成裁决" + (
+                f"，{len(escalated)} 个分歧留给你决定（直接在输入框回复即可）" if escalated else ""
+            )
         self.s.post(
             room,
             "system",
@@ -554,17 +608,36 @@ class DebateMachine:
             )
         self.task_card(room, task, "review", "user")
 
-    def _debate_halt(self, room, task, reason):
+    def _debate_halt(self, room, task, phase):
+        """自动重来一次后本阶段仍没有任何成员发言成功：停下来，说明原因和接下来怎么做。"""
+        debate = task["debate"]
+        label = PHASE_LABEL[phase] if phase == "position" else f"第 {debate['round']} 轮{PHASE_LABEL[phase]}"
         task.update(status="awaitingUser", holderId="user")
         self.s.post(
             room,
             "system",
-            reason,
+            f"讨论在「{label}」中断：参与的成员都没能完成发言（已自动重试一次）。"
+            "点「重试本阶段」继续，或直接发新消息重新开始。",
             kind="event",
             round_source=task["roundId"],
-            meta={"type": "debate.halted", "mode": "discuss", "taskId": task["id"]},
+            meta={
+                "type": "debate.halted",
+                "mode": "discuss",
+                "taskId": task["id"],
+                "phase": phase,
+                "round": debate["round"],
+            },
         )
         self.task_card(room, task, "blocked", "user")
+
+    def debate_retry(self, room, task):
+        """「重试本阶段」：中断的讨论从当前阶段重新开始。须在事务内调用。"""
+        debate = task["debate"]
+        if task.get("status") != "awaitingUser" or debate["phase"] == "done":
+            raise Conflict("讨论没有中断，不需要重试")
+        task.update(status="running")
+        self._debate_phase(room, task, debate["phase"], debate["round"], list(debate["phaseMembers"]), retry=True)
+        self._debate_save(room, task)
 
     # ------------------------------------------------------------------ prompt & visibility
 
@@ -592,8 +665,7 @@ class DebateMachine:
         moderator = "你（用户）" if debate["moderator"] == "user" else name(debate["moderator"])
         lines = [
             "你正在参加一场由宿主主持的圆桌讨论。这不是接力：不需要“接棒”、复述上一位或替所有人做汇总。",
-            f"问题见 [request]。参与者：{'、'.join(name(m) for m in people)}；主持人：{moderator}；"
-            f"深度 {debate['depth']} 轮。现在是："
+            f"问题见 [request]。参与者：{'、'.join(name(m) for m in people)}；主持人：{moderator}。现在是："
             + ("立论" if phase == "position" else "裁决" if phase == "verdict" else f"第 {round_no} 轮 · {PHASE_LABEL[phase]}")
             + "。",
             "",
@@ -607,10 +679,16 @@ class DebateMachine:
                 "结束前调用 debate_position 提交立场（stance、arguments、assumptions、confidence、wouldChangeMind）。",
             ]
         elif phase == "challenge":
+            pick = (
+                f"2. 再挑最薄弱的 1–{CHALLENGES_PER_TURN} 个具体论点，用 debate_challenge 逐条提出反驳或尖锐追问："
+                if round_no <= 1
+                else f"2. 只在还有会改变结论的分歧时，才用 debate_challenge 提出新的质询（最多 {CHALLENGES_PER_TURN} 条）；"
+                "没有就直接说明“我没有新的实质分歧”，并用 debate_position 设 readyToConverge=true，"
+                "不要为了质询而质询。质询时"
+            )
             lines += [
                 "1. 先用一段话复述你最不同意的那个观点的最强版本（steelman），证明你理解了它。",
-                f"2. 再挑最薄弱的 1–{CHALLENGES_PER_TURN} 个具体论点，用 debate_challenge 逐条提出反驳或尖锐追问："
-                "写明 target（成员 ID）、claim（被质询的原话或论点）、objection（为什么不成立）、evidence（如有）；"
+                pick + "写明 target（成员 ID）、claim（被质询的原话或论点）、objection（为什么不成立）、evidence（如有）；"
                 "会推翻结论的标 severity=blocking。不得质询自己。",
                 "3. 你之前提出、对方已答辩但你仍不接受的争点，用 debate_challenge 带上 issueId 继续追问；不追问即视为接受答辩。",
                 "4. 如果你的看法变了，用 debate_position 更新立场与置信度，并用 readyToConverge 表明是否可以收敛。",
@@ -634,11 +712,12 @@ class DebateMachine:
         lines += [
             "",
             "讨论规则：",
-            "- 不要“同意并补充”式发言：每次发言至少包含一个实质性质疑，或一个明确的让步（说明被哪条论据说服）。",
+            "- 不要“同意并补充”式发言：每次发言要么提出实质性质疑，要么明确让步（说明被哪条论据说服）或表示可以收敛。",
             "- 引用别人的观点先准确复述，并带消息 ID；可用 get_message 查原文。",
             "- 区分事实与推测；能实测的就实测（读代码、跑测试、查原始消息）。",
             "- 置信度要诚实：改变立场不丢分，固执不加分。",
             "- 正文写给所有参与者看；结构化内容用上面的工具提交，宿主据此维护争点台账。",
+            "- 讨论不设轮数上限：分歧都处理完、各方都表示可以收敛，或一轮下来没有新的实质进展时，主持人就会裁决。",
         ]
         if not (phase == "position" and debate["blind"]):
             positions = debate["positions"]
@@ -678,6 +757,4 @@ class DebateMachine:
                         f"- {name(h['member'])} 第 {h['round']} 轮{PHASE_LABEL[h['phase']]}：{h['confidence']:.2f}"
                         for h in moves[-12:]
                     ]
-        lines.append("")
-        lines.append(f"预算：已用 {debate['usedTurns']} / {debate['maxTurns']} 回合。")
         return "\n".join(lines)

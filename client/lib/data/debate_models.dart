@@ -111,9 +111,9 @@ class DebateOptions {
   /// 回合上限 = 人数 ×（1 + 2 × 轮数）+ 裁决；答辩只有被质询的人发言，实际通常更少。
   int budget(int participants) => participants * (1 + 2 * depth.rounds) + (userDecides ? 0 : 1);
 
+  /// 不再发送轮数：宿主按“分歧处理完 / 各方可以收敛 / 一轮没有新进展”自然结束讨论。
   Json toJson() => {
         'protocol': 'debate',
-        'depth': depth.rounds,
         'moderator': moderator,
         'blind': blind,
         'devilsAdvocate': devilsAdvocate ? 'auto' : 'off',
@@ -414,6 +414,7 @@ class DebateStamp {
     this.advocate = false,
     this.recommendation,
     this.needsUser = false,
+    this.ready,
   });
 
   final String taskId;
@@ -426,6 +427,9 @@ class DebateStamp {
   final bool advocate;
   final String? recommendation;
   final bool needsUser;
+
+  /// 他在这一轮之后是否表示可以收敛（宿主记录了才有）。
+  final bool? ready;
 
   static DebateStamp? of(Json? meta) {
     final j = _obj(meta?['debate']);
@@ -458,6 +462,7 @@ class DebateStamp {
       advocate: j['advocate'] == true,
       recommendation: verdict?['recommendation'] as String?,
       needsUser: verdict?['needsUser'] == true,
+      ready: j['ready'] is bool ? j['ready'] as bool : null,
     );
   }
 }

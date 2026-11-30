@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from room_server.approval_rules import READ_TOOLS
-from room_server.debate import debate_budget, debate_options
+from room_server.debate import SAFETY_ROUNDS, debate_budget, debate_options
 from room_server.fleet import Conflict
 from room_server.http_api import create_default_server
 from room_server.ledger import MEMBERS
@@ -101,12 +101,14 @@ class Debate(unittest.IsolatedAsyncioTestCase):
         members = ["sol", "carbon", "astra"]
         standard = debate_options({"depth": "standard"}, members, members)
         self.assertEqual(standard["moderator"], "sol")  # 没有局外人时由第一位参与者主持
-        self.assertEqual(debate_budget(members, standard), 16)  # 3 ×（1 + 2 × 2）+ 裁决
-        self.assertEqual(debate_budget(members, debate_options({"depth": "deep"}, members, members)), 28)
-        self.assertEqual(debate_budget(members, {"depth": 2, "moderator": "user"}), 15)
+        self.assertIsNone(standard["depth"])  # 旧客户端传来的深度不再限制轮数
+        # 只剩防死循环的安全阀：3 ×（1 + 2 × 安全轮数）+ 裁决，深度不影响。
+        self.assertEqual(debate_budget(members, standard), 3 * (1 + 2 * SAFETY_ROUNDS) + 1)
+        self.assertEqual(debate_budget(members, debate_options({"depth": "deep"}, members, members)), 3 * (1 + 2 * SAFETY_ROUNDS) + 1)
+        self.assertEqual(debate_budget(members, {"depth": None, "moderator": "user"}), 3 * (1 + 2 * SAFETY_ROUNDS))
         self.assertEqual(debate_options({}, ["sol"], members)["moderator"], "carbon")
         for bad in (
-            {"depth": 9},
+            {"depth": 99},
             {"depth": True},
             {"protocol": "vote"},
             {"moderator": "nobody"},
@@ -127,10 +129,12 @@ class Debate(unittest.IsolatedAsyncioTestCase):
         debate = task["debate"]
         self.assertEqual(task["protocol"], "debate")
         self.assertEqual((debate["phase"], debate["round"], debate["moderator"]), ("position", 0, "astra"))
-        self.assertEqual(task["handoffLimit"], 7)  # 2 ×（1 + 2 × 1）+ 裁决
+        self.assertEqual(task["handoffLimit"], 2 * (1 + 2 * SAFETY_ROUNDS) + 1)  # 只是安全阀，不是轮数上限
         self.assertEqual(set(self.work("q1")), {"sol", "carbon"})  # 立论并行派发
-        start = self.events("discuss.start")[-1]["meta"]
-        self.assertEqual((start["protocol"], start["moderator"], start["blind"]), ("debate", "astra", True))
+        start = self.events("discuss.start")[-1]
+        self.assertEqual((start["meta"]["protocol"], start["meta"]["moderator"], start["meta"]["blind"]), ("debate", "astra", True))
+        self.assertNotIn("最多", start["body"])
+        self.assertNotIn("depth", start["meta"])
 
         # 立论：盲答
         sol = self.start("sol", "q1")
@@ -145,6 +149,8 @@ class Debate(unittest.IsolatedAsyncioTestCase):
         text, seen = self.q.prompt(carbon)
         self.assertIn(QUESTION, text)
         self.assertIn("[debate]", text)
+        self.assertNotIn("预算", text)  # 不再告诉成员回合预算
+        self.assertIn("不设轮数上限", text)
         self.assertNotIn(sol["reply"], text)
         self.assertNotIn("单机部署", text)
         hidden_seq = self.s.sql.execute(
@@ -165,6 +171,9 @@ class Debate(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(self.work(source)), {"sol", "carbon"})
         sol_c = self.start("sol", source)
         carbon_c = self.start("carbon", source)
+        # 进行中的讨论回合由宿主的阶段事件触发，但发言写给其他参与者——卡片上不能显示“交付给 system”。
+        card = self.q.trace.card(self.q.trace._row("r", sol_c["reply"]))
+        self.assertEqual((card["sourceAuthorId"], card["targetMemberIds"]), ("system", ["carbon"]))
         text, _ = self.q.prompt(carbon_c)
         self.assertIn(QUESTION, text)  # [request] 仍是原始问题，不是上一位的发言
         self.assertIn("用 SQLite：单机部署", text)  # 立场表
@@ -220,6 +229,7 @@ class Debate(unittest.IsolatedAsyncioTestCase):
         await self.tool(
             "carbon", "debate_position", {"stance": "改为支持 SQLite", "confidence": 0.8, "readyToConverge": True}
         )
+        await self.tool("sol", "debate_position", {"stance": "用 SQLite", "confidence": 0.75, "readyToConverge": True})
         await self.finish(sol_r, "坚持：备份只是复制文件。")
         await self.finish(carbon_r, "让步：同意 SQLite。")
         info = self.stamp(carbon_r)
@@ -228,14 +238,17 @@ class Debate(unittest.IsolatedAsyncioTestCase):
             [{"issueId": "iss_1", "outcome": "concede", "challenger": "sol", "challengeMessageId": sol_c["reply"]}],
         )
         self.assertEqual(info["confidence"], 0.8)
+        self.assertTrue(info["ready"])
 
-        # 深度用完 → 主持人裁决
+        # 全体可以收敛、没有未决的阻塞争点 → 主持人裁决（不是轮数用完）
         debate = self.task()["debate"]
         self.assertEqual(debate["phase"], "verdict")
         self.assertEqual({i["id"]: i["status"] for i in debate["issues"]}, {"iss_1": "resolved", "iss_2": "defended"})
         source = debate["phaseSource"]
         self.assertEqual(set(self.work(source)), {"astra"})
         astra = self.start("astra", source)
+        card = self.q.trace.card(self.q.trace._row("r", astra["reply"]))
+        self.assertEqual(card["targetMemberIds"], ["user"])  # 裁决写给你
         with self.assertRaises(Conflict):
             await self.tool("astra", "debate_position", {"stance": "主持人没有立场"})
         text, _ = self.q.prompt(astra)
@@ -266,7 +279,7 @@ class Debate(unittest.IsolatedAsyncioTestCase):
 
     async def test_one_ready_member_cannot_close_and_blocking_issue_keeps_it_open(self):
         task = self.ask(["sol", "carbon"], {"depth": 4, "moderator": "user", "devilsAdvocate": "off"})
-        self.assertEqual(task["handoffLimit"], 18)  # 2 ×（1 + 2 × 4），由你裁决不占回合
+        self.assertEqual(task["handoffLimit"], 2 * (1 + 2 * SAFETY_ROUNDS))  # 由你裁决不占回合
         for member, stance, ready in (("sol", "方案 A", False), ("carbon", "方案 B", True)):
             row = self.start(member, "q1")
             await self.tool(member, "debate_position", {"stance": stance, "readyToConverge": ready})
@@ -352,10 +365,78 @@ class Debate(unittest.IsolatedAsyncioTestCase):
         source = task["debate"]["phaseSource"]
         for member in ("sol", "carbon"):
             self.fail(self.start(member, source))
+        # 本阶段没人发言成功：先自动重来一次，不打扰你。
+        task = self.task()
+        self.assertEqual((task["status"], task["debate"]["phase"], task["debate"]["round"]), ("running", "challenge", 1))
+        retry = task["debate"]["phaseSource"]
+        self.assertNotEqual(retry, source)
+        self.assertTrue(self.s.message("r", retry)["meta"]["retry"])
+        self.assertEqual(self.events("debate.halted"), [])
+        for member in ("sol", "carbon"):
+            self.fail(self.start(member, retry))
         task = self.task()
         self.assertEqual(task["status"], "awaitingUser")
-        self.assertEqual(self.events("debate.halted")[-1]["meta"]["taskId"], task["id"])
+        halted = self.events("debate.halted")[-1]
+        self.assertEqual(halted["meta"]["taskId"], task["id"])
+        self.assertIn("重试本阶段", halted["body"])
         self.assertEqual(task["debate"]["phase"], "challenge")
+        # 「重试本阶段」：从中断的阶段重新开始。
+        self.q.control("r", "retry", task["id"])
+        task = self.task()
+        self.assertEqual((task["status"], task["debate"]["phase"]), ("running", "challenge"))
+        again = task["debate"]["phaseSource"]
+        self.assertNotIn(again, (source, retry))
+        self.assertEqual(set(self.work(again)), {"sol", "carbon"})
+        with self.assertRaises(Conflict):
+            self.q.control("r", "retry", task["id"])  # 没有中断时不能重试
+
+    async def test_rounds_continue_while_progress_and_stop_when_stalled(self):
+        """不设轮数上限：每轮有新进展就继续；双方只是重复追问 / 坚持时交给主持人裁决。"""
+        self.ask(["sol", "carbon"], {"moderator": "astra", "devilsAdvocate": "off"})
+        for member in ("sol", "carbon"):
+            row = self.start(member, "q1")
+            await self.tool(member, "debate_position", {"stance": member + " 的方案", "confidence": 0.6})
+            await self.finish(row, member + " 的方案")
+        for round_no in (1, 2, 3):
+            debate = self.task()["debate"]
+            self.assertEqual((debate["phase"], debate["round"]), ("challenge", round_no))
+            sol = self.start("sol", debate["phaseSource"])
+            carbon = self.start("carbon", debate["phaseSource"])
+            # 每轮都提出新的重要争点 → 有进展，继续（旧的 2 轮深度上限已经不存在）
+            await self.tool(
+                "sol",
+                "debate_challenge",
+                {"target": "carbon", "claim": f"论点 {round_no}", "objection": f"第 {round_no} 个新问题", "severity": "major"},
+            )
+            await self.finish(sol, "质询。")
+            await self.finish(carbon, "没有新的实质分歧。")
+            debate = self.task()["debate"]
+            self.assertEqual((debate["phase"], debate["round"]), ("rebuttal", round_no))
+            carbon = self.start("carbon", debate["phaseSource"])
+            await self.tool(
+                "carbon",
+                "debate_answer",
+                {"issueId": f"iss_{round_no}", "outcome": "defend", "explanation": "坚持原方案，理由如下：" + "证据" * 20},
+            )
+            await self.finish(carbon, "坚持。")
+        # 第 4 轮：sol 只是把旧争点再追问一遍，carbon 继续坚持 → 没有新进展 → 主持人裁决
+        debate = self.task()["debate"]
+        self.assertEqual((debate["phase"], debate["round"]), ("challenge", 4))
+        sol = self.start("sol", debate["phaseSource"])
+        carbon = self.start("carbon", debate["phaseSource"])
+        await self.tool("sol", "debate_challenge", {"issueId": "iss_3", "objection": "还是不成立", "severity": "major"})
+        await self.finish(sol, "继续追问。")
+        await self.finish(carbon, "无。")
+        debate = self.task()["debate"]
+        carbon = self.start("carbon", debate["phaseSource"])
+        await self.tool(
+            "carbon",
+            "debate_answer",
+            {"issueId": "iss_3", "outcome": "defend", "explanation": "仍然坚持，补充理由：" + "证据" * 20},
+        )
+        await self.finish(carbon, "坚持。")
+        debate = self.task()["debate"]
+        self.assertEqual((debate["phase"], debate["phaseMembers"]), ("verdict", ["astra"]))
 
     async def test_handoff_is_refused_inside_a_debate(self):
         self.ask(["sol", "carbon"], {"depth": 1})

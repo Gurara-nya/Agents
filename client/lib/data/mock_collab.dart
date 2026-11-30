@@ -744,7 +744,7 @@ extension MockBackendCollab on MockBackend {
     return HostDiagnostics(
       generatedAt: DateTime.now(),
       hostName: '演示主机',
-      hostVersion: 'room-server 1.0.0（演示）',
+      hostVersion: 'room-server 1.1.0（演示）',
       pythonVersion: '3.12.7',
       platform: 'Windows-11-x64',
       runtimes: const [

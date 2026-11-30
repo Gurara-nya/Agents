@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
-from .approval_rules import inspect_request, proposed_prefix, room_tool
+from .approval_rules import inspect_request, proposed_prefix, room_tool, roundtable_request
 from .file_store import ApiError
 from .models import utc_now_iso
 from .storage import new_id
@@ -41,6 +41,24 @@ class ApprovalBroker:
                     parent=self.trace.step_id(room, row["reply"], "tool", item_id) if item_id else None,
                 )
             return decision
+        # 圆桌自带的工具（提交立场、读消息、发消息……）由宿主自己校验，不需要你逐个点允许。
+        tool = roundtable_request(params) if action == "session/request_permission" else None
+        allow = next((o["id"] for o in options if o["kind"] == "allowOnce"), None) if tool else None
+        if allow is not None:
+            item_id = params.get("itemId") or params.get("toolCallId")
+            with self.s.transaction():
+                self.trace.step(
+                    room,
+                    row["reply"],
+                    "approvals",
+                    "policy",
+                    item_id or str(action) + "/" + tool,
+                    "圆桌工具授权",
+                    "done",
+                    attributes={"action": action, "mode": "roomPolicy", "decision": allow, "tool": tool},
+                    parent=self.trace.step_id(room, row["reply"], "tool", item_id) if item_id else None,
+                )
+            return allow
         info = inspect_request(action, params, self.f.workspace(room, member))
         policy, rule_id = self.rules.decide(room, member, info)
         if policy=="allow" and self.s.obj("agentSettings",room,member,{}).get("permissionPreset")=="askFirst":

@@ -267,7 +267,10 @@ class AgyAcpClient:
             self.proc.stdin.write(data)
             await self.proc.stdin.drain()
 
-    async def request(self, method: str, params: dict[str, Any], *, timeout: float = 60.0) -> dict[str, Any]:
+    async def request(
+        self, method: str, params: dict[str, Any], *, timeout: float | None = 60.0
+    ) -> dict[str, Any]:
+        """Send a JSON-RPC request; `timeout=None` waits until the reply or the process exits."""
         req_id = self._next_id
         self._next_id += 1
         fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
@@ -627,7 +630,7 @@ class AgyAcpClient:
         session_id: str,
         content: str | list[dict[str, Any]],
         *,
-        timeout: float = 300.0,
+        timeout: float | None = 300.0,
     ) -> PromptTurnResult:
         """Send a prompt turn and wait until the agent returns its `stopReason`."""
         blocks = [{"type": "text", "text": content}] if isinstance(content, str) else list(content)

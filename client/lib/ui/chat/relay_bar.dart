@@ -76,10 +76,12 @@ class _Strip extends StatelessWidget {
         RelayStatus.running => '讨论进行中 · ${d.stageLabel} · $speakers$advocate',
         RelayStatus.paused => '已暂停 · ${d.stageLabel}的发言结束后停下',
         RelayStatus.awaitingUser => !d.finished
-            ? '讨论停在${d.stageLabel} · 需要你决定是否继续'
-            : (d.verdict == null || d.verdict!.needsUser)
-                ? '讨论结束 · 等你裁决${d.escalated > 0 ? '（${d.escalated} 条争点交给你）' : ''}'
-                : '讨论结束 · ${app.nameOf(d.verdict!.by ?? d.moderator)} 已裁决',
+            ? '讨论中断在${d.stageLabel} · 点「重试本阶段」继续，或直接发新消息重新开始'
+            : d.verdict == null
+                ? '讨论结束 · 由你来定：直接在输入框回复你的决定'
+                : d.verdict!.needsUser
+                    ? '讨论结束 · ${app.nameOf(d.verdict!.by ?? d.moderator)} 给出了结论，有几点要你拍板：直接在输入框回复'
+                    : '讨论结束 · ${app.nameOf(d.verdict!.by ?? d.moderator)} 给出了结论，点开他的卡片看「往来」',
         _ => task.status.label,
       };
     }
@@ -92,7 +94,7 @@ class _Strip extends StatelessWidget {
             : switch (task.status) {
                 RelayStatus.running => '$label进行中 · $name ${m?.status.label ?? ''}',
                 RelayStatus.paused => '已暂停 · $name 说完这一轮就停下',
-                RelayStatus.awaitingUser => '$label结束，轮到你了 · 可以继续提问，或点「完成」收尾',
+                RelayStatus.awaitingUser => '$label完成 · 最后一位的回复就是结果；想继续就直接发消息，不需要了点「结束」',
                 _ => task.status.label,
               },
         maxLines: 1,
@@ -134,9 +136,17 @@ class _Strip extends StatelessWidget {
             primary: true,
             onTap: () => runAction(() => room.relay(RelayCommand.resume)),
           ),
+        if (task.status == RelayStatus.awaitingUser && debate != null && !debate.finished)
+          _ActionButton(
+            icon: Icons.replay_rounded,
+            label: '重试本阶段',
+            compact: compact,
+            primary: true,
+            onTap: () => runAction(() => room.relay(RelayCommand.retry)),
+          ),
         _ActionButton(
           icon: task.status == RelayStatus.awaitingUser ? Icons.task_alt_rounded : Icons.stop_rounded,
-          label: task.status == RelayStatus.awaitingUser ? '完成' : '停止',
+          label: task.status == RelayStatus.awaitingUser ? '结束' : '停止',
           compact: compact,
           danger: task.status != RelayStatus.awaitingUser,
           onTap: () => runAction(() => room.relay(RelayCommand.stop)),
@@ -144,9 +154,8 @@ class _Strip extends StatelessWidget {
       ];
     }
 
-    final double progress = debate != null
-        ? (debate.maxTurns == 0 ? 0 : debate.usedTurns / debate.maxTurns)
-        : (task.handoffLimit == 0 ? 0 : task.handoffs / task.handoffLimit);
+    // 不设轮数上限，进度没有分母：进行中用流动的进度条，停下来时填满。
+    final double? progress = task.status == RelayStatus.running ? null : 1;
 
     Widget content(Member? m) => Container(
           margin: const EdgeInsets.only(bottom: 8),
@@ -171,16 +180,11 @@ class _Strip extends StatelessWidget {
                         Expanded(
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(3),
-                            child: TweenAnimationBuilder<double>(
-                              tween: Tween(end: progress),
-                              duration: Motion.slow,
-                              curve: Motion.emphasized,
-                              builder: (context, v, _) => LinearProgressIndicator(
-                                value: v.clamp(0.0, 1.0),
-                                minHeight: 3,
-                                backgroundColor: c.divider,
-                                valueColor: AlwaysStoppedAnimation(tone),
-                              ),
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 3,
+                              backgroundColor: c.divider,
+                              valueColor: AlwaysStoppedAnimation(tone.withValues(alpha: progress == null ? 1 : 0.55)),
                             ),
                           ),
                         ),
@@ -190,10 +194,8 @@ class _Strip extends StatelessWidget {
                           const SizedBox(width: 10),
                         ],
                         Text(
-                          debate != null
-                              ? '回合 ${debate.usedTurns}/${debate.maxTurns}'
-                              : '交接 ${task.handoffs}/${task.handoffLimit}',
-                          style: monoStyle(context, size: 11, color: c.textTertiary),
+                          debate != null ? '已发言 ${debate.usedTurns} 次' : '已交接 ${task.handoffs} 次',
+                          style: TextStyle(fontSize: 11, color: c.textTertiary),
                         ),
                       ],
                     ),

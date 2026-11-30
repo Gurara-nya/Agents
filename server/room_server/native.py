@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 from collections import deque
@@ -46,6 +47,21 @@ def use_windows_logon_environment():
 
 class NativeFailure(RuntimeError):
     pass
+
+
+# agy 把服务端的临时故障写成一句以 ⚠ 开头的“回复”，stopReason 仍是 end_turn；不能当成成员的发言发布。
+AGY_TRANSIENT = re.compile(
+    r"network issue|try again|temporarily unavailable|connection (?:was )?(?:reset|closed|lost)|"
+    r"overloaded|unavailable|deadline exceeded|internal error",
+    re.IGNORECASE,
+)
+AGY_RETRY_DELAYS = (5, 20)
+AGY_RESUME = "（上一次请求因网络问题中断。请从中断的地方继续完成本轮任务，并给出完整的最终回复。）"
+
+
+def agy_transient_notice(text):
+    t = (text or "").strip()
+    return 0 < len(t) <= 400 and t.startswith("⚠") and bool(AGY_TRANSIENT.search(t))
 
 
 class RpcRejected(NativeFailure):
@@ -386,7 +402,8 @@ class Codex:
         final, chunks, phases = {}, [], {}
         try:
             while True:
-                frame = await asyncio.wait_for(self.events.get(), 900)
+                # 不限回合时长：长任务、等你审批都可能很久没有事件；进程退出时队列里会收到 None。
+                frame = await self.events.get()
                 if frame is None:
                     raise ConnectionError(self.failure())
                 p = frame.get("params", {})
@@ -787,25 +804,46 @@ class Agy:
                 sid, event = self.pending_status.popleft()
                 if self.sid == sid:
                     await update("process", event)
-            result = await self.client.prompt(self.sid, text, timeout=900)
-            usage = {
-                k: v
-                for k, v in (result.usage or {}).items()
-                if k
-                in ("inputTokens", "outputTokens", "totalTokens", "cachedReadTokens", "cachedWriteTokens")
-                and type(v) is int
-            }
-            if type((result.usage or {}).get("thoughtTokens")) is int:
-                usage["reasoningOutputTokens"] = result.usage["thoughtTokens"]
-            if usage:
+            prompt = text
+            for attempt in range(len(AGY_RETRY_DELAYS) + 1):
+                # 不限回合时长：成员可以长时间检索、等你审批，需要时由你手动停止。
+                result = await self.client.prompt(self.sid, prompt, timeout=None)
+                usage = {
+                    k: v
+                    for k, v in (result.usage or {}).items()
+                    if k
+                    in ("inputTokens", "outputTokens", "totalTokens", "cachedReadTokens", "cachedWriteTokens")
+                    and type(v) is int
+                }
+                if type((result.usage or {}).get("thoughtTokens")) is int:
+                    usage["reasoningOutputTokens"] = result.usage["thoughtTokens"]
+                if usage:
+                    await update(
+                        "process", progress("usage", "tokens", "usage", "本轮用量", "done", attributes=usage)
+                    )
+                if result.stop_reason == "cancelled":
+                    raise InterruptedError("回合已取消")
+                if result.stop_reason != "end_turn":
+                    raise NativeFailure(result.stop_reason)
+                answer = result.text.strip()
+                if not agy_transient_notice(answer):
+                    return answer
+                if attempt == len(AGY_RETRY_DELAYS):
+                    raise NativeFailure(f"Antigravity 连接服务失败，已自动重试 {attempt} 次：{answer}")
+                delay = AGY_RETRY_DELAYS[attempt]
                 await update(
-                    "process", progress("usage", "tokens", "usage", "本轮用量", "done", attributes=usage)
+                    "process",
+                    progress(
+                        "progress",
+                        "narration",
+                        f"agy-retry-{attempt + 1}",
+                        "自动重试",
+                        "done",
+                        f"Antigravity 报告网络中断（{answer}），{delay} 秒后自动重试第 {attempt + 1} 次。",
+                    ),
                 )
-            if result.stop_reason == "cancelled":
-                raise InterruptedError("回合已取消")
-            if result.stop_reason != "end_turn":
-                raise NativeFailure(result.stop_reason)
-            return result.text.strip()
+                await asyncio.sleep(delay)
+                prompt = AGY_RESUME
         finally:
             self.update = self.approve = None
             self.thought_source = self.thought_public = ""

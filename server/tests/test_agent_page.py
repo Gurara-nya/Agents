@@ -152,12 +152,13 @@ class AgentPage(IsolatedAsyncioTestCase):
                     if vendor == "openai":
                         self.assertEqual(
                             effective["approvalPolicy"],
-                            {"readOnly": "never", "handsOff": "never", "fullAccess": "on-request"}.get(
+                            {"readOnly": "never", "handsOff": "never", "fullAccess": "never"}.get(
                                 pid, "untrusted"
                             ),
                         )
                     else:
-                        self.assertEqual(effective["agyTurbo"], pid == "handsOff")
+                        # 完全访问 = 不限目录 + 不再逐项询问（agy 支持免询问参数时）。
+                        self.assertEqual(effective["agyTurbo"], pid in ("handsOff", "fullAccess"))
                         self.assertEqual(effective["agyMode"], "plan" if pid == "readOnly" else "default")
             seat = await self.call("PATCH", path, {"accessMode": "read-only"}, tag=seat["etag"])
             self.assertEqual(seat["permission"]["preset"], "readOnly")

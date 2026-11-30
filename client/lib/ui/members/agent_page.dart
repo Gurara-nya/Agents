@@ -556,7 +556,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       final dangerOk = await confirmAction(
         context,
         title: '确认开启「完全访问」？',
-        body: '完全访问允许成员越过本桌工作目录边界访问系统环境，风险较高。确认要为 ${_nameCtrl.text.trim()} 开启此权限吗？',
+        body: '完全访问允许成员越过本桌工作目录访问整个系统，执行命令、改文件也不再逐项询问你，风险较高。确认要为 ${_nameCtrl.text.trim()} 开启吗？',
         action: '确认开启完全访问',
         danger: true,
       );

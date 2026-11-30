@@ -12,6 +12,9 @@ from .round_flow import handoff_meta
 from .storage import new_id
 from .work_state import transition
 
+# 接力 / 旧式讨论的防死循环安全阀（成员反复互相点名时才可能碰到），界面上不展示。
+RELAY_SAFETY_HOPS = 64
+
 
 class DiscussionMachine:
     def send(self, room, body):
@@ -89,11 +92,13 @@ class DiscussionMachine:
                 if debate:
                     limit = debate_budget(to, debate)
                 else:
-                    limit = int(opts.get("handoffLimit") or 6)
-                    if not 2 <= limit <= 32 or limit < len(to):
-                        raise ValueError("轮次上限须覆盖全部参与者，且不超过 32")
+                    # 接力不再让你设交接次数：每人一棒走完（或成员指定下一位）就结束；
+                    # 旧客户端传来的上限照旧生效，没传时只留一个防止无限循环的安全阀。
+                    limit = int(opts.get("handoffLimit") or RELAY_SAFETY_HOPS)
+                    if not 2 <= limit <= RELAY_SAFETY_HOPS or limit < len(to):
+                        raise ValueError(f"轮次上限须覆盖全部参与者，且不超过 {RELAY_SAFETY_HOPS}")
                 goal = opts.get("doneWhen") or (
-                    "给出裁决：结论、共识、保留分歧与需要你决定的点" if debate else "汇总各方结论、分歧和待办，交回用户"
+                    "给出结论：共识、保留分歧与需要你决定的点" if debate else "汇总各方结论、分歧和待办"
                 )
                 task = {
                     "id": new_id("task"),
@@ -125,13 +130,13 @@ class DiscussionMachine:
                         else f"由 {self.s.profiles.profile(debate['moderator'])['name']} 裁决"
                     )
                     start_text += (
-                        f"：先各自{'独立' if debate['blind'] else ''}立论，再交叉质询与答辩，最多 {debate['depth']} 轮，{moderator}"
+                        f"：先各自{'独立' if debate['blind'] else ''}立论，再交叉质询与答辩，"
+                        f"直到分歧处理完或不再有新进展，{moderator}"
                     )
                     start_meta.update(
                         protocol="debate",
                         phase="position",
                         round=0,
-                        depth=debate["depth"],
                         moderator=debate["moderator"],
                         blind=debate["blind"],
                     )
@@ -322,7 +327,8 @@ class DiscussionMachine:
                     (
                         f"{self.s.profiles.profile(member)['name']} → {self.s.profiles.profile(next_member)['name']}"
                         if next_member
-                        else "本轮已交回用户"
+                        else ("接力" if task["mode"] == "relay" else "讨论")
+                        + f"完成：{self.s.profiles.profile(member)['name']} 的回复就是本轮结果"
                     ),
                     kind="event",
                     round_source=row["source"],
@@ -380,6 +386,12 @@ class DiscussionMachine:
             "resume": ("paused", "running"),
             "stop": (None, "stopped"),
         }
+        if command == "retry" and task and task.get("protocol") == "debate":
+            # 讨论在某个阶段中断（成员都没能发言）：从这个阶段重新开始。
+            with self.s.transaction():
+                self.debate_retry(room, task)
+            self.kick()
+            return
         if command not in allowed or not task:
             raise ValueError("无有效接力操作")
         expected, state = allowed[command]
@@ -432,7 +444,7 @@ class DiscussionMachine:
                 self.participant(room, m)
         source = row["source"]
         depth = self.s.obj("depth", room, source, 0)
-        if depth >= 8 and not row["task"]:
+        if depth >= 32 and not row["task"]:
             raise Conflict("已达到交接上限，请将结论交给用户")
         if self.s.obj("mode", room, source) == "fanout" and any(m != "user" for m in to):
             raise Conflict("各自作答模式请直接向用户回复")

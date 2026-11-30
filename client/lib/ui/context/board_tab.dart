@@ -155,7 +155,7 @@ class _BoardTabState extends State<BoardTab> {
                       ),
                       if (task != null) ...[
                         const SizedBox(width: 10),
-                        _ProgressRing(value: task.handoffs, max: task.handoffLimit),
+                        _ProgressRing(value: task.handoffs, max: task.participantIds.isEmpty ? 1 : task.participantIds.length),
                       ],
                     ],
                   ),
@@ -298,8 +298,8 @@ class _BoardTabState extends State<BoardTab> {
                 title: '圆桌讨论',
                 delay: 40,
                 trailing: Text(
-                  '回合 ${task.debate!.usedTurns}/${task.debate!.maxTurns}',
-                  style: monoStyle(context, size: 11, color: c.textTertiary),
+                  '已发言 ${task.debate!.usedTurns} 次',
+                  style: TextStyle(fontSize: 11, color: c.textTertiary),
                 ),
                 child: DebatePanel(task: task, onJump: widget.onJump),
               ),
@@ -333,7 +333,7 @@ class _BoardTabState extends State<BoardTab> {
               _DeskCard(
                 title: '圆桌关系图',
                 delay: 80,
-                trailing: Text('流转 ${task.handoffs}/${task.handoffLimit}', style: TextStyle(fontSize: 11, color: c.textTertiary)),
+                trailing: Text('已流转 ${task.handoffs} 次', style: TextStyle(fontSize: 11, color: c.textTertiary)),
                 child: SizedBox(height: 204, child: RelayGraph(task: task)),
               ),
 
@@ -923,7 +923,8 @@ class _ProgressRing extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return TweenAnimationBuilder<double>(
-      tween: Tween(end: max == 0 ? 0 : value / max),
+      // 不设上限：圆环只表示“已经流转了几次”，转满一圈后保持满环。
+      tween: Tween(end: max == 0 ? 0 : (value / max).clamp(0.0, 1.0)),
       duration: const Duration(milliseconds: 900),
       curve: Motion.emphasized,
       builder: (context, v, _) => SizedBox(
@@ -936,7 +937,7 @@ class _ProgressRing extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text('$value', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: c.text, height: 1.1)),
-                Text('/ $max', style: monoStyle(context, size: 9, color: c.textTertiary)),
+                Text('次', style: TextStyle(fontSize: 9, color: c.textTertiary)),
               ],
             ),
           ),

@@ -739,7 +739,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         body: body,
         mode: _mode,
         recipients: (_mode == SendMode.group || _mode == SendMode.orchestrate) ? const [] : List.of(_to),
-        handoffLimit: _mode.usesBudget ? _limit : null,
+        // 接力 / 讨论不再设交接次数或轮数：走完一圈或讨论收敛就结束。
         doneWhen: _mode.usesBudget ? _doneWhen.text : null,
         attachmentIds: attachmentIds,
         board: boardPayload,
@@ -894,12 +894,12 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       SendMode.discuss => names.length < 2
           ? '讨论至少选择两位成员'
           : _debating(app)
-              ? '${names.join('、')} 先各自${_debate.blind ? '独立' : ''}给出观点，再互相质疑和回应（最多 ${_debate.depth.rounds} 轮），'
-                  '最后由${_moderatorName(app, _members)}给出结论'
-              : '${names.join('、')} 轮流发言、互相评价，最多 $_limit 轮',
+              ? '${names.join('、')} 先各自${_debate.blind ? '独立' : ''}给出观点，再互相质疑和回应，'
+                  '直到分歧解决或不再有新进展，最后由${_moderatorName(app, _members)}给出结论'
+              : '${names.join('、')} 轮流发言、互相评价，直到大家都认可',
       SendMode.relay => names.length < 2
           ? '接力至少需要两位成员'
-          : '从 ${names.first} 开始，依次交给 ${names.skip(1).join(' → ')}，最多交接 $_limit 次',
+          : '从 ${names.first} 开始，依次交给 ${names.skip(1).join(' → ')}，每人一棒，最后一棒的回复就是结果',
       SendMode.board => names.isEmpty
           ? '看板协作请选择至少一位参与成员'
           : '下发看板协作任务（预算 $_limit），${names.join('、')} 按依赖自动认领并过验收门禁',
@@ -1643,11 +1643,8 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
                 ? Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: _RelayOptions(
-                      limit: _limit,
                       discuss: _mode == SendMode.discuss,
-                      onLimit: (v) => setState(() => _limit = v),
                       doneWhen: _doneWhen,
-                      compact: compact,
                     ),
                   )
                 : _mode.isBoard
@@ -1912,7 +1909,7 @@ class _MentionBar extends StatelessWidget {
   }
 }
 
-/// 讨论协议的发起参数：深度、主持人、盲答立论、轮值反方，以及预计回合数。
+/// 讨论协议的发起参数：主持人、盲答立论、轮值反方。不设轮数：分歧解决或一轮下来没有新进展时由主持人裁决。
 class _DebateOptionsBar extends StatelessWidget {
   const _DebateOptionsBar({
     required this.options,
@@ -1938,25 +1935,6 @@ class _DebateOptionsBar extends StatelessWidget {
       DebateOptions.userModerator => '我来裁决',
       final id => members.contains(id) ? app.nameOf(id) : '自动',
     };
-    final depth = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.forum_outlined, size: 16, color: c.textTertiary),
-        const SizedBox(width: 6),
-        Text('深度', style: TextStyle(fontSize: 12, color: c.textSecondary)),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 168,
-          child: SegmentedPill<DebateDepth>(
-            values: DebateDepth.values,
-            selected: options.depth,
-            label: (d) => d.label,
-            height: 28,
-            onChanged: (d) => onChanged(options.copyWith(depth: d)),
-          ),
-        ),
-      ],
-    );
     final moderator = PopupMenuButton<String>(
       tooltip: '主持人：不带立场，最后给出裁决、保留分歧与需要你决定的点',
       onSelected: (v) => onChanged(options.copyWith(moderator: v)),
@@ -1989,7 +1967,6 @@ class _DebateOptionsBar extends StatelessWidget {
         runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          depth,
           moderator,
           _DebateChip(
             icon: options.blind ? Icons.visibility_off_outlined : Icons.visibility_outlined,
@@ -2006,11 +1983,9 @@ class _DebateOptionsBar extends StatelessWidget {
             onTap: () => onChanged(options.copyWith(devilsAdvocate: !options.devilsAdvocate)),
           ),
           Tooltip(
-            message: '人数 ×（1 + 2 × 轮数）${options.userDecides ? '' : '+ 裁决'}；答辩只有被质询的人发言，实际通常更少',
-            child: Text(
-              '预计 ≤ ${options.budget(participants.length)} 回合',
-              style: monoStyle(context, size: 11, color: c.textTertiary),
-            ),
+            message: '每轮质询后，被质询的人逐条回应；分歧都处理完、各方都表示可以收敛，'
+                '或一轮下来没有新的实质进展时，主持人给出结论',
+            child: Text('不限轮数', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
           ),
         ],
       ),
@@ -2054,38 +2029,15 @@ class _DebateChip extends StatelessWidget {
   }
 }
 
+/// 接力 / 旧式讨论的完成条件（可选）。不再设交接次数：每人一棒走完，或成员表示可以收敛就结束。
 class _RelayOptions extends StatelessWidget {
-  const _RelayOptions({
-    required this.limit,
-    required this.discuss,
-    required this.onLimit,
-    required this.doneWhen,
-    required this.compact,
-  });
-  final int limit;
+  const _RelayOptions({required this.discuss, required this.doneWhen});
   final bool discuss;
-  final ValueChanged<int> onLimit;
   final TextEditingController doneWhen;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final stepper = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(discuss ? Icons.groups_2_outlined : Icons.swap_horiz_rounded, size: 16, color: c.textTertiary),
-        const SizedBox(width: 6),
-        Text(discuss ? '讨论轮数' : '交接上限', style: TextStyle(fontSize: 12, color: c.textSecondary)),
-        const SizedBox(width: 6),
-        IconAction(icon: Icons.remove_rounded, size: 24, iconSize: 14, onTap: limit > 2 ? () => onLimit(limit - 1) : null),
-        SizedBox(
-          width: 26,
-          child: Center(child: AnimatedNumber(limit, style: monoStyle(context, size: 13, weight: FontWeight.w600))),
-        ),
-        IconAction(icon: Icons.add_rounded, size: 24, iconSize: 14, onTap: limit < 30 ? () => onLimit(limit + 1) : null),
-      ],
-    );
     final field = Container(
       height: 32,
       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -2113,12 +2065,7 @@ class _RelayOptions extends StatelessWidget {
         ],
       ),
     );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 2, 2, 4),
-      child: compact
-          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [stepper, const SizedBox(height: 6), field])
-          : Row(children: [stepper, const SizedBox(width: 16), Expanded(child: field)]),
-    );
+    return Padding(padding: const EdgeInsets.fromLTRB(2, 2, 2, 4), child: field);
   }
 }
 

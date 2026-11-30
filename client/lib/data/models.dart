@@ -1774,7 +1774,7 @@ class SendMessageRequest {
         'recipients': recipients,
         if (replyToId != null) 'replyToId': replyToId,
         if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
-        if (mode.usesBudget) 'relay': {'handoffLimit': handoffLimit ?? 6, 'doneWhen': doneWhen},
+        if (mode.usesBudget) 'relay': {if (handoffLimit != null) 'handoffLimit': handoffLimit, 'doneWhen': doneWhen},
         if (mode.isBoard && board != null) 'board': board,
         if (mode.isOrchestrate && orchestrate != null) 'orchestrate': orchestrate,
         if (mode == SendMode.discuss && discussion != null) 'discussion': discussion!.toJson(),
@@ -3259,7 +3259,7 @@ class PermissionPresetOption {
       PermissionPresetOption(
         id: 'fullAccess',
         label: '完全访问',
-        description: '允许越过工作目录边界访问系统环境，风险较高，保存前需二次确认。',
+        description: '不限工作目录，执行命令、改文件都不再逐项询问；风险较高，保存前需二次确认。',
         available: supportsFull,
         reason: supportsFull ? null : '此运行时不支持完全访问范围',
       ),
@@ -3364,7 +3364,7 @@ class AgentSettings {
       'readOnly' => '只读模式，不执行写操作',
       'askFirst' => '所有触发审批的操作先询问你',
       'handsOff' => '目录内自动执行，不逐项弹窗询问',
-      'fullAccess' => '高风险完全访问模式，重要动作会先询问',
+      'fullAccess' => '不限目录，执行命令和改文件都不再逐项询问（高风险）',
       _ => '已登记的规则自动放行，其余询问你',
     };
     return [accessText, policyText];
@@ -3378,7 +3378,7 @@ class AgentSettings {
         'askFirst' => {'accessMode': 'workspace-write', 'agyMode': 'default', 'agyTurbo': false},
         'autoRules' => {'accessMode': 'workspace-write', 'agyMode': 'default', 'agyTurbo': false},
         'handsOff' => {'accessMode': 'workspace-write', 'agyMode': 'default', 'agyTurbo': true},
-        'fullAccess' => {'accessMode': 'danger-full-access', 'agyMode': 'default', 'agyTurbo': false},
+        'fullAccess' => {'accessMode': 'danger-full-access', 'agyMode': 'default', 'agyTurbo': true},
         _ => {'accessMode': 'workspace-write', 'agyMode': 'default', 'agyTurbo': false},
       };
     }
@@ -3387,7 +3387,7 @@ class AgentSettings {
       'askFirst' => {'accessMode': 'workspace-write', 'approvalPolicy': 'untrusted', 'approvalsReviewer': 'user'},
       'autoRules' => {'accessMode': 'workspace-write', 'approvalPolicy': 'untrusted', 'approvalsReviewer': 'user'},
       'handsOff' => {'accessMode': 'workspace-write', 'approvalPolicy': 'never', 'approvalsReviewer': 'user'},
-      'fullAccess' => {'accessMode': 'danger-full-access', 'approvalPolicy': 'on-request', 'approvalsReviewer': 'user'},
+      'fullAccess' => {'accessMode': 'danger-full-access', 'approvalPolicy': 'never', 'approvalsReviewer': 'user'},
       _ => {'accessMode': 'workspace-write', 'approvalPolicy': 'untrusted', 'approvalsReviewer': 'user'},
     };
   }

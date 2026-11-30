@@ -946,7 +946,7 @@ def specification():
         room + "/relay",
         "controlRelay",
         "控制接力或讨论",
-        body=obj("command", command=enum("pause", "resume", "stop")),
+        body=obj("command", command=enum("pause", "resume", "stop", "retry"), taskId=S),
         codes=(204,),
     )
     add("GET", room + "/board", "getBoard", "查看跟踪面板", r("Board"))

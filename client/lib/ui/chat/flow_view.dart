@@ -9,9 +9,11 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
+import '../../data/backend.dart' show RelayCommand;
 import '../../state/turn_process.dart';
 import '../process/process_views.dart';
 import '../process/turn_detail.dart';
+import '../process/turn_exchange.dart' show failureReason;
 import '../widgets/clamped.dart';
 import '../widgets/common.dart';
 import '../widgets/flow_graph.dart';
@@ -188,6 +190,8 @@ class FlowRound extends StatelessWidget {
         ),
       ));
       edges.add(const FlowEdge('root', 'summary'));
+    } else if (debating) {
+      _debateGraph(context, app, replies: replies, events: events, nodes: nodes, edges: edges, filter: filter);
     } else {
       final level = <String, int>{};
       final byId = {for (final n in replies) n.value.id: n};
@@ -238,8 +242,7 @@ class FlowRound extends StatelessWidget {
         // 指挥运行里成员互发消息不算接力交接，不编号。
         if (ev == null && mode != SendMode.relay && mode != SendMode.discuss) return null;
         final numHop = ev?.meta['n'] ?? hop;
-        final limit = ev?.meta['limit'];
-        return mode == SendMode.discuss ? '互评 $numHop' : '交接 $numHop${limit == null ? '' : '/$limit'}';
+        return mode == SendMode.discuss ? '互评 $numHop' : '交接 $numHop';
       }
 
       for (final n in replies) {
@@ -286,60 +289,30 @@ class FlowRound extends StatelessWidget {
         ));
       }
 
-      // 讨论结束：裁决（或各方最后一条发言）交回给你。
-      final done = debating ? events.where((e) => DebatePhaseEvent.of(e.meta)?.isDone ?? false).lastOrNull : null;
-      if (done != null) {
-        final needsUser = done.meta['needsUser'] == true;
-        final verdict = replies.where((n) => DebateStamp.of(n.value.meta)?.phase == DebatePhase.verdict).lastOrNull;
-        final latest = <String, Message>{};
-        for (final n in replies) {
-          final s = DebateStamp.of(n.value.meta);
-          if (s == null) continue;
-          final prev = latest[n.value.authorId];
-          final prevStamp = prev == null ? null : DebateStamp.of(prev.meta);
-          if (prevStamp == null || RoundUpstream.debateOrder(s) >= RoundUpstream.debateOrder(prevStamp)) {
-            latest[n.value.authorId] = n.value;
-          }
-        }
-        final parents = verdict != null ? [verdict.value.id] : [for (final m in latest.values) m.id];
-        if (parents.isNotEmpty) {
-          final depth = parents.map((id) => level[id] ?? 1).fold(1, (a, b) => a > b ? a : b);
-          nodes.add(FlowNode(
-            id: 'end',
-            level: depth + 1,
-            shape: FlowNodeShape.pill,
-            child: _Pill(
-              icon: needsUser ? Icons.how_to_vote_outlined : Icons.gavel_rounded,
-              text: needsUser ? '讨论结束 · 等你裁决' : '已裁决 · 等你审阅',
-              accent: true,
-            ),
-          ));
-          for (final p in parents) {
-            edges.add(FlowEdge(p, 'end'));
-          }
-        }
-      }
-
-      // 接力 / 互评结束：交回给你。
-      final last = replies.lastOrNull?.value;
+      // 接力 / 互评结束：说清楚结果在哪、接下来怎么做，而不是一句“等你审阅”。
+      final lastNode = replies.lastOrNull;
+      final last = lastNode?.value;
       final back = handoffs.where((e) => e.meta['to'] == userId).lastOrNull;
       final relayed = mode == SendMode.relay || mode == SendMode.discuss;
-      if (!debating &&
+      if (lastNode != null &&
           last != null &&
           !last.isStreaming &&
           (back != null || (relayed && last.to.contains(userId)))) {
-        final n = back?.meta['n'], limit = back?.meta['limit'];
+        final n = back?.meta['n'];
+        final who = app.nameOf(last.authorId);
         nodes.add(FlowNode(
           id: 'end',
           level: (level[last.id] ?? 1) + 1,
           shape: FlowNodeShape.pill,
-          child: const _Pill(icon: Icons.assignment_return_outlined, text: '交回给你 · 等你审阅', accent: true),
+          child: _EndNode(
+            icon: Icons.flag_circle_outlined,
+            title: '${mode == SendMode.discuss ? '互评' : '接力'}完成 · $who 的回复就是结果',
+            subtitle: '点开 $who 的卡片看完整回复；有新要求直接在下方输入框发消息',
+            actionLabel: '查看结果',
+            onAction: () => openTurnDetail(context, room: room, message: lastNode),
+          ),
         ));
-        edges.add(FlowEdge(
-          last.id,
-          'end',
-          label: n == null ? null : '交接 $n${limit == null ? '' : '/$limit'}',
-        ));
+        edges.add(FlowEdge(last.id, 'end', label: n == null ? null : '交接 $n'));
       }
     }
 
@@ -446,6 +419,345 @@ class FlowRound extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 讨论里的一个阶段：立论、第 N 轮质询 / 答辩、裁决。
+class _Stage {
+  _Stage({
+    required this.key,
+    required this.phase,
+    required this.round,
+    required this.members,
+    this.advocate,
+    this.retry = false,
+  });
+
+  /// 触发这一阶段的消息：立论是你的发言，其余是宿主的阶段事件。
+  final String key;
+  final DebatePhase phase;
+  final int round;
+  final List<String> members;
+  final String? advocate;
+  final bool retry;
+  final replies = <ValueNotifier<Message>>[];
+}
+
+extension on FlowRound {
+  /// 讨论（立论 → 质询 → 答辩 → 裁决）：每个阶段一行，连线一律从发起者指向接收者——
+  /// 宿主的阶段安排 → 这一阶段发言的成员；质询者 → 被质询者的答辩；一个阶段的发言 → 宿主据此安排的下一阶段；
+  /// 最后一步 → 结束节点（写清楚结论在哪、要不要你拍板）。
+  void _debateGraph(
+    BuildContext context,
+    AppController app, {
+    required List<ValueNotifier<Message>> replies,
+    required List<Message> events,
+    required List<Widget> nodes,
+    required List<FlowEdge> edges,
+    required Set<String> filter,
+  }) {
+    final c = context.colors;
+    final root = round.root?.value;
+    final participants = root == null ? <String>[] : [for (final id in root.to) if (id != userId) id];
+    final stages = <_Stage>[
+      _Stage(key: root?.id ?? 'root', phase: DebatePhase.position, round: 0, members: participants),
+    ];
+    Message? lastPhase;
+    for (final e in events) {
+      final p = DebatePhaseEvent.of(e.meta);
+      if (p == null || !p.isPhase || p.phase == null) continue;
+      lastPhase = e;
+      stages.add(_Stage(
+        key: e.id,
+        phase: p.phase!,
+        round: p.round,
+        members: p.members,
+        advocate: p.advocate,
+        retry: e.meta['retry'] == true,
+      ));
+    }
+    final stageOf = {for (final st in stages) st.key: st};
+    for (final n in replies) {
+      final m = n.value;
+      // 同回合用 send_message 发出、已并入回合卡片的消息不单独画。
+      if (room.effectiveMessageId(m.id) != m.id) continue;
+      var st = m.replyToId == null ? null : stageOf[m.replyToId];
+      if (st == null) {
+        final stamp = DebateStamp.of(m.meta);
+        if (stamp == null) continue;
+        st = stages.lastWhere(
+          (x) => x.phase == stamp.phase && (stamp.phase == DebatePhase.position || x.round == stamp.round),
+          orElse: () => stages.last,
+        );
+      }
+      st.replies.add(n);
+    }
+
+    var level = 1;
+    var previous = const <String>[];
+    final memberReply = <String, Map<String, String>>{}; // stage key → member → reply id
+    for (var i = 0; i < stages.length; i++) {
+      final st = stages[i];
+      final id = 'stage:${st.key}';
+      final live = st.replies.any((n) => n.value.isStreaming);
+      nodes.add(FlowNode(
+        id: id,
+        level: level,
+        shape: FlowNodeShape.pill,
+        child: _StagePill(stage: st, live: live, nameOf: app.nameOf),
+      ));
+      if (i == 0) {
+        edges.add(FlowEdge('root', id));
+      } else {
+        for (final from in previous.isEmpty ? ['stage:${stages[i - 1].key}'] : previous) {
+          edges.add(FlowEdge(from, id));
+        }
+      }
+      for (final n in st.replies) {
+        final m = n.value;
+        final stamp = DebateStamp.of(m.meta);
+        (memberReply[st.key] ??= {})[m.authorId] = m.id;
+        nodes.add(FlowNode(
+          id: m.id,
+          level: level + 1,
+          child: KeyedSubtree(
+            key: keyFor(m.id),
+            child: FlowCard(
+              room: room,
+              message: n,
+              dimmed: filter.isNotEmpty && !filter.contains(m.authorId),
+              compact: compact,
+              caption: stamp == null ? null : debateCaption(stamp),
+              captionIcon: debateIcon(stamp?.phase ?? st.phase),
+            ),
+          ),
+        ));
+        edges.add(FlowEdge(id, m.id, color: m.isStreaming ? c.accent : null, live: m.isStreaming));
+      }
+      previous = [for (final n in st.replies) n.value.id];
+      level += 2;
+    }
+
+    // 质询者 → 被质询者在同一轮答辩里的回应（跨过答辩阶段的安排，从发起者指向接收者）。
+    for (var i = 0; i + 1 < stages.length; i++) {
+      final st = stages[i], next = stages[i + 1];
+      if (st.phase != DebatePhase.challenge || next.phase != DebatePhase.rebuttal || next.round != st.round) continue;
+      final answers = memberReply[next.key] ?? const {};
+      for (final n in st.replies) {
+        final stamp = DebateStamp.of(n.value.meta);
+        if (stamp == null) continue;
+        final byTarget = <String, List<DebateChallengeRef>>{};
+        for (final ch in stamp.challenges) {
+          (byTarget[ch.target] ??= []).add(ch);
+        }
+        for (final MapEntry(key: target, value: list) in byTarget.entries) {
+          final to = answers[target];
+          if (to == null) continue;
+          final blocking = list.any((ch) => ch.severity == IssueSeverity.blocking);
+          edges.add(FlowEdge(
+            n.value.id,
+            to,
+            label: '质询${list.length > 1 ? ' ×${list.length}' : ''}${blocking ? ' · 阻塞' : ''}',
+          ));
+        }
+      }
+    }
+
+    // 结束 / 中断：写清楚结果在哪、接下来怎么做。
+    final done = events.where((e) => DebatePhaseEvent.of(e.meta)?.isDone ?? false).lastOrNull;
+    final halted = events.where((e) => DebatePhaseEvent.of(e.meta)?.isHalted ?? false).lastOrNull;
+    final haltedNow = halted != null && (lastPhase == null || !halted.createdAt.isBefore(lastPhase.createdAt));
+    if (done == null && !haltedNow) return;
+    final verdictNode = stages.last.phase == DebatePhase.verdict ? stages.last.replies.lastOrNull : null;
+    final judge = verdictNode == null ? null : app.nameOf(verdictNode.value.authorId);
+    late final _EndNode end;
+    if (done != null) {
+      final needsUser = done.meta['needsUser'] == true;
+      end = _EndNode(
+        icon: needsUser ? Icons.how_to_vote_outlined : Icons.gavel_rounded,
+        title: judge == null
+            ? '讨论结束 · 由你来定'
+            : needsUser
+                ? '讨论结束 · $judge 给出了结论，有几点需要你拍板'
+                : '讨论结束 · $judge 给出了结论',
+        subtitle: judge == null
+            ? '各方最后的立场在上面的卡片里；直接在下方输入框回复你的决定即可'
+            : needsUser
+                ? '要你决定的分歧写在 $judge 的结论里；直接在下方输入框回复你的决定即可'
+                : '点开 $judge 的卡片看完整结论；想继续追问，直接在下方输入框发消息',
+        actionLabel: verdictNode == null ? null : '查看结论',
+        onAction: verdictNode == null ? null : () => openTurnDetail(context, room: room, message: verdictNode),
+        warning: needsUser,
+      );
+    } else {
+      final task = room.task;
+      final canRetry = task != null && task.id == halted!.meta['taskId'] && task.status == RelayStatus.awaitingUser;
+      end = _EndNode(
+        icon: Icons.error_outline_rounded,
+        title: '讨论中断',
+        subtitle: halted!.body,
+        actionLabel: canRetry ? '重试本阶段' : null,
+        onAction: canRetry ? () => unawaited(room.relay(RelayCommand.retry)) : null,
+        warning: true,
+      );
+    }
+    nodes.add(FlowNode(id: 'end', level: level, shape: FlowNodeShape.pill, child: end));
+    for (final from in previous.isEmpty ? ['stage:${stages.last.key}'] : previous) {
+      edges.add(FlowEdge(from, 'end'));
+    }
+  }
+}
+
+/// 阶段胶囊：这一步宿主让谁做什么，以及这一步实际发生了什么（提出几条质询、让步几次）。
+class _StagePill extends StatelessWidget {
+  const _StagePill({required this.stage, required this.live, required this.nameOf});
+  final _Stage stage;
+  final bool live;
+  final String Function(String id) nameOf;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final names = stage.members.map(nameOf).join('、');
+    final title = switch (stage.phase) {
+      DebatePhase.position => '立论 · 各自独立作答',
+      DebatePhase.challenge => '第 ${stage.round} 轮质询 · 互相挑最站不住的论点'
+          '${stage.advocate == null ? '' : ' · 反方 ${nameOf(stage.advocate!)}'}',
+      DebatePhase.rebuttal => '第 ${stage.round} 轮答辩 · $names 回应指向自己的质询',
+      DebatePhase.verdict => '裁决 · 主持人 $names 给出结论',
+      DebatePhase.done => '结束',
+    };
+    var challenges = 0, blocking = 0, concede = 0, defend = 0, refine = 0;
+    final stances = <String>[];
+    for (final n in stage.replies) {
+      final s = DebateStamp.of(n.value.meta);
+      if (s == null) continue;
+      challenges += s.challenges.length;
+      blocking += s.challenges.where((ch) => ch.severity == IssueSeverity.blocking).length;
+      for (final a in s.answers) {
+        switch (a.outcome) {
+          case IssueOutcome.concede:
+            concede++;
+          case IssueOutcome.defend:
+            defend++;
+          case IssueOutcome.refine:
+            refine++;
+        }
+      }
+      if (s.confidence != null) stances.add('${nameOf(n.value.authorId)} ${s.confidence!.toStringAsFixed(2)}');
+    }
+    final failed = stage.replies.where((n) => n.value.state == MessageState.failed || n.value.state == MessageState.uncertain).length;
+    final facts = [
+      if (stage.retry) '自动重来',
+      if (stage.phase == DebatePhase.challenge && stage.replies.isNotEmpty)
+        challenges == 0 ? '没有新的质询' : '提出 $challenges 条质询${blocking > 0 ? '（$blocking 条阻塞）' : ''}',
+      if (stage.phase == DebatePhase.rebuttal && concede + defend + refine > 0)
+        [if (concede > 0) '让步 $concede', if (defend > 0) '坚持 $defend', if (refine > 0) '修正 $refine'].join(' · '),
+      if (stage.phase == DebatePhase.position && stances.isNotEmpty) '置信度：${stances.join('，')}',
+      if (failed > 0) '$failed 人没完成',
+    ];
+    final tone = live ? c.accent : c.textSecondary;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 7, 14, 7),
+      decoration: BoxDecoration(
+        color: c.cardHigh,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: live ? c.accent.withValues(alpha: 0.55) : c.paneBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(debateIcon(stage.phase), size: 15, color: tone),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
+                ),
+                if (facts.isNotEmpty)
+                  Text(
+                    facts.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: failed > 0 ? c.warning : c.textTertiary),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 一轮的终点：结论在哪、要不要你拍板、能不能重试——不再只写“等你审阅”。
+class _EndNode extends StatelessWidget {
+  const _EndNode({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.actionLabel,
+    this.onAction,
+    this.warning = false,
+  });
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final bool warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final tone = warning ? c.warning : c.success;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(tone.withValues(alpha: 0.08), c.cardHigh),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tone.withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 18, color: tone),
+          const SizedBox(width: 9),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.text)),
+                const SizedBox(height: 2),
+                Text(subtitle, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: c.textSecondary)),
+              ],
+            ),
+          ),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(width: 10),
+            Pressable(
+              onTap: onAction,
+              pressScale: 0.96,
+              builder: (context, hi, _) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: hi ? tone.withValues(alpha: 0.22) : tone.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(actionLabel!, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tone)),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -645,7 +957,10 @@ class _FlowCardState extends State<FlowCard> {
       if (tools > 0) '$tools 工具',
       if (changed > 0) '$changed 文件',
     ];
-    final excerptText = excerpt(widget.room.effectiveBodyOf(m), max: 120);
+    final failed = m.state == MessageState.failed || m.state == MessageState.uncertain;
+    final excerptText = failed
+        ? '没有完成：${failureReason(widget.room.effectiveBodyOf(m))}'
+        : excerpt(widget.room.effectiveBodyOf(m), max: 120);
     final effectiveArtifacts = widget.room.effectiveArtifactIdsOf(m);
     final recent = p?.recent(excerptText.isEmpty || live ? 3 : 2) ?? const <ProcessStep>[];
     final to = m.to.where((id) => id.isNotEmpty).toList();
@@ -905,24 +1220,23 @@ class _StateBadge extends StatelessWidget {
 }
 
 class _Pill extends StatelessWidget {
-  const _Pill({this.icon, this.leading, required this.text, this.accent = false, this.highlighted = false});
+  const _Pill({this.icon, this.leading, required this.text, this.highlighted = false});
   final IconData? icon;
   final Widget? leading;
   final String text;
-  final bool accent;
   final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final tone = accent ? c.accent : c.textSecondary;
+    final tone = c.textSecondary;
     return AnimatedContainer(
       duration: Motion.fast,
       padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
       decoration: BoxDecoration(
         color: highlighted ? Color.alphaBlend(c.hover, c.cardHigh) : c.cardHigh,
         borderRadius: BorderRadius.circular(99),
-        border: Border.all(color: accent ? c.accent.withValues(alpha: 0.45) : c.paneBorder),
+        border: Border.all(color: c.paneBorder),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

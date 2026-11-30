@@ -94,7 +94,7 @@ void main() {
     expect(TaskInfo.fromJson({...task(hostDebate), 'protocol': null}).isDebate, isFalse);
   });
 
-  test('发送参数：讨论协议并行唤醒全体，预计回合数与宿主一致', () {
+  test('发送参数：讨论协议并行唤醒全体，不再发送轮数', () {
     const opts = DebateOptions(depth: DebateDepth.standard, moderator: 'user', blind: false, devilsAdvocate: false);
     final req = SendMessageRequest(
       clientMessageId: 'c1',
@@ -107,7 +107,6 @@ void main() {
     );
     expect(req.toJson()['discussion'], {
       'protocol': 'debate',
-      'depth': 2,
       'moderator': 'user',
       'blind': false,
       'devilsAdvocate': 'off',

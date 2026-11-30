@@ -704,7 +704,7 @@ class _MockRoster {
       'readOnly' => '只读模式，不能修改文件或执行写命令',
       'askFirst' => '触发宿主审批的命令和改动都会先询问你',
       'handsOff' => '目录内自动执行，不逐项弹出审批询问',
-      'fullAccess' => '高风险完全访问模式，重要动作会先询问',
+      'fullAccess' => '不限目录，执行命令和改文件都不再逐项询问（高风险）',
       _ => '命令和改动触发审批时按宿主规则处理，未命中时询问你',
     };
     final restrictions = <PermissionRestriction>[

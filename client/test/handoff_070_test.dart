@@ -394,10 +394,11 @@ void main() {
     expect(find.textContaining('5.3k tokens'), findsWidgets);
     expect(find.textContaining('2 工具'), findsWidgets);
 
-    // Astra -> Carbon 出现了两次，分别准确显示 交接 1/6 与 交接 3/6！
+    // Astra -> Carbon 出现了两次，分别准确显示 交接 1 与 交接 3（不再显示上限）！
     final graph = tester.widget<FlowGraph>(find.byType(FlowGraph));
     final edgeLabels = [for (final e in graph.edges) ?e.label];
-    expect(edgeLabels, containsAll(['交接 1/6', '交接 2/6', '交接 3/6']));
+    expect(edgeLabels, containsAll(['交接 1', '交接 2', '交接 3']));
+    expect(edgeLabels.where((l) => l.contains('/')), isEmpty);
 
     room.dispose();
     await app.disconnect();
@@ -432,6 +433,11 @@ void main() {
     );
     await pumpFor(tester, const Duration(milliseconds: 800));
 
+    // 默认的「往来」页也用 panel.sourceMessage 补上触发消息。
+    expect(find.textContaining('先拟重试方案'), findsOneWidget);
+    expect(find.textContaining('来自 你'), findsOneWidget);
+    await tester.tap(find.byWidgetPredicate((w) => w is Text && (w.data?.startsWith('过程') ?? false)).first);
+    await pumpFor(tester, const Duration(milliseconds: 400));
     expect(find.textContaining('先拟重试方案'), findsOneWidget);
     expect(find.textContaining('收到的指令 · 来自 你'), findsOneWidget);
 

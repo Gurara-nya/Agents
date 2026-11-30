@@ -165,7 +165,7 @@ class Seed {
             '请检查“对方已经写入、回执刚好丢失”的情况。',
         deliveries: const {'carbon': DeliveryState.done},
       ),
-      _event(r, 'e2', at(2), 'Astra 把接力交给 Carbon · 交接 1/8',
+      _event(r, 'e2', at(2), 'Astra 把接力交给 Carbon · 交接 1',
           const {'type': 'handoff', 'from': 'astra', 'to': 'carbon', 'n': 1, 'limit': 8}),
       Message(
         id: 'm3',
@@ -196,7 +196,7 @@ class Seed {
             '另外 `TimeoutError` 和 `ConnectionError` 要分开记录，便于事后核对。',
         deliveries: const {'astra': DeliveryState.done},
       ),
-      _event(r, 'e3', at(7), 'Carbon 把接力交回 Astra · 交接 2/8',
+      _event(r, 'e3', at(7), 'Carbon 把接力交回 Astra · 交接 2',
           const {'type': 'handoff', 'from': 'carbon', 'to': 'astra', 'n': 2, 'limit': 8}),
       Message(
         id: 'm4',
@@ -216,7 +216,7 @@ class Seed {
             '请按刚才两条消息整理“写入前断网”和“写入后丢回执”两个测试。',
         deliveries: const {'sol': DeliveryState.done},
       ),
-      _event(r, 'e4', at(13), 'Astra 把接力交给 Sol · 交接 3/8',
+      _event(r, 'e4', at(13), 'Astra 把接力交给 Sol · 交接 3',
           const {'type': 'handoff', 'from': 'astra', 'to': 'sol', 'n': 3, 'limit': 8}),
       Message(
         id: 'm5',
@@ -242,7 +242,7 @@ class Seed {
             '- `test_ack_lost_after_write`：写入后丢回执 → 重连先查编号，不再重发\n\n'
             '运行测试需要你批准一次命令执行。',
       ),
-      _event(r, 'e5', at(31, 20), 'Sol 把结果交回给你 · 交接 4/8 · 等你审阅',
+      _event(r, 'e5', at(31, 20), '接力完成：Sol 的回复就是本轮结果',
           const {'type': 'handoff', 'from': 'sol', 'to': 'user', 'n': 4, 'limit': 8}),
     ];
   }
@@ -369,7 +369,7 @@ class Seed {
           Handoff(from: 'astra', to: 'carbon', at: at(2), messageId: 'm2', note: '断网场景复核'),
           Handoff(from: 'carbon', to: 'astra', at: at(7), messageId: 'm3', note: '请求编号持久化'),
           Handoff(from: 'astra', to: 'sol', at: at(13), messageId: 'm4', note: '整理两个测试'),
-          Handoff(from: 'sol', to: userId, at: at(31, 20), messageId: 'm5', note: '等你审阅'),
+          Handoff(from: 'sol', to: userId, at: at(31, 20), messageId: 'm5', note: '接力完成'),
         ],
       );
 

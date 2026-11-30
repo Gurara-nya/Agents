@@ -25,12 +25,14 @@ import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
 import 'process_views.dart';
+import 'turn_exchange.dart';
 
 /// 一位成员这一轮的完整工作过程。
 ///
-/// * 主栏：一条时间线——收到的指令 → 过程（工具、审批、变更、计划）与过程中的回复按时间穿插 → 最终回复；
-/// * 右侧栏：文件（读过、改过的文件，逐文件看差异）与指令（执行过的命令，终端样式）；
-/// * 窄屏时主栏和右侧栏改为三个标签页。
+/// * 「往来」（默认）：只讲三件事——谁交给他、实际收到的提示词；他的回复交给了谁；他在讨论里做的决定；
+/// * 「过程」主栏：一条时间线——收到的指令 → 过程（工具、审批、变更、计划）与过程中的回复按时间穿插 → 最终回复；
+///   右侧栏：文件（读过、改过的文件，逐文件看差异）与指令（执行过的命令，终端样式）；
+/// * 窄屏时改为四个标签页。
 ///
 /// 支持多窗口时在独立窗口里打开（见 ui/windows/app_windows.dart），否则用应用内弹层。
 Future<void> showTurnDetail(
@@ -45,10 +47,11 @@ Future<void> showTurnDetail(
       builder: (_) => TurnDetail(room: room, message: message, initialTab: tab),
     );
 
-enum _Tab { process, commands, files }
+enum _Tab { exchange, process, commands, files }
 
 extension on _Tab {
   String get label => switch (this) {
+        _Tab.exchange => '往来',
         _Tab.process => '过程',
         _Tab.commands => '指令',
         _Tab.files => '文件',
@@ -66,7 +69,8 @@ extension on _Tab {
   final toIds = (phase != null && phase.toMemberIds.isNotEmpty)
       ? phase.toMemberIds
       : ((p?.summary?.targetMemberIds.isNotEmpty ?? false) ? p!.summary!.targetMemberIds : m.to);
-  final toNames = [for (final id in toIds) if (id.isNotEmpty) nameOf(id)].join('、');
+  // 宿主的阶段事件（system）只是触发者，不是收件人：旧版主机会把它当成“交给谁”，这里一律不显示。
+  final toNames = [for (final id in toIds) if (id.isNotEmpty && id != systemId) nameOf(id)].join('、');
 
   switch (m.state) {
     case MessageState.failed:
@@ -154,7 +158,7 @@ List<(String label, Color tint, IconData icon)> turnFlowBadges(
   final rawTo = (phase != null && phase.toMemberIds.isNotEmpty)
       ? phase.toMemberIds
       : ((p?.summary?.targetMemberIds.isNotEmpty ?? false) ? p!.summary!.targetMemberIds : m.to);
-  final toNames = [for (final id in rawTo) if (id.isNotEmpty) app.nameOf(id)];
+  final toNames = [for (final id in rawTo) if (id.isNotEmpty && id != systemId) app.nameOf(id)];
   if (toNames.isNotEmpty) {
     final who = toNames.join('、');
     if (live) {
@@ -181,7 +185,15 @@ class TurnDetail extends StatefulWidget {
 
 class _TurnDetailState extends State<TurnDetail> {
   TurnProcess? _p;
-  late _Tab _tab = _Tab.values[widget.initialTab.clamp(0, _Tab.values.length - 1)];
+  // 默认看「往来」；还在进行、或有操作等你审批的回合先看实时过程。
+  late _Tab _tab = widget.initialTab > 0
+      ? _Tab.values[widget.initialTab.clamp(0, _Tab.values.length - 1)]
+      : (widget.message.value.isStreaming ||
+              (_p?.live ?? false) ||
+              (widget.message.value.processRef?.summary?.counts.approvalsPending ?? 0) > 0 ||
+              (_p?.summary?.counts.approvalsPending ?? 0) > 0)
+          ? _Tab.process
+          : _Tab.exchange;
   _Tab _side = _Tab.files;
   final _open = <String>{};
   final _closed = <String>{};
@@ -390,7 +402,12 @@ class _TurnDetailState extends State<TurnDetail> {
       if (run?.startedAt != null) '开始于 ${hms(run!.startedAt)}',
       if (elapsed != null) (live ? '已用 ' : '用时 ') + fmtMs(elapsed),
     ].join(' · ');
-    final counts = {_Tab.process: p?.timeline.length ?? 0, _Tab.commands: commands, _Tab.files: fileCount};
+    final counts = {
+      _Tab.exchange: 0,
+      _Tab.process: p?.timeline.length ?? 0,
+      _Tab.commands: commands,
+      _Tab.files: fileCount,
+    };
 
     final flowBadges = turnFlowBadges(context, widget.room, m, p);
     final header = Padding(
@@ -465,15 +482,38 @@ class _TurnDetailState extends State<TurnDetail> {
       builder: (context, box) {
         final wide = box.maxWidth >= 860;
         final main = _timeline(context, m, p, ink);
+        final exchange = TurnExchange(room: widget.room, message: m, fallbackSource: p?.sourceMessage);
         final body = wide
-            ? Row(
+            ? Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(child: main),
-                  Container(
-                    width: box.maxWidth >= 1100 ? 420 : 360,
-                    decoration: BoxDecoration(border: Border(left: BorderSide(color: c.divider))),
-                    child: _sidebar(context, m, p, counts),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SegmentedPill<_Tab>(
+                        values: const [_Tab.exchange, _Tab.process],
+                        selected: _tab == _Tab.exchange ? _Tab.exchange : _Tab.process,
+                        label: (t) => t == _Tab.exchange ? '往来：收到、回复、决定' : '过程：工具、文件、指令',
+                        onChanged: (t) => setState(() => _tab = t),
+                      ),
+                    ),
+                  ),
+                  Divider(height: 1, color: c.divider),
+                  Expanded(
+                    child: _tab == _Tab.exchange
+                        ? exchange
+                        : Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(child: main),
+                              Container(
+                                width: box.maxWidth >= 1100 ? 420 : 360,
+                                decoration: BoxDecoration(border: Border(left: BorderSide(color: c.divider))),
+                                child: _sidebar(context, m, p, counts),
+                              ),
+                            ],
+                          ),
                   ),
                 ],
               )
@@ -492,6 +532,7 @@ class _TurnDetailState extends State<TurnDetail> {
                   Divider(height: 1, color: c.divider),
                   Expanded(
                     child: switch (_tab) {
+                      _Tab.exchange => exchange,
                       _Tab.process => main,
                       _Tab.commands => _commandsList(context, m, p),
                       _Tab.files => _filesList(context, p),

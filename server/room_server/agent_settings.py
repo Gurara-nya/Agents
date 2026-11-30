@@ -15,23 +15,27 @@ PRESETS = {
     "askFirst": ("可改项目，先问我", "本桌目录可写，原生审批请求交给你。"),
     "autoRules": ("可改项目，常用命令自动放行", "命中宿主放行规则时自动处理，其余审批交给你。"),
     "handsOff": ("放手做", "在本桌目录内执行，无交互式权限提升。"),
-    "fullAccess": ("完全访问", "允许访问项目外目录，网络能力取决于运行环境。"),
+    "fullAccess": ("完全访问", "不限目录，执行命令和改文件都不再逐项询问（高风险）。"),
 }
 NATIVE_PERMISSION_FIELDS = {"accessMode", "approvalPolicy", "approvalsReviewer", "agyMode", "agyTurbo"}
 
 
-def preset_values(vendor, preset):
+def preset_values(vendor, preset, *, supports_turbo=True):
     access = {"readOnly": "read-only", "fullAccess": "danger-full-access"}.get(preset, "workspace-write")
     values = {"accessMode": access}
     if vendor == "openai":
         values.update(
-            approvalPolicy={"handsOff": "never", "readOnly": "never", "fullAccess": "on-request"}.get(
+            approvalPolicy={"handsOff": "never", "readOnly": "never", "fullAccess": "never"}.get(
                 preset, "untrusted"
             ),
             approvalsReviewer="user",
         )
     elif vendor == "google":
-        values.update(agyMode="plan" if preset == "readOnly" else "default", agyTurbo=preset == "handsOff")
+        values.update(
+            agyMode="plan" if preset == "readOnly" else "default",
+            # 完全访问 = 不限目录 + 不再逐项询问；旧版 agy 不支持免询问参数时只放开目录。
+            agyTurbo=preset == "handsOff" or (preset == "fullAccess" and supports_turbo),
+        )
     return values
 
 
@@ -154,6 +158,13 @@ class AgentSettings:
             **({"agyTurbo": False} if vendor == "google" else {}),
             **stored.get("overrides", {}),
         }
+        if stored.get("permissionPreset") == "fullAccess" and vendor in ("openai", "google") and member != "scribe":
+            # 档位按当前含义生效：早先保存的「完全访问」仍会逐项询问，这里统一改为不再询问。
+            catalog = self.s.obj("catalog", "", "google", {})
+            supports = catalog.get("supportsTurbo", True) is not False and (
+                catalog.get("details", {}).get(model, {}).get("supportsTurbo", True) is not False
+            )
+            requested.update(preset_values(vendor, "fullAccess", supports_turbo=supports))
         requested["model"] = model
         access = requested["accessMode"]
         if member == "scribe" or vendor == "manual":
@@ -471,7 +482,7 @@ class AgentSettings:
                 choice = next(v for v in permission_presets({**opt, "vendor": vendor}) if v["id"] == preset)
                 if not choice["available"]:
                     raise ApiError(400, "unsupported_setting", choice["reason"], field="permissionPreset")
-                mapped = preset_values(vendor, preset)
+                mapped = preset_values(vendor, preset, supports_turbo=opt.get("supportsTurbo") is not False)
                 if any(body[k] != v for k, v in mapped.items() if k in body):
                     raise ApiError(400, "unsupported_setting", "档位与原生设置冲突")
                 requested.update(mapped)

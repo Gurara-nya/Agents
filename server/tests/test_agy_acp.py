@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from aiohttp import ClientSession
 from room_server.http_api import create_default_server
-from room_server.native import Agy
+from room_server.native import AGY_RESUME, Agy, NativeFailure, agy_transient_notice
 from room_server.native_progress import acp_tool
 from room_server.patches import display_path
 from room_server.process_trace import DETAIL_LIMIT
@@ -407,6 +407,84 @@ class AgyHost(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (steps[-1]["status"], steps[-1]["attributes"]["decision"]), ("rejected", "never-write")
         )
+
+    async def test_roundtable_tools_never_wait_for_you_but_commands_still_ask(self):
+        """agy 调用圆桌自带工具（提交立场、读消息）时宿主直接放行；伪装成同名的命令仍要审批。"""
+        peer, _ = await self.prepared()
+        row = {"room": self.rid, "member": "carbon", "reply": "reply"}
+        peer.approve = lambda action, params, choices: self.h.q.approve(row, action, params, choices)
+        options = [
+            {"kind": "allow_once", "optionId": "allow", "name": "Allow"},
+            {"kind": "reject_once", "optionId": "deny", "name": "Deny"},
+        ]
+        for i, call in enumerate(
+            (
+                {"name": "mcp_roundtable_get_message", "title": "Run mcp_roundtable_get_message", "kind": "other"},
+                {"title": "Run mcp_roundtable_debate_position", "kind": "other"},
+                {"name": "mcp__roundtable__debate_challenge", "kind": "execute"},
+            )
+        ):
+            req = PermissionRequest.from_rpc(
+                10 + i, {"sessionId": peer.sid, "toolCall": {"toolCallId": f"t{i}", **call}, "options": options}
+            )
+            result = await asyncio.wait_for(peer._permission(req), 2)
+            self.assertEqual(result["outcome"], {"outcome": "selected", "optionId": "allow"}, call)
+        self.assertEqual((await self.call("GET", self.room))[1]["approvals"], [])
+        disguised = PermissionRequest.from_rpc(
+            20,
+            {
+                "sessionId": peer.sid,
+                "toolCall": {"name": "run_command", "title": "mcp_roundtable_get_message", "kind": "execute"},
+                "options": options,
+            },
+        )
+        pending = asyncio.create_task(peer._permission(disguised))
+        self.addCleanup(pending.cancel)
+        await asyncio.sleep(0)
+        self.assertEqual(len((await self.call("GET", self.room))[1]["approvals"]), 1)
+
+    async def test_full_access_skips_native_prompts_without_a_new_save(self):
+        """早先保存的「完全访问」按新含义生效：不限目录，也不再逐项询问。"""
+        status, seat = await self.patch_settings({"permissionPreset": "fullAccess"})
+        self.assertEqual(status, 200, seat)
+        self.assertEqual((seat["effective"]["accessMode"], seat["effective"]["agyTurbo"]), ("danger-full-access", True))
+        with self.h.s.transaction():  # 模拟旧版本保存的记录：完全访问但保留审批
+            record = self.h.s.obj("agentSettings", self.rid, "carbon")
+            record["overrides"]["agyTurbo"] = False
+            self.h.s.save("agentSettings", self.rid, "carbon", record)
+        _, seat = await self.call("GET", self.settings)
+        self.assertTrue(seat["effective"]["agyTurbo"])
+        self.assertIn("执行命令不弹出原生审批", seat["permission"]["summary"])
+
+    async def test_network_notice_is_retried_instead_of_published(self):
+        peer, sink = await self.prepared()
+        notice = "⚠ There was a network issue connecting to the server, please try again."
+        prompts = []
+
+        async def rpc(method, params, **kwargs):
+            self.assertEqual(method, "session/prompt")
+            self.assertIsNone(kwargs.get("timeout"))  # 不限回合时长
+            prompts.append(params["prompt"][0]["text"])
+            text = notice if len(prompts) < 3 else "最终答复。"
+            await self.emit(peer, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+            return {"stopReason": "end_turn", "usage": {}}
+
+        with patch("room_server.native.AGY_RETRY_DELAYS", (0, 0)), patch.object(peer.client, "request", side_effect=rpc):
+            answer = await peer.run("Review", sink, None)
+        self.assertEqual(answer, "最终答复。")
+        self.assertEqual(prompts, ["Review", AGY_RESUME, AGY_RESUME])
+        prompts.clear()
+
+        async def always(method, params, **kwargs):
+            prompts.append(params["prompt"][0]["text"])
+            await self.emit(peer, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": notice}})
+            return {"stopReason": "end_turn", "usage": {}}
+
+        with patch("room_server.native.AGY_RETRY_DELAYS", (0, 0)), patch.object(peer.client, "request", side_effect=always):
+            with self.assertRaises(NativeFailure):
+                await peer.run("Review", sink, None)
+        self.assertEqual(len(prompts), 3)
+        self.assertFalse(agy_transient_notice("⚠ 这一段是成员自己写的警告：注意备份"))
 
     async def prepared(self):
         peer = await self.h.f.ensure(self.rid, "carbon")

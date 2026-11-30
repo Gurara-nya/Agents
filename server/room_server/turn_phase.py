@@ -77,6 +77,19 @@ def message_context(store, room, key, source, origin, member, state):
     job = db.execute(
         "SELECT task FROM host_work WHERE room=? AND member=? AND reply=?", (room, member, key)
     ).fetchone()
+    if job and job[0] and parent and working and not targets:
+        # 讨论协议的回合由宿主的阶段事件（作者是 system）触发，但发言是写给其他参与者的（裁决写给你），
+        # 不能把“交给谁”退回成触发者，否则卡片上会显示“交付给 system”。
+        full = store.task(room, job[0])
+        debate = full.get("debate") if full.get("protocol") == "debate" else None
+        if debate:
+            turn = debate.get("turns", {}).get(key)
+            phase = turn["phase"] if turn else (debate.get("phase") if source == debate.get("phaseSource") else None)
+            if phase == "verdict":
+                return author, ["user"], bool(msg and msg[1])
+            if phase:
+                others = [m for m in full.get("participantIds") or [] if m != member]
+                return author, others, bool(msg and msg[1])
     if job and job[0] and parent:
         plan = store.obj("flowTask", room, parent[1], {})
         if plan.get("id") != job[0]:
@@ -99,7 +112,7 @@ def message_context(store, room, key, source, origin, member, state):
                         and n >= len(people)
                     )
                     targets = ["user"] if last else member_ids(people[n % len(people)])
-    if working and not targets and author:
+    if working and not targets and author and author != "system":
         targets = [author]
     return author, targets, bool(msg and msg[1])
 

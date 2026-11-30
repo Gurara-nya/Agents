@@ -20,6 +20,7 @@ import '../widgets/member_avatar.dart';
 import 'debate_labels.dart';
 import 'manual_seat_panel.dart';
 import 'process_card.dart';
+import '../process/turn_exchange.dart' show failureReason;
 import 'turn_report.dart';
 
 /// 时间线上的一条：用户气泡、成员卡片或系统事件。
@@ -231,7 +232,7 @@ class _AgentCardState extends State<_AgentCard> {
       if (effectiveArtifacts.isNotEmpty) ...[const SizedBox(height: 10), _ArtifactChips(room: widget.room, ids: effectiveArtifacts)],
       if (m.state == MessageState.cancelled || m.state == MessageState.failed || m.state == MessageState.uncertain) ...[
         const SizedBox(height: 8),
-        _StateNote(state: m.state),
+        _StateNote(state: m.state, body: m.body),
       ],
     ];
 
@@ -1022,16 +1023,18 @@ class _AttachmentChipsState extends State<_AttachmentChips> {
 }
 
 class _StateNote extends StatelessWidget {
-  const _StateNote({required this.state});
+  const _StateNote({required this.state, this.body = ''});
   final MessageState state;
+  final String body;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final reason = body.trim().isEmpty ? '' : '：${failureReason(body)}';
     final (IconData icon, String text, Color color) = switch (state) {
       MessageState.cancelled => (Icons.stop_circle_outlined, '这一轮已取消', c.textTertiary),
-      MessageState.failed => (Icons.error_outline_rounded, '这一轮失败了', c.danger),
-      MessageState.uncertain => (Icons.help_outline_rounded, '写操作结果待核对：断线时已发出，未收到结果', c.warning),
+      MessageState.failed => (Icons.error_outline_rounded, '这一轮失败了$reason', c.danger),
+      MessageState.uncertain => (Icons.help_outline_rounded, '这一轮没有完成$reason', c.warning),
       _ => (Icons.info_outline_rounded, '', c.textTertiary),
     };
     return Row(
@@ -1039,7 +1042,7 @@ class _StateNote extends StatelessWidget {
       children: [
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 6),
-        Text(text, style: TextStyle(fontSize: 12, color: color)),
+        Flexible(child: Text(text, style: TextStyle(fontSize: 12, color: color))),
       ],
     );
   }
@@ -1237,8 +1240,8 @@ class _EventRow extends StatelessWidget {
     final emphasized = debate != null && (debate.isPhase || debate.isDone);
     // 交接事件的正文是宿主写的成员 ID（旧数据里是“carbon → astra”）；按当前显示名重新组织，和卡片上的名字一致。
     final app = AppScope.of(context);
-    final n = meta['n'], limit = meta['limit'];
-    final step = n is num ? ' · ${meta['mode'] == 'discuss' ? '互评' : '交接'} $n${limit is num ? '/$limit' : ''}' : '';
+    final n = meta['n'];
+    final step = n is num ? ' · ${meta['mode'] == 'discuss' ? '互评' : '交接'} $n' : '';
     // 只改写宿主自动生成的裸文本（“carbon → astra”“Sol → Neon”“本轮已交回用户”），带说明的交接正文保持原样。
     final raw = message.body.trim();
     final bare = isHandoff &&
@@ -1246,7 +1249,7 @@ class _EventRow extends StatelessWidget {
         to != null &&
         (raw == '$from → $to' || raw == '${app.nameOf(from)} → ${app.nameOf(to)}' || raw == '本轮已交回用户');
     final text = bare
-        ? (to == userId ? '${app.nameOf(from)} 交回给你$step' : '${app.nameOf(from)} → ${app.nameOf(to)}$step')
+        ? (to == userId ? '接力完成：${app.nameOf(from)} 的回复就是本轮结果$step' : '${app.nameOf(from)} → ${app.nameOf(to)}$step')
         : message.body;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),

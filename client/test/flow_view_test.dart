@@ -42,12 +42,14 @@ void main() {
     expect(cardOf('carbon'), findsOneWidget);
     expect(cardOf('sol'), findsOneWidget);
 
-    // 接力链：交接连线带“交接 n/上限”标签，最后交回给你。
+    // 接力链：交接连线带“交接 n”标签（不再显示上限），结束节点写清楚结果在哪、接下来怎么做。
     final graph = tester.widget<FlowGraph>(find.byType(FlowGraph, skipOffstage: false).last);
     final labels = [for (final e in graph.edges) ?e.label];
-    expect(labels, containsAll(['交接 1/8', '交接 2/8', '交接 3/8']));
+    expect(labels, containsAll(['交接 1', '交接 2', '交接 3']));
     expect(graph.edges.where((e) => e.to == 'end'), hasLength(1));
-    expect(find.text('交回给你 · 等你审阅', skipOffstage: false), findsOneWidget);
+    expect(find.textContaining('等你审阅', skipOffstage: false), findsNothing);
+    expect(find.text('接力完成 · Sol 的回复就是结果', skipOffstage: false), findsOneWidget);
+    expect(find.text('查看结果', skipOffstage: false), findsOneWidget);
 
     // Sol 的卡片：待审批，最近几步里有等待审批。
     expect(find.descendant(of: cardOf('sol'), matching: find.text('待审批'), skipOffstage: false), findsOneWidget);

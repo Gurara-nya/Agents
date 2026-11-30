@@ -38,7 +38,7 @@ void main() {
         await pumpFor(tester, const Duration(seconds: 1));
       }
       // 最新的交接事件在可视区内；最早的那条在列表上方，只检查已构建。
-      expect(find.textContaining('把结果交回给你'), findsWidgets);
+      expect(find.textContaining('Sol 的回复就是本轮结果'), findsWidgets);
       expect(find.textContaining('先拟重试方案', skipOffstage: false), findsWidgets);
 
       // 验证「圆桌互评」模式切换与无溢出。

@@ -125,7 +125,7 @@ TaskInfo _debateTask() => TaskInfo.fromJson({
     });
 
 void main() {
-  testWidgets('输入区：讨论模式显示深度 / 主持 / 盲答 / 反方与预计回合，并把参数带进发送请求', (tester) async {
+  testWidgets('输入区：讨论模式显示主持 / 盲答 / 反方，不再设轮数，并把参数带进发送请求', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -145,14 +145,12 @@ void main() {
     await tester.tap(find.text('讨论'));
     await _pumpMs(tester, 400);
 
-    expect(find.text('深度'), findsOneWidget);
+    expect(find.text('深度'), findsNothing);
+    expect(find.textContaining('预计 ≤'), findsNothing);
+    expect(find.text('不限轮数'), findsOneWidget);
     expect(find.text('盲答立论'), findsOneWidget);
     expect(find.text('轮值反方'), findsOneWidget);
-    final members = app.roomById(room.roomId)!.memberIds.length;
-    expect(find.text('预计 ≤ ${members * 5 + 1} 回合'), findsOneWidget);
-    await tester.tap(find.text('快速'));
-    await _pumpMs(tester, 300);
-    expect(find.text('预计 ≤ ${members * 3 + 1} 回合'), findsOneWidget);
+    expect(find.textContaining('直到分歧解决或不再有新进展'), findsOneWidget);
     await tester.tap(find.text('轮值反方'));
     await _pumpMs(tester, 200);
 
@@ -164,7 +162,6 @@ void main() {
     expect(sent.mode, SendMode.discuss);
     expect(sent.discussion!.toJson(), {
       'protocol': 'debate',
-      'depth': 1,
       'moderator': 'auto',
       'blind': true,
       'devilsAdvocate': 'off',
@@ -209,7 +206,8 @@ void main() {
     await _pumpMs(tester, 600);
     expect(tester.takeException(), isNull);
     expect(find.text('裁决 · 需要你决定'), findsOneWidget);
-    expect(find.textContaining('讨论结束 · 等你裁决（1 条争点交给你）'), findsNWidgets(2));
+    expect(find.textContaining('有几点要你拍板：直接在输入框回复'), findsNWidgets(2));
+    expect(find.textContaining('回合 '), findsNothing);
     expect(find.text('正文推断'), findsOneWidget);
 
     await tester.tap(find.text('交给你 1'));

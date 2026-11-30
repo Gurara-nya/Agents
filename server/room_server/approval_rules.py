@@ -50,6 +50,24 @@ def room_tool(p, allowed=READ_TOOLS):
     return tool if server == "roundtable" and isinstance(tool, str) and tool in allowed else None
 
 
+def roundtable_request(p):
+    """原生运行时（agy 等 ACP）为调用圆桌自带 MCP 工具发来的授权请求：返回工具名，否则 None。
+
+    只看运行时给出的工具名（`name`，形如 mcp_roundtable_get_message），不看可由模型影响的命令行；
+    没有工具名时才退回标题（形如 “Run mcp_roundtable_get_message”），且排除命令 / 改文件类请求。
+    """
+    from .tool_activity import tool_identity
+
+    name = p.get("name")
+    if isinstance(name, str) and name:
+        server, tool = tool_identity(p.get("server") or p.get("serverName"), name)
+    elif p.get("kind") not in ("execute", "edit", "delete", "move") and isinstance(p.get("title"), str):
+        server, tool = tool_identity(None, p["title"])
+    else:
+        return None
+    return tool if server == "roundtable" and tool in READ_TOOLS else None
+
+
 def argv(command):
     if isinstance(command, list):
         return command if command and all(isinstance(s, str) and s for s in command) else []

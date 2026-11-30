@@ -16,7 +16,8 @@ extension ConnectStepLabel on ConnectStep {
       };
 }
 
-enum RelayCommand { pause, resume, stop }
+/// 接力 / 讨论的控制：暂停、继续、停止；retry = 讨论在某个阶段中断后从这个阶段重来。
+enum RelayCommand { pause, resume, stop, retry }
 
 class BackendException implements Exception {
   const BackendException(this.message, {this.status, this.code, this.requestId, this.details = const {}});

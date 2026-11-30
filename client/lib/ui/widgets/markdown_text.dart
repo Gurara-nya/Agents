@@ -113,7 +113,49 @@ class MarkdownText extends StatelessWidget {
         );
       case _Code(:final lang, :final code):
         return _CodeBlock(lang: lang, code: code);
+      case _Table(:final header, :final aligns, :final rows):
+        return _table(context, header, aligns, rows, base);
     }
+  }
+
+  /// GFM 表格：按可用宽度分配列宽、单元格内自动换行（成员的调研结果经常用表格）。
+  Widget _table(BuildContext context, List<String> header, List<TextAlign> aligns, List<List<String>> rows, TextStyle base) {
+    final c = context.colors;
+    final columns = header.length;
+    final small = base.copyWith(fontSize: base.fontSize! - 1, height: 1.5);
+    Widget cell(String text, int col, {bool head = false}) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Text.rich(
+            TextSpan(children: _inline(context, text, head ? small.copyWith(fontWeight: FontWeight.w600) : small)),
+            style: head ? small.copyWith(fontWeight: FontWeight.w600) : small,
+            textAlign: col < aligns.length ? aligns[col] : TextAlign.start,
+          ),
+        );
+    List<String> fit(List<String> row) =>
+        [for (var i = 0; i < columns; i++) i < row.length ? row[i] : ''];
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.paneBorder),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Table(
+        defaultColumnWidth: const FlexColumnWidth(),
+        defaultVerticalAlignment: TableCellVerticalAlignment.top,
+        border: TableBorder(
+          horizontalInside: BorderSide(color: c.divider),
+          verticalInside: BorderSide(color: c.divider),
+        ),
+        children: [
+          TableRow(
+            decoration: BoxDecoration(color: c.codeBg),
+            children: [for (var i = 0; i < columns; i++) cell(header[i], i, head: true)],
+          ),
+          for (final row in rows)
+            TableRow(children: [for (final (i, text) in fit(row).indexed) cell(text, i)]),
+        ],
+      ),
+    );
   }
 
   List<InlineSpan> _inline(BuildContext context, String text, TextStyle base) {
@@ -569,6 +611,30 @@ final class _Code extends _Block {
   final String code;
 }
 
+final class _Table extends _Block {
+  const _Table(this.header, this.aligns, this.rows);
+  final List<String> header;
+  final List<TextAlign> aligns;
+  final List<List<String>> rows;
+}
+
+final _tableDivider = RegExp(r'^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$');
+
+/// 一行表格拆成单元格：去掉首尾的竖线，`\|` 是单元格里的竖线本身。
+List<String> _tableCells(String line) {
+  var t = line.trim();
+  if (t.startsWith('|')) t = t.substring(1);
+  if (t.endsWith('|') && !t.endsWith('\\|')) t = t.substring(0, t.length - 1);
+  return [for (final cell in t.replaceAll('\\|', '\u0000').split('|')) cell.replaceAll('\u0000', '|').trim()];
+}
+
+TextAlign _tableAlign(String spec) {
+  final t = spec.trim();
+  if (t.startsWith(':') && t.endsWith(':')) return TextAlign.center;
+  if (t.endsWith(':')) return TextAlign.right;
+  return TextAlign.start;
+}
+
 final _heading = RegExp(r'^(#{1,3})\s+(.*)$');
 final _check = RegExp(r'^[-*]\s+\[( |x|X)\]\s+(.*)$');
 final _bullet = RegExp(r'^(?:[-*•]\s+|•(?=\[))(.*)$');
@@ -610,6 +676,7 @@ List<String> debugParseMarkdownSummary(String src) => [
           _Quote(:final text) => 'Q:$text',
           _ListItem(:final marker, :final text, :final checked) => 'L($marker,$checked):$text',
           _Code(:final lang, :final code) => 'C($lang):$code',
+          _Table(:final header, :final rows) => 'T:${header.join('|')}/${rows.length}',
         },
     ];
 
@@ -704,6 +771,23 @@ List<_Block> _parse(String src) {
       }
       i++;
       continue;
+    }
+    if (t.contains('|') && i + 1 < lines.length && _tableDivider.hasMatch(lines[i + 1].trim())) {
+      final header = _tableCells(t);
+      final divider = _tableCells(lines[i + 1]);
+      if (header.length >= 2 && divider.length == header.length) {
+        flush();
+        charPos += lineAdvance + lines[i + 1].length + (i + 2 < lines.length ? 1 : 0);
+        i += 2;
+        final rows = <List<String>>[];
+        while (i < lines.length && lines[i].trim().contains('|') && lines[i].trim().isNotEmpty) {
+          rows.add(_tableCells(lines[i]));
+          charPos += lines[i].length + (i + 1 < lines.length ? 1 : 0);
+          i++;
+        }
+        out.add(_Table(header, [for (final d in divider) _tableAlign(d)], rows));
+        continue;
+      }
     }
     final h = _heading.firstMatch(t);
     if (h != null) {

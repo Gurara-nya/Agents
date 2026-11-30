@@ -131,7 +131,7 @@ class MockBackend implements RoomBackend {
     _ambient = Timer(const Duration(seconds: 24), _ambientMessage);
     return const HostInfo(
       name: '演示主机',
-      version: 'room-server 1.0.0（圆桌指挥者模拟）',
+      version: 'room-server 1.1.0（圆桌指挥者模拟）',
       runtimes: [
         'codex app-server 0.171.0-alpha.13.2',
         'agy acp 1.5.18',
@@ -1491,6 +1491,10 @@ class MockBackend implements RoomBackend {
           _setTask(task.copyWith(status: finished ? RelayStatus.finished : RelayStatus.stopped, holderId: null));
           _addEvent(roomId, finished ? '你结束了这次会议议题' : '已停止', const {'type': 'relay.stop'});
         }
+      case RelayCommand.retry:
+        if (task == null || task.status != RelayStatus.awaitingUser) return;
+        _setTask(task.copyWith(status: RelayStatus.running));
+        _addEvent(roomId, '从中断的阶段重新开始', const {'type': 'relay.resume'});
     }
   }
 
@@ -2082,7 +2086,7 @@ class MockBackend implements RoomBackend {
         title: item.title,
         status: next == null ? BoardItemStatus.review : BoardItemStatus.doing,
         ownerId: next ?? mid,
-        summary: next == null ? '互评已收敛，双轨纪要已对齐，等你审阅' : '第 ${task.handoffs}/$maxRounds 轮：转交 ${_name(next)} 复核',
+        summary: next == null ? '互评已收敛，双轨纪要已对齐，最后一位的回复就是结果' : '第 ${task.handoffs} 轮：转交 ${_name(next)} 复核',
         updatedBy: mid,
       );
 
@@ -2248,7 +2252,7 @@ class MockBackend implements RoomBackend {
 
     _addEvent(
       roomId,
-      '圆桌讨论开始：先各自${opts.blind ? '独立' : ''}立论，再交叉质询与答辩，最多 ${opts.depth.rounds} 轮，'
+      '圆桌讨论开始：先各自${opts.blind ? '独立' : ''}立论，再交叉质询与答辩，直到分歧处理完或不再有新进展，'
       '${userDecides ? '由你裁决' : '由 ${_name(moderator)} 裁决'}',
       {
         'type': 'discuss.start',
@@ -2472,8 +2476,8 @@ class MockBackend implements RoomBackend {
     _addEvent(
       roomId,
       verdict != null && !needsUser
-          ? '讨论结束：${_name(verdictBy ?? moderator)} 已裁决'
-          : '讨论结束：等你裁决${escalated.isEmpty ? '' : '（${escalated.length} 条争点交给你）'}',
+          ? '讨论结束：${_name(verdictBy ?? moderator)} 已给出结论'
+          : '讨论结束：${escalated.isEmpty ? '有几点' : '有 ${escalated.length} 个分歧'}需要你拍板（直接在输入框回复你的决定即可）',
       {'type': 'debate.done', 'mode': 'discuss', 'taskId': taskId, 'needsUser': needsUser, 'escalated': escalated},
     );
     await _upsertMockBoardItem(
@@ -2482,7 +2486,7 @@ class MockBackend implements RoomBackend {
       title: item.title,
       status: BoardItemStatus.review,
       ownerId: userId,
-      summary: needsUser ? '讨论结束，等你裁决' : '已裁决，等你审阅',
+      summary: needsUser ? '讨论结束，有几点需要你拍板' : '讨论结束，结论见主持人的裁决',
       updatedBy: verdictBy ?? moderator,
     );
     _relays.remove(roomId);
@@ -2551,7 +2555,7 @@ class MockBackend implements RoomBackend {
         status: next == null ? RelayStatus.awaitingUser : task.status,
         chain: [
           ...task.chain,
-          Handoff(from: mid, to: to, at: DateTime.now(), messageId: msgId, note: next == null ? '等你审阅' : '继续处理'),
+          Handoff(from: mid, to: to, at: DateTime.now(), messageId: msgId, note: next == null ? '接力完成' : '继续处理'),
         ],
       );
       _setTask(task);
@@ -2559,8 +2563,8 @@ class MockBackend implements RoomBackend {
       _addEvent(
         roomId,
         next == null
-            ? '${_name(mid)} 把结果交回给你 · 交接 $n/$limit'
-            : '${_name(mid)} 把接力交给 ${_name(next)} · 交接 $n/$limit',
+            ? '接力完成：${_name(mid)} 的回复就是本轮结果'
+            : '${_name(mid)} 把接力交给 ${_name(next)} · 交接 $n',
         {'type': 'handoff', 'from': mid, 'to': to, 'n': n, 'limit': limit},
       );
 
@@ -2583,7 +2587,7 @@ class MockBackend implements RoomBackend {
         title: goal,
         status: next == null ? BoardItemStatus.review : BoardItemStatus.doing,
         ownerId: next ?? mid,
-        summary: next == null ? '全部接力完成，等待你最终审阅' : '已交接至 ${_name(next)}（$n/$limit）',
+        summary: next == null ? '全部接力完成，最后一位的回复就是结果' : '已交接至 ${_name(next)}（第 $n 次）',
         updatedBy: mid,
       );
 

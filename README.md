@@ -2,7 +2,7 @@
 
 让多个 AI 坐到同一张“圆桌”上，一起讨论、分工、接力、互相审阅和修改代码。你只需说出目标，**指挥者**会拟好分工请你确认，再派单、跟进并核对证据。每位成员都在自己的工作目录和权限内工作，危险操作交给你审批，权限边界由本机的**主机**（AgentsHost）把守。
 
-当前版本：主机 **AgentsHost 1.0.0**（Windows x64，API v1）· 桌面客户端 **1.0.0**（Windows x64、Ubuntu x64）。[下载发行版](https://github.com/Gurara-nya/Agents/releases)
+当前版本：主机 **AgentsHost 1.1.0**（Windows x64，API v1）· 桌面客户端 **1.1.0**（Windows x64、Ubuntu x64）。[下载发行版](https://github.com/Gurara-nya/Agents/releases)
 
 ## 能做什么
 
@@ -22,8 +22,8 @@
 
 Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/releases)，有两种装法：
 
-- **一体包（最省事）**：下载客户端发行版 `client-v1.0.0` 中的 `agents-1.0.0-windows-x64.zip`。它包含客户端 1.0.0 和主机 1.0.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
-- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.0.0` 中的 `agents-host-1.0.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
+- **一体包（最省事）**：下载客户端发行版 `client-v1.1.0` 中的 `agents-1.1.0-windows-x64.zip`。它包含客户端 1.1.0 和主机 1.1.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
+- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.1.0` 中的 `agents-host-1.1.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
 
 **配对**：右键任务栏右下角的 AgentsHost 图标，选「获取配对码」，然后把主机地址（默认 `http://127.0.0.1:18820`）和 6 位配对码填进客户端。配对过的客户端再次打开时会自动连接。
 
@@ -139,9 +139,9 @@ agents --demo
 2. 提交并推送后，为两边各打一个标签并推送：
 
    ```bash
-   git tag host-v1.0.0
-   git tag client-v1.0.0
-   git push origin host-v1.0.0 client-v1.0.0
+   git tag host-v1.1.0
+   git tag client-v1.1.0
+   git push origin host-v1.1.0 client-v1.1.0
    ```
 
 3. 工作流先跑完测试再发布。主机标签必须和 `server/pyproject.toml` 里的版本一致。

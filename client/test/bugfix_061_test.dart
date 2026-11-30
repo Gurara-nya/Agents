@@ -748,7 +748,7 @@ diff --git a/foo.sql b/foo.sql
         child: MaterialApp(
           theme: buildTheme(AppColors.dark),
           home: Scaffold(
-            body: TurnDetail(room: rc, message: msg),
+            body: TurnDetail(room: rc, message: msg, initialTab: 1), // 过程页
           ),
         ),
       ));

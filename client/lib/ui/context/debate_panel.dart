@@ -55,7 +55,6 @@ class _DebatePanelState extends State<DebatePanel> {
           children: [
             Tag(d.stageLabel, color: d.finished ? c.success : c.accent, icon: Icons.forum_outlined, filled: true),
             Tag('主持 · $moderator', icon: Icons.gavel_rounded),
-            Tag('深度 ${d.depth} 轮'),
             if (d.blind) const Tag('盲答立论', icon: Icons.visibility_off_outlined),
             if (d.advocate != null) Tag('反方 · ${app.nameOf(d.advocate!)}', icon: Icons.theater_comedy_outlined),
           ],
