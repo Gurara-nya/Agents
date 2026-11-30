@@ -601,6 +601,7 @@ class _MemberRow extends StatelessWidget {
     final style = memberStyle(m.id);
     final (Color dot, String? label) = switch (m.status) {
       MemberStatus.awaitingApproval => (c.warning, '待审批'),
+      MemberStatus.awaitingReply => (c.warning, '待你转交'),
       MemberStatus.error => (c.danger, '异常'),
       MemberStatus.offline => (c.textTertiary, '离线'),
       MemberStatus.queued => (style.ink(c.isDark), '排队 ${m.queued}'),
@@ -611,7 +612,7 @@ class _MemberRow extends StatelessWidget {
     return Pressable(
       onTap: () => showMemberSheet(context, m.id),
       pressScale: 0.98,
-      tooltip: '${m.name} · ${m.model}${m.activity == null ? '' : '\n${m.activity}'}',
+      tooltip: '${m.name} · ${m.modelLabel}${m.activity == null ? '' : '\n${m.activity}'}',
       builder: (context, hi, _) => AnimatedContainer(
         duration: Motion.fast,
         constraints: BoxConstraints(minHeight: hasActivityLine ? height + 10 : height),

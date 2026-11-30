@@ -30,19 +30,26 @@ List<Json> _maps(Object? v) => v is List ? v.whereType<Map>().map((e) => e.cast<
 // 成员与轻量书记员
 // ---------------------------------------------------------------------------
 
-enum Vendor { openai, google }
+/// `manual` 是人工席位：没有模型，由用户把宿主整理的 Markdown 交给外部助手，再把回复粘贴回来。
+enum Vendor { openai, google, manual }
 
 extension VendorInfo on Vendor {
-  String get label => switch (this) { Vendor.openai => 'OpenAI', Vendor.google => 'Google' };
-  String get runtime => switch (this) { Vendor.openai => 'codex app-server', Vendor.google => 'agy acp' };
-  String get sessionKey => switch (this) { Vendor.openai => 'thread_id', Vendor.google => 'sessionId' };
+  String get label => switch (this) { Vendor.openai => 'OpenAI', Vendor.google => 'Google', Vendor.manual => '人工席位' };
+  String get runtime =>
+      switch (this) { Vendor.openai => 'codex app-server', Vendor.google => 'agy acp', Vendor.manual => '人工转交' };
+  String get sessionKey =>
+      switch (this) { Vendor.openai => 'thread_id', Vendor.google => 'sessionId', Vendor.manual => 'manual' };
 }
 
-enum MemberStatus { offline, idle, queued, thinking, streaming, tool, awaitingApproval, error }
+enum MemberStatus { offline, idle, queued, thinking, streaming, tool, awaitingApproval, awaitingReply, error }
 
 extension MemberStatusInfo on MemberStatus {
   bool get isBusy => this == MemberStatus.thinking || this == MemberStatus.streaming || this == MemberStatus.tool;
-  bool get isActive => isBusy || this == MemberStatus.awaitingApproval || this == MemberStatus.queued;
+  bool get isActive =>
+      isBusy ||
+      this == MemberStatus.awaitingApproval ||
+      this == MemberStatus.awaitingReply ||
+      this == MemberStatus.queued;
   String get label => switch (this) {
         MemberStatus.offline => '离线',
         MemberStatus.idle => '空闲',
@@ -51,6 +58,7 @@ extension MemberStatusInfo on MemberStatus {
         MemberStatus.streaming => '正在回复',
         MemberStatus.tool => '执行工具',
         MemberStatus.awaitingApproval => '等待审批',
+        MemberStatus.awaitingReply => '等待人工回复',
         MemberStatus.error => '异常',
       };
 }
@@ -87,13 +95,17 @@ class Member {
   final String? vendorId;
 
   bool get isCustomAcp => vendorId != null && vendorId!.startsWith('acp:');
-  bool get isKnownVendor => vendorId == null || vendorId == 'openai' || vendorId == 'google';
+  bool get isKnownVendor =>
+      vendorId == null || vendorId == 'openai' || vendorId == 'google' || vendorId == 'manual';
   String get vendorLabel => !isKnownVendor ? vendorId! : vendor.label;
   String get shortVendorLabel => !isKnownVendor
       ? (isCustomAcp ? 'ACP · ${vendorId!.substring(4)}' : vendorId!)
-      : (vendor == Vendor.openai ? 'Codex' : 'Agy');
+      : switch (vendor) { Vendor.openai => 'Codex', Vendor.google => 'Agy', Vendor.manual => '人工席位' };
   String get runtimeLabel => isCustomAcp ? 'generic acp' : (!isKnownVendor ? vendorId! : vendor.runtime);
   String get sessionKey => !isKnownVendor ? 'sessionId' : vendor.sessionKey;
+
+  /// 界面上显示的型号：人工席位没有模型，写“人工转交”。
+  String get modelLabel => vendor == Vendor.manual ? '人工转交' : model;
 
   /// 实际绑定的型号，例如 gpt-6.2-astra / gemini-4-carbon。
   final String model;
@@ -1845,6 +1857,9 @@ class HostCapabilities {
   bool get orchestratorCheckIds => has('orchestrator.checkIds');
   bool get membersAliases => has('members.aliases');
   bool get membersAgentPage => has('members.agentPage');
+
+  /// 人工席位：宿主整理 Markdown 输入，用户粘贴外部回复（`POST …/manual-reply`）。
+  bool get membersManualSeat => has('members.manualSeat');
   bool get artifactsPreview => has('artifacts.preview') || has('files.browse');
 
   factory HostCapabilities.fromJson(Json j) => HostCapabilities(
@@ -2740,11 +2755,12 @@ class MemberProfile {
   final String? vendorId;
 
   bool get isCustomAcp => vendorId != null && vendorId!.startsWith('acp:');
-  bool get isKnownVendor => vendorId == null || vendorId == 'openai' || vendorId == 'google';
+  bool get isKnownVendor =>
+      vendorId == null || vendorId == 'openai' || vendorId == 'google' || vendorId == 'manual';
   String get vendorLabel => !isKnownVendor ? vendorId! : vendor.label;
   String get shortVendorLabel => !isKnownVendor
       ? (isCustomAcp ? 'ACP · ${vendorId!.substring(4)}' : vendorId!)
-      : (vendor == Vendor.openai ? 'Codex' : 'Agy');
+      : switch (vendor) { Vendor.openai => 'Codex', Vendor.google => 'Agy', Vendor.manual => '人工席位' };
 
   /// 默认模型：新会话使用；已有会话保持其绑定模型。
   final String model;
@@ -3277,7 +3293,8 @@ class AgentSettings {
   final Vendor vendor;
   final String? vendorId;
   bool get isCustomAcp => vendorId != null && vendorId!.startsWith('acp:');
-  bool get isKnownVendor => vendorId == null || vendorId == 'openai' || vendorId == 'google';
+  bool get isKnownVendor =>
+      vendorId == null || vendorId == 'openai' || vendorId == 'google' || vendorId == 'manual';
   final int revision;
   final String etag;
   final Json requested;

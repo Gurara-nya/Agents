@@ -528,6 +528,7 @@ class _ServerAttentionRow extends StatelessWidget {
     final c = context.colors;
     final (String label, UserActionTone tone, IconData icon) = switch (item.kind) {
       'orchestrator' => ('指挥者待办', item.blocking ? UserActionTone.warning : UserActionTone.accent, Icons.hub_outlined),
+      'manual_reply' => ('待你转交', UserActionTone.warning, Icons.content_paste_go_rounded),
       'review' => ('审阅完成', UserActionTone.success, Icons.rate_review_outlined),
       'plan' => ('待审计划', UserActionTone.accent, Icons.playlist_add_check_rounded),
       'memoryProposal' => ('记忆提案', UserActionTone.info, Icons.auto_stories_outlined),
@@ -544,8 +545,12 @@ class _ServerAttentionRow extends StatelessWidget {
     return UserActionCard(
       dense: true,
       tone: tone,
-      leading: item.kind == 'orchestrator'
-          ? MemberAvatar(memberId: orchestratorId, size: 28, ring: item.blocking)
+      leading: item.kind == 'orchestrator' || (item.kind == 'manual_reply' && item.memberId != null)
+          ? MemberAvatar(
+              memberId: item.kind == 'orchestrator' ? orchestratorId : item.memberId!,
+              size: 28,
+              ring: item.blocking || item.kind == 'manual_reply',
+            )
           : Container(
               width: 28,
               height: 28,

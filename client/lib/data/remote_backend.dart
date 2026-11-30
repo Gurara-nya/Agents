@@ -835,6 +835,29 @@ class RemoteBackend implements RoomBackend {
       TurnContext.fromJson(await _send('GET', 'api/v1/rooms/${_e(roomId)}/turns/${_e(turnKey)}/context'));
 
   @override
+  Future<ManualReply> submitManualReply(
+    String roomId,
+    String memberId, {
+    required String turnKey,
+    required String body,
+    bool dryRun = false,
+    bool deliver = true,
+    List<String>? handoffTo,
+    String? handoffNote,
+    Json? report,
+  }) async =>
+      ManualReply.fromJson(
+        await _send('POST', '${_seat(roomId, memberId)}/manual-reply', {
+          'turnKey': turnKey,
+          'body': body,
+          if (dryRun) 'dryRun': true,
+          if (!deliver) 'deliver': false,
+          if (handoffTo != null) 'handoff': {'to': handoffTo, 'note': ?handoffNote},
+          'report': ?report,
+        }),
+      );
+
+  @override
   Future<SteerReceipt> steerMember(
     String roomId,
     String memberId, {

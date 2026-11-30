@@ -207,6 +207,7 @@ class AttentionItem {
   /// 审批、提问、计划、记忆提案或 blocking=true 的指挥裁决项必须明确决策，不能直接 ack。
   bool get requiresDecision =>
       blocking ||
+      kind == 'manual_reply' ||
       kind == 'approval' ||
       kind == 'question' ||
       kind == 'plan' ||
@@ -356,6 +357,218 @@ class SteerReceipt {
         messageId: j['messageId'] as String?,
         nextTurnKey: j['nextTurnKey'] as String?,
       );
+}
+
+/// 人工席位：宿主对粘贴回复的解析结果（`dryRun` 时只是预览）。
+@immutable
+class ManualReply {
+  const ManualReply({
+    required this.turnKey,
+    required this.body,
+    this.to = const [],
+    this.note = '',
+    this.unknown = const [],
+    this.source,
+    this.deliver = false,
+    this.reason,
+    this.suggested = const [],
+    this.accepted = false,
+    this.task,
+    this.report,
+    this.debate,
+    this.problems = const [],
+    this.applied = const [],
+  });
+
+  final String turnKey;
+
+  /// 去掉结构化块之后、将发布到圆桌的正文（讨论块已换成易读文字）。
+  final String body;
+
+  /// 回复要求交给的成员 ID（已解析，不含用户和本席位）。
+  final List<String> to;
+  final String note;
+
+  /// 回复里写了、但不在本桌的名字。
+  final List<String> unknown;
+
+  /// block / line / override；没有交付要求时为空。
+  final String? source;
+
+  /// 宿主是否会在发布后交付。
+  final bool deliver;
+
+  /// 不交付的原因，例如接力任务由宿主按顺序交接。
+  final String? reason;
+
+  /// 正文里 @ 到、但没有写成交付要求的成员，仅作提示。
+  final List<String> suggested;
+  final bool accepted;
+
+  /// 指挥者派的任务（这一轮的结果会作为任务报告交给指挥者）；普通回合为空。
+  final ManualTask? task;
+  final ManualReport? report;
+
+  /// 讨论回合解析出的立场 / 质询 / 答辩 / 裁决；普通回合为空。
+  final ManualDebate? debate;
+
+  /// 需要你注意的问题（看不懂的字段、本轮不能记录的块等）。
+  final List<String> problems;
+
+  /// 正式提交时已经记录的结构化内容。
+  final List<String> applied;
+
+  factory ManualReply.fromJson(Json j) {
+    final h = j['handoff'] is Map ? (j['handoff'] as Map).cast<String, Object?>() : const <String, Object?>{};
+    return ManualReply(
+      turnKey: j['turnKey'] as String? ?? '',
+      body: j['body'] as String? ?? '',
+      to: _strList(h['to']),
+      note: h['note'] as String? ?? '',
+      unknown: _strList(h['unknown']),
+      source: h['source'] as String?,
+      deliver: h['deliver'] as bool? ?? false,
+      reason: h['reason'] as String?,
+      suggested: _strList(j['suggested']),
+      accepted: j['accepted'] as bool? ?? false,
+      task: j['task'] is Map ? ManualTask.fromJson((j['task'] as Map).cast<String, Object?>()) : null,
+      report: j['report'] is Map ? ManualReport.fromJson((j['report'] as Map).cast<String, Object?>()) : null,
+      debate: j['debate'] is Map ? ManualDebate.fromJson((j['debate'] as Map).cast<String, Object?>()) : null,
+      problems: _strList(j['problems']),
+      applied: _strList(j['applied']),
+    );
+  }
+}
+
+@immutable
+class ManualTask {
+  const ManualTask({required this.taskId, required this.title, this.runId = '', this.runTitle = '', this.kind = '', this.access = ''});
+  final String runId;
+  final String runTitle;
+  final String taskId;
+  final String title;
+
+  /// read / implement / test / review …
+  final String kind;
+  final String access;
+
+  factory ManualTask.fromJson(Json j) => ManualTask(
+        runId: j['runId'] as String? ?? '',
+        runTitle: j['runTitle'] as String? ?? '',
+        taskId: j['taskId'] as String? ?? '',
+        title: j['title'] as String? ?? '',
+        kind: j['kind'] as String? ?? '',
+        access: j['access'] as String? ?? '',
+      );
+}
+
+/// 任务结果：done（完成）/ blocked（受阻）/ failed（失败）/ progress（只是进展）。
+enum ManualReportStatus {
+  done('完成'),
+  blocked('受阻'),
+  failed('失败'),
+  progress('进行中');
+
+  const ManualReportStatus(this.label);
+  final String label;
+
+  static ManualReportStatus parse(Object? v) =>
+      ManualReportStatus.values.where((s) => s.name == v).firstOrNull ?? ManualReportStatus.done;
+}
+
+@immutable
+class ManualReport {
+  const ManualReport({
+    this.status = ManualReportStatus.done,
+    this.summary = '',
+    this.risks = const [],
+    this.needs = const [],
+    this.approved,
+    this.failures,
+    this.total,
+    this.source = 'default',
+  });
+  final ManualReportStatus status;
+  final String summary;
+  final List<String> risks;
+  final List<String> needs;
+  final bool? approved;
+  final int? failures;
+  final int? total;
+
+  /// block（回复里写了报告块）/ override（你在界面上选的）/ default（都没写，按完成处理）。
+  final String source;
+
+  factory ManualReport.fromJson(Json j) => ManualReport(
+        status: ManualReportStatus.parse(j['status']),
+        summary: j['summary'] as String? ?? '',
+        risks: _strList(j['risks']),
+        needs: _strList(j['needs']),
+        approved: j['approved'] as bool?,
+        failures: (j['failures'] as num?)?.toInt(),
+        total: (j['total'] as num?)?.toInt(),
+        source: j['source'] as String? ?? 'default',
+      );
+}
+
+/// 讨论回合里一条结构化内容的解析结果；`ok` 为假时 `problem` 说明原因。
+@immutable
+class ManualDebateItem {
+  const ManualDebateItem({required this.kind, required this.text, this.ok = true, this.problem});
+
+  /// position / challenge / answer / verdict
+  final String kind;
+
+  /// 一行易读的摘要，例如“质询 → Sol（重要）：…”。
+  final String text;
+  final bool ok;
+  final String? problem;
+}
+
+@immutable
+class ManualDebate {
+  const ManualDebate({this.phase, this.items = const []});
+
+  /// position / challenge / rebuttal / verdict
+  final String? phase;
+  final List<ManualDebateItem> items;
+
+  String get phaseLabel => switch (phase) {
+        'position' => '立论',
+        'challenge' => '质询',
+        'rebuttal' => '答辩',
+        'verdict' => '裁决',
+        _ => '讨论',
+      };
+
+  factory ManualDebate.fromJson(Json j) {
+    Json? m(Object? v) => v is Map ? v.cast<String, Object?>() : null;
+    final items = <ManualDebateItem>[];
+    ManualDebateItem item(String kind, Json v, String text) =>
+        ManualDebateItem(kind: kind, text: text, ok: v['ok'] as bool? ?? true, problem: v['problem'] as String?);
+    const severity = {'blocking': '阻塞', 'major': '重要', 'minor': '次要'};
+    const outcome = {'concede': '让步', 'defend': '坚持', 'refine': '修正'};
+    if (m(j['position']) case final p?) {
+      final conf = (p['confidence'] as num?)?.toDouble();
+      items.add(item('position', p, '立场${conf == null ? '' : '（置信度 ${conf.toStringAsFixed(2)}）'}：${p['stance'] ?? ''}'));
+    }
+    for (final raw in j['challenges'] is List ? j['challenges'] as List : const []) {
+      final c = m(raw);
+      if (c == null) continue;
+      final sev = severity[c['severity']] ?? '重要';
+      final target = (c['target'] as String? ?? '').isEmpty ? '继续追问 ${c['issueId'] ?? ''}' : '质询 → ${c['target']}';
+      items.add(item('challenge', c, '$target（$sev）：${c['objection'] ?? ''}'));
+    }
+    for (final raw in j['answers'] is List ? j['answers'] as List : const []) {
+      final a = m(raw);
+      if (a == null) continue;
+      items.add(item('answer', a, '答辩 ${a['issueId'] ?? ''}（${outcome[a['outcome']] ?? '?'}）：${a['explanation'] ?? ''}'));
+    }
+    if (m(j['verdict']) case final v?) {
+      items.add(item('verdict', v, '裁决：${v['recommendation'] ?? ''}${v['needsUser'] == true ? '（需要你拍板）' : ''}'));
+    }
+    return ManualDebate(phase: j['phase'] as String?, items: items);
+  }
 }
 
 // ---------------------------------------------------------------------------

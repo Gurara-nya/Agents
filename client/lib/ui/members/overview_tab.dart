@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -70,6 +72,7 @@ class OverviewTab extends StatelessWidget {
 
     final m = member;
     if (m == null) return const SizedBox.shrink();
+    if (m.vendor == Vendor.manual) return _buildManualOverview(context, app, m);
     final ws = workspace;
     final s = settings;
     final session = ws != null ? ws.nativeSessionId : room?.sessions[m.id];
@@ -343,6 +346,104 @@ class OverviewTab extends StatelessWidget {
           ),
         ],
 
+        if (inRoom) ...[
+          const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: c.danger),
+              onPressed: removing ? null : onRemoveFromRoom,
+              icon: const Icon(Icons.person_remove_alt_1_outlined, size: 17),
+              label: const Text('移出本桌'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// 人工席位：没有模型、会话和工作目录，只说明用法，并在等待时直达转交面板。
+  Widget _buildManualOverview(BuildContext context, AppController app, Member m) {
+    final c = context.colors;
+    final waiting = m.status == MemberStatus.awaitingReply && m.turnKey != null;
+    final busy = m.status.isActive;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: c.cardHigh,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: waiting ? c.warning.withValues(alpha: 0.5) : c.paneBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.swap_horiz_rounded, size: 18, color: waiting ? c.warning : c.accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('人工席位', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.text)),
+                  ),
+                  Tag(
+                    waiting ? '待你转交' : m.status.label,
+                    color: waiting ? c.warning : (m.status == MemberStatus.idle ? c.success : c.accent),
+                    filled: true,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '没有模型，也不在本机执行任何操作。轮到它时，宿主把交给它的内容和前文整理成一份 Markdown；'
+                '你复制给任意外部助手，再把回复粘贴回成员卡。回复里的交付块、任务报告块和讨论块会被圆桌读取。',
+                style: TextStyle(fontSize: 12, height: 1.55, color: c.textSecondary),
+              ),
+              if (m.queued > 0) ...[
+                const SizedBox(height: 6),
+                Text('排队中：${m.queued} 条来信等待转交', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+              ],
+              if (busy) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (waiting) ...[
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            Navigator.of(context).maybePop();
+                            unawaited(app.roomController?.jumpTo(m.turnKey!));
+                          },
+                          icon: const Icon(Icons.content_paste_go_rounded, size: 16),
+                          label: const Text('去转交'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: c.danger,
+                          side: BorderSide(color: c.danger.withValues(alpha: 0.45)),
+                        ),
+                        onPressed: onCancelTurn,
+                        icon: const Icon(Icons.stop_circle_outlined, size: 16),
+                        label: const Text('取消本轮'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        SheetRow(
+          label: '权限',
+          icon: Icons.shield_outlined,
+          child: Text('只读（固定）', style: TextStyle(fontSize: 12.5, color: c.textSecondary)),
+        ),
         if (inRoom) ...[
           const SizedBox(height: 14),
           Align(

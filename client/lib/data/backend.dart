@@ -350,6 +350,21 @@ abstract interface class RoomBackend {
     String? clientMessageId,
   });
 
+  /// 人工席位：提交（或 `dryRun` 预览）用户粘贴回来的外部回复。
+  /// `handoffTo` 不为空时覆盖回复里写的交付对象；`deliver: false` 只发布、不交付。
+  /// `report` 覆盖指挥者任务的报告字段（例如 `{'status': 'blocked'}`），只对指挥者派的任务生效。
+  Future<ManualReply> submitManualReply(
+    String roomId,
+    String memberId, {
+    required String turnKey,
+    required String body,
+    bool dryRun = false,
+    bool deliver = true,
+    List<String>? handoffTo,
+    String? handoffNote,
+    Json? report,
+  });
+
   /// F16 / B22：计划先审（列表与批准/要求修改/拒绝）。
   Future<List<WorkPlan>> listPlans(String roomId);
   Future<WorkPlan> resolvePlan(

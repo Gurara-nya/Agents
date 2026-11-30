@@ -60,6 +60,9 @@ class _InviteBody extends StatefulWidget {
 
 class _InviteBodyState extends State<_InviteBody> {
   final _draft = ProfileDraftController();
+
+  /// 0 已有角色 · 1 新建角色 · 2 人工席位（宿主支持时）。
+  final _manualDraft = ProfileDraftController();
   int _mode = 0;
   String? _picked;
   bool _showArchived = false;
@@ -76,15 +79,37 @@ class _InviteBodyState extends State<_InviteBody> {
   void initState() {
     super.initState();
     _draft.addListener(_redraw);
+    _manualDraft.addListener(_redraw);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
   void dispose() {
     _draft.removeListener(_redraw);
+    _manualDraft.removeListener(_redraw);
     _draft.dispose();
+    _manualDraft.dispose();
     super.dispose();
   }
+
+  /// 人工席位预填一个不重名的名字和用途，点一下就能加入。
+  void _prepareManual() {
+    if (_manualDraft.vendor == Vendor.manual) return;
+    final taken = {for (final p in app.profiles.value) p.name};
+    var name = '外部助手';
+    for (var i = 2; taken.contains(name); i++) {
+      name = '外部助手 $i';
+    }
+    _manualDraft
+      ..setVendor(Vendor.manual)
+      ..name.text = name
+      ..description.text = '把圆桌整理好的输入交给任意外部助手，再把回复粘贴回来';
+  }
+
+  bool get _addingManual =>
+      _mode == 2 ||
+      (_mode == 1 && _draft.vendor == Vendor.manual && _draft.customVendorId == null) ||
+      (_mode == 0 && app.profiles.value.where((p) => p.id == _picked).firstOrNull?.vendor == Vendor.manual);
 
   void _redraw() {
     if (mounted) setState(() {});
@@ -111,19 +136,24 @@ class _InviteBodyState extends State<_InviteBody> {
     return [for (final p in app.profiles.value) if (!p.archived && p.id != scribeId && !inRoom.contains(p.id)) p];
   }
 
-  bool get _valid => _mode == 0 ? _picked != null : _draft.valid;
+  bool get _valid => switch (_mode) {
+        0 => _picked != null,
+        1 => _draft.valid,
+        _ => _manualDraft.valid,
+      };
 
   Future<void> _submit() async {
     if (!_valid || _busy) return;
     setState(() { _busy = true; _error = null; });
     final room = app.room;
-    final target = _pickDir && (_projectId != (room?.projectId) || _path.isNotEmpty)
+    // 人工席位不在本机执行任何操作，工作目录用不上，沿用圆桌项目根目录。
+    final target = !_addingManual && _pickDir && (_projectId != (room?.projectId) || _path.isNotEmpty)
         ? WorkspaceTarget(projectId: _projectId, relativePath: _path)
         : null;
     try {
       final m = await app.inviteMember(
         memberId: _mode == 0 ? _picked : null,
-        profile: _mode == 1 ? _draft.draft : null,
+        profile: switch (_mode) { 1 => _draft.draft, 2 => _manualDraft.draft, _ => null },
         workspace: target,
       );
       if (!mounted) return;
@@ -155,10 +185,14 @@ class _InviteBodyState extends State<_InviteBody> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 2, 20, 10),
               child: SegmentedPill<int>(
-                values: const [0, 1],
+                values: [0, 1, if (app.capabilities.membersManualSeat) 2],
                 selected: _mode,
-                label: (v) => v == 0 ? '已有角色' : '新建角色',
-                onChanged: (v) => setState(() { _mode = v; _error = null; }),
+                label: (v) => switch (v) { 0 => '已有角色', 1 => '新建角色', _ => '人工席位' },
+                onChanged: (v) => setState(() {
+                  _mode = v;
+                  _error = null;
+                  if (v == 2) _prepareManual();
+                }),
               ),
             ),
             Flexible(
@@ -171,33 +205,37 @@ class _InviteBodyState extends State<_InviteBody> {
                       duration: Motion.medium,
                       curve: Motion.emphasized,
                       alignment: Alignment.topCenter,
-                      child: _mode == 0
-                          ? _ExistingList(
-                              loading: _loading,
-                              candidates: candidates,
-                              archived: archived,
-                              picked: _picked,
-                              showArchived: _showArchived,
-                              onPick: (id) => setState(() => _picked = id),
-                              onToggleArchived: () => setState(() => _showArchived = !_showArchived),
-                              onCreate: () => setState(() => _mode = 1),
-                            )
-                          : ProfileForm(controller: _draft, creating: true),
+                      child: switch (_mode) {
+                        0 => _ExistingList(
+                            loading: _loading,
+                            candidates: candidates,
+                            archived: archived,
+                            picked: _picked,
+                            showArchived: _showArchived,
+                            onPick: (id) => setState(() => _picked = id),
+                            onToggleArchived: () => setState(() => _showArchived = !_showArchived),
+                            onCreate: () => setState(() => _mode = 1),
+                          ),
+                        1 => ProfileForm(controller: _draft, creating: true),
+                        _ => _ManualSeatForm(controller: _manualDraft),
+                      },
                     ),
-                    const SizedBox(height: 16),
-                    _FieldLabel('工作目录', trailing: _pickDir ? null : '默认为圆桌项目根目录'),
-                    AnimatedSize(
-                      duration: Motion.medium,
-                      curve: Motion.emphasized,
-                      alignment: Alignment.topCenter,
-                      child: _pickDir
-                          ? DirectoryPicker(
-                              initialProjectId: room?.projectId,
-                              initialPath: '',
-                              onChanged: (pid, path) => setState(() { _projectId = pid; _path = path; }),
-                            )
-                          : _DefaultDirRow(onChange: () => setState(() => _pickDir = true)),
-                    ),
+                    if (!_addingManual) ...[
+                      const SizedBox(height: 16),
+                      _FieldLabel('工作目录', trailing: _pickDir ? null : '默认为圆桌项目根目录'),
+                      AnimatedSize(
+                        duration: Motion.medium,
+                        curve: Motion.emphasized,
+                        alignment: Alignment.topCenter,
+                        child: _pickDir
+                            ? DirectoryPicker(
+                                initialProjectId: room?.projectId,
+                                initialPath: '',
+                                onChanged: (pid, path) => setState(() { _projectId = pid; _path = path; }),
+                              )
+                            : _DefaultDirRow(onChange: () => setState(() => _pickDir = true)),
+                      ),
+                    ],
                     if (_error != null) ...[const SizedBox(height: 12), ErrorNote(_error!)],
                   ],
                 ),
@@ -209,13 +247,64 @@ class _InviteBodyState extends State<_InviteBody> {
                 const SizedBox(width: 8),
                 FilledButton(
                   onPressed: _valid && !_busy ? _submit : null,
-                  child: _busy ? _Spinner(color: c.textTertiary) : Text(_mode == 0 ? '邀请加入' : '创建并邀请'),
+                  child: _busy
+                      ? _Spinner(color: c.textTertiary)
+                      : Text(switch (_mode) { 0 => '邀请加入', 1 => '创建并邀请', _ => '添加人工席位' }),
                 ),
               ],
             ),
           ],
         );
       },
+    );
+  }
+}
+
+/// 人工席位的精简表单：名称、用途和每轮要求；没有模型和工作目录。
+class _ManualSeatForm extends StatelessWidget {
+  const _ManualSeatForm({required this.controller});
+  final ProfileDraftController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: c.warning.withValues(alpha: c.isDark ? 0.1 : 0.07),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: c.warning.withValues(alpha: 0.35)),
+          ),
+          child: Text(
+            '人工席位没有模型。轮到它时，成员卡里会出现转交面板：复制圆桌整理好的完整 Markdown，'
+            '交给你常用的任意助手，再把回复粘贴回来。回复末尾写了交付块，宿主会接着交给对应成员；'
+            '指挥者派的只读任务和圆桌讨论也能参加。',
+            style: TextStyle(fontSize: 12, height: 1.55, color: c.textSecondary),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _TextWell(label: '名称', controller: controller.name, hint: '例如：外部助手', maxLength: 80, autofocus: true),
+        const SizedBox(height: 12),
+        _TextWell(
+          label: '职责说明',
+          controller: controller.description,
+          hint: '一句话说明它负责什么，例如：第二意见、方案评审',
+          maxLength: 500,
+          maxLines: 2,
+        ),
+        const SizedBox(height: 12),
+        _TextWell(
+          label: '每轮要求（可选）',
+          controller: controller.instructions,
+          hint: '会写进每次整理的输入，例如：先给结论，再列风险。',
+          maxLength: 8000,
+          maxLines: 4,
+          minLines: 2,
+        ),
+      ],
     );
   }
 }
@@ -385,7 +474,7 @@ class _ProfileRowState extends State<_ProfileRow> {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        '${p.shortVendorLabel} · ${p.model}',
+                        p.vendor == Vendor.manual ? p.shortVendorLabel : '${p.shortVendorLabel} · ${p.model}',
                         style: monoStyle(context, size: 10.5, color: c.textTertiary),
                       ),
                     ],
@@ -471,6 +560,7 @@ class ProfileDraftController extends ChangeNotifier {
     if (v == vendor) return;
     vendor = v;
     model.clear();
+    if (v == Vendor.manual) model.text = 'manual'; // 人工席位没有模型。
     notifyListeners();
   }
 
@@ -635,9 +725,18 @@ class _ProfileFormState extends State<ProfileForm> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SegmentedPill<Vendor>(
-                      values: Vendor.values,
+                      values: [
+                        Vendor.openai,
+                        Vendor.google,
+                        if (AppScope.of(context).capabilities.membersManualSeat || d.vendor == Vendor.manual)
+                          Vendor.manual,
+                      ],
                       selected: d.vendor,
-                      label: (v) => v == Vendor.openai ? 'Codex（OpenAI）' : 'Agy（Google）',
+                      label: (v) => switch (v) {
+                        Vendor.openai => 'Codex（OpenAI）',
+                        Vendor.google => 'Agy（Google）',
+                        Vendor.manual => '人工席位',
+                      },
                       onChanged: (v) {
                         d.setCustomVendor(null);
                         d.setVendor(v);
@@ -681,6 +780,21 @@ class _ProfileFormState extends State<ProfileForm> {
             const SizedBox(height: 12),
             Builder(
               builder: (context) {
+                if (d.vendor == Vendor.manual && d.customVendorId == null) {
+                  return Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: c.card,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: c.paneBorder),
+                    ),
+                    child: Text(
+                      '人工席位没有模型。轮到它时，宿主把交给它的内容和前文整理成一份完整的 Markdown，'
+                      '你复制给任意外部助手，再把回复粘贴回来；回复末尾写了交付块，宿主会接着交给对应成员。',
+                      style: TextStyle(fontSize: 12, height: 1.5, color: c.textSecondary),
+                    ),
+                  );
+                }
                 final customId = d.customVendorId;
                 final acp = customId == null
                     ? null

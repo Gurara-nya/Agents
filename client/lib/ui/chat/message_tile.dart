@@ -18,6 +18,7 @@ import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
 import 'debate_labels.dart';
+import 'manual_seat_panel.dart';
 import 'process_card.dart';
 import 'turn_report.dart';
 
@@ -196,6 +197,8 @@ class _AgentCardState extends State<_AgentCard> {
         const SizedBox(height: 10),
         TypingDots(color: style.solid),
       ],
+      // 人工席位：等你复制整理好的输入、粘贴外部助手的回复。
+      if (streaming) ManualSeatSlot(key: ValueKey('manual-seat:${m.id}'), room: widget.room, message: m),
       if (widget.room.turnReportOf(m) case final report?) ...[
         const SizedBox(height: 8),
         TurnReport(text: report),
@@ -347,7 +350,7 @@ class _Header extends StatelessWidget {
       runSpacing: 4,
       children: [
         Tooltip(
-          message: member == null ? app.nameOf(m.authorId) : '${member.name} · ${member.model}',
+          message: member == null ? app.nameOf(m.authorId) : '${member.name} · ${member.modelLabel}',
           child: Text(
             app.nameOf(m.authorId),
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: style.ink(c.isDark)),

@@ -19,6 +19,7 @@ class _MockRoster {
   static const _catalog = {
     Vendor.openai: ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.2-codex', 'gpt-6-luna'],
     Vendor.google: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-pro', 'gemini-4-flash'],
+    Vendor.manual: ['manual'],
   };
 
   static const _modelNames = {

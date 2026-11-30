@@ -955,6 +955,20 @@ class MockBackend implements RoomBackend {
       _steerMember(roomId, memberId, turnKey: turnKey, text: text, clientMessageId: clientMessageId);
 
   @override
+  Future<ManualReply> submitManualReply(
+    String roomId,
+    String memberId, {
+    required String turnKey,
+    required String body,
+    bool dryRun = false,
+    bool deliver = true,
+    List<String>? handoffTo,
+    String? handoffNote,
+    Json? report,
+  }) async =>
+      throw const BackendException('演示模式没有人工席位的回合，请连接宿主后使用', code: 'not_supported');
+
+  @override
   Future<List<WorkPlan>> listPlans(String roomId) => _listPlans(roomId);
 
   @override

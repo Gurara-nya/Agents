@@ -123,8 +123,12 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   bool get _supportsAgentPage => app.capabilities.membersAgentPage;
   bool get _isKnownVendor => _baseProfile?.isKnownVendor ?? app.member(id)?.value.isKnownVendor ?? true;
 
+  /// 人工席位没有模型、固定只读：只保留概况与角色两页。
+  bool get _isManual => (_baseProfile?.vendor ?? app.member(id)?.value.vendor) == Vendor.manual;
+
   List<AgentPageTab> get _visibleTabs {
     if (_isSystemSeat) return const [AgentPageTab.overview, AgentPageTab.model];
+    if (_isManual) return _inRoom ? const [AgentPageTab.overview, AgentPageTab.role] : const [AgentPageTab.role];
     if (_inRoom) return const [AgentPageTab.overview, AgentPageTab.role, AgentPageTab.model, AgentPageTab.permission];
     return const [AgentPageTab.role, AgentPageTab.model];
   }
@@ -184,7 +188,9 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       _baseSettings = settings;
       _syncDraftFromBase(profile: profile, settings: settings);
       setState(() => _loading = false);
-      if (profile.isKnownVendor) {
+      if (profile.vendor == Vendor.manual) {
+        // 人工席位没有模型目录和运行选项可读。
+      } else if (profile.isKnownVendor) {
         unawaited(_loadCatalog(profile.vendor, refresh: false));
         final optModel = inRoom ? _activeDraftSeatModel() : _draftProfileModel;
         if (optModel.isNotEmpty) unawaited(_loadOptions(profile.vendor, optModel));
