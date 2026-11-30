@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show File, Platform;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/file_links.dart';
@@ -97,6 +98,9 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   DebateOptions _debate = const DebateOptions();
   String? _mention;
   bool _hadText = false;
+
+  /// 草稿被清空（发出或删光）、换圆桌时递增，输入框据此回到自然高度。
+  int _draftEpoch = 0;
   bool _sending = false;
   bool _suppressDraftTrigger = false;
   final List<_DraftAttachment> _attachments = [];
@@ -141,6 +145,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       _runLimitActiveRunId = null;
       _attachments.clear();
       _to.clear();
+      _draftEpoch++;
       final members = _members;
       if (members.isNotEmpty) _to.add(members.first);
       if (app != null) {
@@ -353,6 +358,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     if (q != _mention || hasText != _hadText) {
       setState(() {
         _mention = q;
+        if (_hadText && !hasText) _draftEpoch++;
         _hadText = hasText;
       });
     }
@@ -868,6 +874,14 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   }
 
   String _modeHint(AppController app) {
+    final hint = _baseModeHint(app);
+    if (_mode == SendMode.orchestrate || _mode == SendMode.group) return hint;
+    // 人工席位轮到时要你转交：提前说清楚，免得以为它会自己回答。
+    final manual = [for (final id in _to) if (app.member(id)?.value.vendor == Vendor.manual) app.nameOf(id)];
+    return manual.isEmpty ? hint : '$hint；${manual.join('、')}是人工席位，轮到时由你转交';
+  }
+
+  String _baseModeHint(AppController app) {
     final names = [for (final id in _to) app.nameOf(id)];
     final targetRun = _mode == SendMode.orchestrate ? _effectiveTargetRun() : null;
     return switch (_mode) {
@@ -1429,7 +1443,9 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       );
     }
 
-    final hint = _mobile ? _modeHint(app) : '${_modeHint(app)}  ·  Enter 发送';
+    // 补全状态行常驻时由它提示 Enter 发送，占位文字只说这条消息会发给谁。
+    final footer = _AutocompleteMicroBar.visibleFor(app.autocomplete);
+    final hint = _mobile || footer ? _modeHint(app) : '${_modeHint(app)}  ·  Enter 发送';
     return GlassPanel(
       radius: Radii.panel,
       padding: const EdgeInsets.all(8),
@@ -1523,22 +1539,30 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
                 Expanded(
                   child: Focus(
                     onKeyEvent: _onKey,
-                    child: TextField(
-                      controller: _text,
-                      focusNode: _focus,
-                      minLines: 1,
-                      maxLines: 7,
-                      keyboardType: TextInputType.multiline,
-                      textInputAction: TextInputAction.newline,
-                      style: TextStyle(fontSize: 14, height: 1.5, color: c.text),
-                      cursorColor: c.accent,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        hintText: hint,
-                        hintMaxLines: 1,
-                        hintStyle: TextStyle(color: c.textTertiary, fontSize: 13.5, overflow: TextOverflow.ellipsis),
-                        contentPadding: const EdgeInsets.fromLTRB(0, 9, 0, 6),
+                    // 行内灰字可能多占一行、组字时又会隐藏：起草期间高度只增不减，发出或清空后才回落。
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: _focus.requestFocus,
+                      child: _StickyHeight(
+                        resetKey: _draftEpoch,
+                        child: TextField(
+                          controller: _text,
+                          focusNode: _focus,
+                          minLines: 1,
+                          maxLines: 7,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          style: TextStyle(fontSize: 14, height: 1.5, color: c.text),
+                          cursorColor: c.accent,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            border: InputBorder.none,
+                            hintText: hint,
+                            hintMaxLines: 1,
+                            hintStyle: TextStyle(color: c.textTertiary, fontSize: 13.5, overflow: TextOverflow.ellipsis),
+                            contentPadding: const EdgeInsets.fromLTRB(0, 9, 0, 6),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -2400,111 +2424,151 @@ class _AutocompleteMicroBar extends StatelessWidget {
   final VoidCallback onCycleStyle;
   final VoidCallback onOpenSettings;
 
+  /// 补全开着（或刚出错）时状态行常驻；状态之间只换内容、不改高度，输入区不会随每次按键上下跳。
+  static bool visibleFor(AutocompleteController ac) => ac.enabled || ac.lastError.isNotEmpty;
+  static const double height = 22;
+
   @override
   Widget build(BuildContext context) {
+    if (!visibleFor(ac)) return const SizedBox.shrink();
     final c = context.colors;
-    final show = ac.predicting || ac.hasSuggestion || ac.lastError.isNotEmpty;
     final res = ac.current;
-
-    return AnimatedSize(
-      duration: Motion.fast,
-      curve: Motion.emphasized,
-      alignment: Alignment.topCenter,
-      child: !show
-          ? const SizedBox(width: double.infinity)
-          : Padding(
-              padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-              child: AnimatedSwitcher(
-                duration: Motion.fast,
-                child: ac.lastError.isNotEmpty
-                    ? Row(
-                        key: const ValueKey('err'),
-                        children: [
-                          Icon(Icons.error_outline_rounded, size: 13, color: c.danger),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              '补全失败：${ac.lastError}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 11, color: c.danger),
-                            ),
-                          ),
-                          Pressable(
-                            onTap: onOpenSettings,
-                            builder: (context, hi, _) => Text(
-                              '检查设置',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: hi ? c.text : c.accent,
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    : ac.hasSuggestion && res != null
-                        ? Row(
-                            key: ValueKey('ghost-${res.completion.length}-${res.style.wire}'),
-                            children: [
-                              _KbdAction(
-                                kbd: shortcuts.acceptAll.display,
-                                label: '采纳',
-                                primary: true,
-                                onTap: onAcceptAll,
-                              ),
-                              if (!compact) ...[
-                                const SizedBox(width: 8),
-                                _KbdAction(
-                                  kbd: shortcuts.acceptWord.display,
-                                  label: '逐词',
-                                  onTap: onAcceptWord,
-                                ),
-                              ],
-                              const SizedBox(width: 8),
-                              Pressable(
-                                onTap: onCycleStyle,
-                                tooltip: '点击切换补全风格（${shortcuts.cycleStyle.display}）',
-                                builder: (context, hi, _) => Tag(
-                                  ac.activeStyle.label,
-                                  color: hi ? c.text : c.accent,
-                                  filled: true,
-                                ),
-                              ),
-                              const Spacer(),
-                              if (!compact)
-                                Text(
-                                  '${res.isFallback ? '本地兜底' : res.model}${res.latencyMs > 0 ? ' · ${res.latencyMs}ms' : ''}${res.fromCache ? ' · 缓存' : ''}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: monoStyle(context, size: 10.5, color: c.textTertiary),
-                                ),
-                              const SizedBox(width: 4),
-                              IconAction(
-                                icon: Icons.close_rounded,
-                                size: 20,
-                                iconSize: 13,
-                                tooltip: '忽略建议（Esc）',
-                                onTap: onDismiss,
-                              ),
-                            ],
-                          )
-                        : Row(
-                            key: const ValueKey('loading'),
-                            children: [
-                              PulseDot(color: c.accent, size: 6),
-                              const SizedBox(width: 2),
-                              Text(
-                                '结合圆桌上下文预测后续输入…',
-                                style: TextStyle(fontSize: 11, color: c.textTertiary),
-                              ),
-                              const Spacer(),
-                              Text(ac.activeStyle.label, style: TextStyle(fontSize: 10.5, color: c.textTertiary)),
-                            ],
-                          ),
+    final state = ac.lastError.isNotEmpty
+        ? 'error'
+        : (ac.hasSuggestion && res != null ? 'ghost' : (ac.predicting ? 'loading' : 'idle'));
+    final small = TextStyle(fontSize: 11, color: c.textTertiary);
+    final Widget left = switch (state) {
+      'error' => Row(
+          children: [
+            Icon(Icons.error_outline_rounded, size: 13, color: c.danger),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                '补全失败：${ac.lastError}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: c.danger),
               ),
             ),
+          ],
+        ),
+      'ghost' => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _KbdAction(kbd: shortcuts.acceptAll.display, label: '采纳', primary: true, onTap: onAcceptAll),
+            if (!compact) ...[
+              const SizedBox(width: 8),
+              _KbdAction(kbd: shortcuts.acceptWord.display, label: '逐词', onTap: onAcceptWord),
+              const SizedBox(width: 8),
+              _KbdAction(kbd: 'Esc', label: '忽略', onTap: onDismiss),
+            ],
+          ],
+        ),
+      'loading' => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PulseDot(color: c.accent, size: 6),
+            const SizedBox(width: 4),
+            Text('正在结合圆桌上下文预测…', style: small),
+          ],
+        ),
+      _ => Text(
+          compact ? '停顿后给出补全' : 'Enter 发送 · Shift+Enter 换行 · 停顿后给出补全，${shortcuts.acceptAll.display} 采纳',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: small,
+        ),
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 5, 2, 0),
+      child: SizedBox(
+        height: height,
+        child: Row(
+          children: [
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: Motion.fast,
+                layoutBuilder: (current, previous) =>
+                    Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
+                child: KeyedSubtree(key: ValueKey(state), child: left),
+              ),
+            ),
+            if (state == 'ghost' && res != null && !compact) ...[
+              const SizedBox(width: 8),
+              Text(
+                '${res.isFallback ? '本地兜底' : res.model}${res.latencyMs > 0 ? ' · ${res.latencyMs}ms' : ''}${res.fromCache ? ' · 缓存' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: monoStyle(context, size: 10.5, color: c.textTertiary),
+              ),
+            ],
+            const SizedBox(width: 8),
+            Pressable(
+              onTap: onCycleStyle,
+              tooltip: '补全风格：${ac.activeStyle.label}（${shortcuts.cycleStyle.display} 切换）',
+              builder: (context, hi, _) => Text(
+                ac.activeStyle.label,
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: hi ? c.text : c.accent),
+              ),
+            ),
+            IconAction(
+              icon: state == 'error' ? Icons.settings_outlined : Icons.tune_rounded,
+              size: 20,
+              iconSize: 13,
+              tooltip: state == 'error' ? '检查补全设置' : '补全设置',
+              onTap: onOpenSettings,
+            ),
+          ],
+        ),
+      ),
     );
+  }
+}
+
+/// 起草期间只增不减的高度：行内灰字换行、输入法组字隐藏灰字时，输入框不再一伸一缩。
+/// [resetKey] 变化（草稿发出或清空、换圆桌）时回到自然高度。多出的空白在下方，点击仍聚焦输入框。
+class _StickyHeight extends SingleChildRenderObjectWidget {
+  const _StickyHeight({required this.resetKey, required super.child});
+  final Object resetKey;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderStickyHeight(resetKey);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderStickyHeight renderObject) {
+    renderObject.resetKey = resetKey;
+  }
+}
+
+class _RenderStickyHeight extends RenderProxyBox {
+  _RenderStickyHeight(this._resetKey);
+
+  Object _resetKey;
+  double _tallest = 0;
+
+  set resetKey(Object value) {
+    if (value == _resetKey) return;
+    _resetKey = value;
+    _tallest = 0;
+    markNeedsLayout();
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      return;
+    }
+    child.layout(constraints, parentUsesSize: true);
+    if (child.size.height > _tallest) _tallest = child.size.height;
+    size = constraints.constrain(Size(child.size.width, _tallest));
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final natural = child?.getDryLayout(constraints) ?? constraints.smallest;
+    return constraints.constrain(Size(natural.width, natural.height > _tallest ? natural.height : _tallest));
   }
 }
 

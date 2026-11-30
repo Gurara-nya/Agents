@@ -1,6 +1,7 @@
 import 'package:agents_client/app.dart';
 import 'package:agents_client/data/autocomplete_models.dart';
 import 'package:agents_client/state/app_controller.dart';
+import 'package:agents_client/ui/chat/composer.dart';
 import 'package:agents_client/ui/shell/workspace_shell.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -129,6 +130,48 @@ void main() {
 
     await tester.tap(find.byTooltip('关闭').last);
     await pumpFor(tester, const Duration(milliseconds: 400));
+
+    await app.disconnect();
+    await pumpFor(tester, const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pumpFor(tester, const Duration(milliseconds: 300));
+  });
+
+  testWidgets('输入时底部补全状态行高度固定，输入区不随预测上下跳动', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const AgentsApp(demo: true));
+    await pumpFor(tester, const Duration(seconds: 3));
+    if (find.text('稍后处理').evaluate().isNotEmpty) {
+      await tester.tap(find.text('稍后处理'));
+      await pumpFor(tester, const Duration(milliseconds: 500));
+    }
+    final composer = find.byType(Composer).first;
+    final field = find.descendant(of: composer, matching: find.byType(TextField)).first;
+    final app = AppScope.read(tester.element(find.byType(WorkspaceShell)));
+
+    // 空闲时状态行已在，并承担“Enter 发送”的提示。
+    expect(find.textContaining('Enter 发送 · Shift+Enter 换行'), findsOneWidget);
+    final idle = tester.getSize(composer).height;
+
+    final heights = <String, double>{};
+    await tester.tap(field);
+    await tester.enterText(field, '帮我');
+    await tester.pump(const Duration(milliseconds: 50));
+    heights['防抖中'] = tester.getSize(composer).height;
+    await pumpFor(tester, const Duration(milliseconds: 700));
+    expect(app.autocomplete.hasSuggestion, isTrue);
+    heights['出建议'] = tester.getSize(composer).height;
+    await tester.enterText(field, '帮我看');
+    await tester.pump(const Duration(milliseconds: 50));
+    heights['建议清空'] = tester.getSize(composer).height;
+    await pumpFor(tester, const Duration(milliseconds: 700));
+    heights['再次出建议'] = tester.getSize(composer).height;
+    for (final entry in heights.entries) {
+      expect(entry.value, idle, reason: '${entry.key}时输入区高度变了');
+    }
 
     await app.disconnect();
     await pumpFor(tester, const Duration(seconds: 1));
