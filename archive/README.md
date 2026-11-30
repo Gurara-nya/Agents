@@ -14,6 +14,7 @@
 | `REVIEW.md` | 11-27 | 宿主 0.2 与客户端数据层的架构审阅：21 条问题、目标结构和分阶段计划 | 未解决的条目已并入 `delivery-20261128/backend/PLAN.md` 的 B 项，由宿主 0.8 完成 |
 | `client/docs/BACKEND_REQUESTS.md` | 11-28 | 客户端向宿主提出的 17 项接口缺口 | 宿主 0.6 已全部交付（`server/handoff/TIMELINE_API.md`）。原位置保留了一份空清单，新的缺口继续写在那里 |
 | `agy_acp/HANDOFF_PROMPT.md` | 11-27 | 交给开发 agent、用于实现 Antigravity 接入层的开场指令 | 接入层已经实现。协议文档、抓包样例和客户端库仍在 `agy_acp/` |
+| `CLAUDE_RUNTIME_DESIGN.md` | 11-29 | 把 Claude 作为第三个运行时接入圆桌的方案草案：官方接入方式比较、Anthropic 条款转述、本机登录模式与 API 模式、权限映射、实施阶段 | 2026-11-29 出于合规顾虑决定不接入，从未实施。日后如果重新考虑，以届时的官方条款为准：官方明确推荐的方式，是每个用户使用自己的 Console API key 或云厂商凭据 |
 
 ## 交付包
 
