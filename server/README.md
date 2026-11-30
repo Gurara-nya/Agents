@@ -2,7 +2,7 @@
 
 ## 安装与部署
 
-**给普通用户发 MSI 即可。** 双击 `agents-host-0.10.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
+**给普通用户发 MSI 即可。** 双击 `agents-host-0.11.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
 
 | 日常操作 | 入口 |
 | --- | --- |
@@ -21,11 +21,11 @@
 ```powershell
 .\Install-AgentsHost.ps1 -Quiet -Port 18820 -StartAtLogon On
 # 多个 MSI 共存时，用 -Package 指定文件
-.\Install-AgentsHost.ps1 -Package '.\agents-host-0.10.0-windows-x64.msi' -Quiet -StartAtLogon Off
+.\Install-AgentsHost.ps1 -Package '.\agents-host-0.11.0-windows-x64.msi' -Quiet -StartAtLogon Off
 & "$env:LOCALAPPDATA\Programs\AgentsHost\AgentsHost.exe" start --port 18820
 ```
 
-在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-0.10.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
+在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-0.11.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
 
 后端监听本机回环地址。使用者在自己的电脑上安装、运行和配对。需要连接同一个集中宿主的团队应另行配置远程访问。
 
@@ -41,6 +41,10 @@ python server/build_backend.py --installer-only
 GitHub Actions 中手动运行 **Release Windows backend** 可下载安装产物。推送与后端版本相符的 `host-vX.Y.Z` 标签后，工作流在 Windows 上构建、验证并发布安装包。
 
 ## 版本记录
+
+0.11.0 新增人工席位（vendor `manual`，能力位 `members.manualSeat`）：没有模型的成员，轮到它时主机把交给它的内容和前文整理成 Markdown，由用户转交外部助手后粘贴回复；回复里的交付块、任务报告块和讨论块分别用于交接、向指挥者报告只读任务和记入讨论台账。等待中的席位不占并行名额，进入「待处理」，主机重启后重新等待。用法与接口见 [人工席位手册](handoff/MANUAL_SEAT.md)。
+
+0.10.0 新增圆桌讨论协议（立论 → 质询 → 答辩 → 裁决，能力位 `discussion.debate`），设计见仓库根目录的 [DISCUSSION_DESIGN.md](../DISCUSSION_DESIGN.md)；安装向导、托盘菜单和诊断提示统一说法。
 
 0.8.0 Windows 后端已加入分段流、审批规则、结构化提问、持久任务队列、看板协作、计划与审阅、分叉和隔离工作树。前端按 capabilities.features 启用各项。交付入口见 [协作接口手册](handoff/COLLABORATION.md)、[OpenAPI](handoff/openapi.json) 和 [本轮验收](handoff/IMPROVEMENT_VALIDATION.md)。
 
