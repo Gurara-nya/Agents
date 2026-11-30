@@ -131,7 +131,7 @@ class MockBackend implements RoomBackend {
     _ambient = Timer(const Duration(seconds: 24), _ambientMessage);
     return const HostInfo(
       name: '演示主机',
-      version: 'room-server 0.11.0（圆桌指挥者模拟）',
+      version: 'room-server 1.0.0（圆桌指挥者模拟）',
       runtimes: [
         'codex app-server 0.171.0-alpha.13.2',
         'agy acp 1.5.18',

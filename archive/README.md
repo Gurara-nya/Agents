@@ -35,7 +35,7 @@
 
 解压目录与同名 ZIP 内容相同。确认不再需要回滚到这些版本时，可以整个删除 `archive/dist/`。
 
-`dist/` 里只留当前发行物：宿主 0.9.0 的 MSI、SHA-256、部署脚本、便携 ZIP 和前端交接包，以及客户端 0.6.0。另有两个旧包仍被验收脚本按固定路径读取，所以留在 `dist/`：
+`dist/` 里放发布页上的最新发行物：宿主的 MSI、SHA-256 和部署脚本，客户端的 Windows 一体包和 Ubuntu 包。发布页不提供宿主便携 ZIP 和前端交接包，需要时运行 `python server/build_backend.py` 在本地生成（`windows_files_acceptance.py` 和 `windows_members_acceptance.py` 要用当前版本的便携 ZIP）。另有两个旧包仍被验收脚本按固定路径读取，所以留在 `dist/`：
 
 | 文件 | 读取它的脚本 |
 | --- | --- |

@@ -1,7 +1,7 @@
 name: agents_client
 description: "Agents · 多 AI 协同圆桌桌面客户端（Windows / macOS / Linux / Android），独立前端包，经 HTTP/WebSocket 与任意 AgentsHost 后端解耦协同。"
 publish_to: 'none'
-version: 0.8.0+10
+version: 1.0.0+11
 
 environment:
   sdk: ^3.10.0

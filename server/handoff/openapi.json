@@ -13366,7 +13366,7 @@
   "info": {
     "description": "API v1，路径均在 Windows 宿主上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
     "title": "AgentsHost Windows Local API",
-    "version": "0.11.0"
+    "version": "1.0.0"
   },
   "openapi": "3.1.0",
   "paths": {
