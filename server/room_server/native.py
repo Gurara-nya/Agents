@@ -851,4 +851,8 @@ class Agy:
 
 
 def adapter(vendor, cwd, url=None, token=None):
+    if vendor == "manual":
+        from .manual_seat import ManualSeat
+
+        return ManualSeat(cwd, url, token)
     return (Codex if vendor == "openai" else Agy)(cwd, url, token)

@@ -68,7 +68,10 @@ class TurnRunner:
         if scoped:
             from .orchestrator.member_runtime import prompt
 
-            text = prompt(orch, row, text)
+            if self.s.profiles.profile(member)["vendor"] == "manual":
+                text = self.manual_task_brief(row, text, prompt(orch, row, ""))
+            else:
+                text = prompt(orch, row, text)
         with self.s.transaction():
             transition(self.s, row["id"], "working")
         peer.question = lambda method, params: self.questions.ask(row, method, params)
@@ -101,12 +104,61 @@ class TurnRunner:
                     text=str(exc)[:1000],
                 )
         await self.finish(row, answer, seen, peer.model)
+        if handoff := getattr(peer, "handoff", None):
+            peer.handoff = None
+            self.manual_handoff(row, handoff)
         if (
             self.f.native.enabled
             and self.f.native.seat(room, member).get("nativeVisibility") == "afterFirstMessage"
         ):
             with self.s.transaction():
                 self.effects.native_pending(room)
+
+    def manual_task_brief(self, row, text, envelope):
+        """指挥者派给人工席位的任务：把派单写进可复制的 Markdown，并更新留存的上下文记录。"""
+        from .manual_seat import with_task
+        from .orchestrator.engine import spec_for
+
+        room, key = row["room"], row["reply"]
+        r, t = self.orchestrator.linked(room, key)
+        if "discussion" in t:
+            return text
+        text = with_task(text, envelope, spec_for(r, t["taskId"])["kind"])
+        record = self.s.obj("turnContext", room, key)
+        if record:
+            record.update(text=text, charCount=len(text), characters=len(text), estimatedTokens=(len(text) + 3) // 4)
+            with self.s.transaction():
+                self.s.save("turnContext", room, key, record)
+        return text
+
+    def manual_handoff(self, row, handoff):
+        """人工席位的回复里要求交付时，在正文发布后按 send_message 的同一条路径交出去。"""
+        room, member, key = row["room"], row["member"], row["reply"]
+        names = "、".join(self.s.profiles.profile(m)["name"] for m in handoff["to"])
+        try:
+            sent = self.tool_message(
+                room,
+                member,
+                {"to": handoff["to"], "body": handoff.get("note") or "请接着处理上面这条回复。", "replyTo": key},
+            )
+        except Exception as exc:  # Conflict / NotFound / ValueError all mean the host refused the handoff.
+            with self.s.transaction():
+                self.trace.step(
+                    room, key, "run", "handoff", "manual-handoff", "按回复要求交付失败", "failed", text=str(exc)[:500]
+                )
+            return None
+        with self.s.transaction():
+            self.trace.step(
+                room,
+                key,
+                "run",
+                "handoff",
+                "manual-handoff",
+                f"已按回复要求交给 {names}",
+                "done",
+                attributes={"messageId": sent["id"], "to": handoff["to"]},
+            )
+        return sent
 
     def trace_update(self, room, key, kind, data):
         if kind == "started":
@@ -183,6 +235,24 @@ class TurnRunner:
         room, mid = row["room"], row["reply"]
         if kind == "started" and self.s.obj("cancel", room, str(row["id"]), False):
             await self.f.peers[room, row["member"]][0].cancel()
+        if kind == "manual":
+            from .manual_seat import STEP
+
+            with self.s.transaction():
+                self.trace.step(
+                    room,
+                    mid,
+                    "run",
+                    "manual",
+                    STEP,
+                    "等待你把输入交给外部助手并粘贴回复",
+                    "waiting",
+                    attributes={"characters": data.get("characters")},
+                )
+                self.status(room, row["member"], "awaitingReply", "等待你粘贴外部助手的回复")
+            # 等你粘贴可能要很久：这个席位不再占用并行名额，排队的其他成员可以先开工。
+            self.kick()
+            return
         if kind == "text":
             if self.s.append_text(room, mid, data) and self.trace._row(room, mid):
                 with self.s.transaction():

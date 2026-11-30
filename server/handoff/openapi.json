@@ -3105,7 +3105,7 @@
             "type": "string"
           },
           "vendor": {
-            "pattern": "^(openai|google|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           }
         },
@@ -6561,6 +6561,453 @@
         ],
         "type": "object"
       },
+      "ManualReply": {
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "applied": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "body": {
+            "type": "string"
+          },
+          "debate": {
+            "anyOf": [
+              {
+                "properties": {
+                  "answers": {
+                    "items": {
+                      "properties": {
+                        "evidence": {
+                          "type": "string"
+                        },
+                        "explanation": {
+                          "type": "string"
+                        },
+                        "issueId": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "outcome": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "concede",
+                                "defend",
+                                "refine"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "problem": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "issueId"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "challenges": {
+                    "items": {
+                      "properties": {
+                        "claim": {
+                          "type": "string"
+                        },
+                        "evidence": {
+                          "type": "string"
+                        },
+                        "issueId": {
+                          "type": "string"
+                        },
+                        "objection": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "problem": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "severity": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "blocking",
+                                "major",
+                                "minor"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "target": {
+                          "type": "string"
+                        },
+                        "targetId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "objection"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "phase": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "position": {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "arguments": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "assumptions": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "confidence": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "ok": {
+                            "type": "boolean"
+                          },
+                          "problem": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "readyToConverge": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "stance": {
+                            "type": "string"
+                          },
+                          "wouldChangeMind": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "stance"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "verdict": {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "confidence": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "consensus": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "dissent": {
+                            "items": {
+                              "properties": {
+                                "argument": {
+                                  "type": "string"
+                                },
+                                "member": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "member",
+                                "argument"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "needsUser": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "ok": {
+                            "type": "boolean"
+                          },
+                          "openQuestions": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "problem": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "rationale": {
+                            "type": "string"
+                          },
+                          "recommendation": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "recommendation"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "phase",
+                  "challenges",
+                  "answers"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handoff": {
+            "properties": {
+              "deliver": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "block",
+                      "line",
+                      "override"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unknown": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "to",
+              "note",
+              "unknown",
+              "deliver"
+            ],
+            "type": "object"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "properties": {
+                  "approved": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "artifacts": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "failures": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "needs": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "risks": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "source": {
+                    "enum": [
+                      "block",
+                      "override",
+                      "default"
+                    ],
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "done",
+                      "blocked",
+                      "failed",
+                      "progress"
+                    ],
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  },
+                  "total": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "status",
+                  "summary",
+                  "source"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "suggested": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "properties": {
+                  "access": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  },
+                  "runTitle": {
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runId",
+                  "taskId",
+                  "title",
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "turnKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "turnKey",
+          "body",
+          "handoff",
+          "suggested",
+          "accepted"
+        ],
+        "type": "object"
+      },
       "MarkdownPreview": {
         "properties": {
           "encoding": {
@@ -6709,7 +7156,7 @@
             ]
           },
           "vendor": {
-            "pattern": "^(openai|google|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           },
           "workspace": {
@@ -6777,7 +7224,7 @@
             "type": "integer"
           },
           "vendor": {
-            "pattern": "^(openai|google|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           }
         },
@@ -6877,7 +7324,7 @@
             ]
           },
           "vendor": {
-            "pattern": "^(openai|google|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           }
         },
@@ -7430,7 +7877,7 @@
             "type": "string"
           },
           "vendor": {
-            "pattern": "^(openai|google|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           }
         },
@@ -7528,7 +7975,7 @@
             "type": "string"
           },
           "vendor": {
-            "pattern": "^(openai|google|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           }
         },
@@ -24667,6 +25114,165 @@
         "tags": [
           "rooms"
         ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/members/{memberId}/manual-reply": {
+      "post": {
+        "operationId": "submitManualReply",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "memberId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "body": {
+                    "type": "string"
+                  },
+                  "deliver": {
+                    "type": "boolean"
+                  },
+                  "dryRun": {
+                    "type": "boolean"
+                  },
+                  "handoff": {
+                    "properties": {
+                      "note": {
+                        "type": "string"
+                      },
+                      "to": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "to"
+                    ],
+                    "type": "object"
+                  },
+                  "report": {
+                    "properties": {
+                      "approved": {
+                        "type": "boolean"
+                      },
+                      "artifacts": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "failures": {
+                        "type": "integer"
+                      },
+                      "needs": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "risks": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "status": {
+                        "enum": [
+                          "done",
+                          "blocked",
+                          "failed",
+                          "progress"
+                        ],
+                        "type": "string"
+                      },
+                      "summary": {
+                        "type": "string"
+                      },
+                      "total": {
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "turnKey": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "turnKey",
+                  "body"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualReply"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "413": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "submitManualReply",
+        "tags": [
+          "rooms"
+        ],
+        "x-capability": "members.manualSeat"
       }
     },
     "/api/v1/rooms/{roomId}/members/{memberId}/merge": {

@@ -150,7 +150,9 @@ class MemberDirectory:
             or mid in ("user", "system", "all", "host", "scribe", "orchestrator")
         ):
             raise ApiError(400, "invalid_member_id", "成员 ID 应为小写字母开头的稳定标识")
-        if not (data.get("vendor") in ("openai","google") or isinstance(data.get("vendor"),str) and data["vendor"].startswith("acp:") and self.s.obj("acpProfile","",data["vendor"][4:],{}).get("enabled")) or not all(k in fields for k in ("name", "model")):
+        if data.get("vendor") == "manual":
+            fields["model"] = "manual"  # 人工席位没有模型。
+        if not (data.get("vendor") in ("openai","google","manual") or isinstance(data.get("vendor"),str) and data["vendor"].startswith("acp:") and self.s.obj("acpProfile","",data["vendor"][4:],{}).get("enabled")) or not all(k in fields for k in ("name", "model")):
             raise ApiError(400, "invalid_profile", "请指定名称、运行时和模型")
         if self.s.sql.execute("SELECT 1 FROM member_profiles WHERE id=?", (mid,)).fetchone():
             raise ApiError(409, "member_exists", "该成员 ID 已存在")

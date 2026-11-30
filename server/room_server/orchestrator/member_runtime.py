@@ -20,6 +20,10 @@ async def launch(e, row):
     plan_gate_readonly = any(v["source"] == "planGate" for v in view["permission"]["restrictions"])
     settings = dict(view["effective"])
     readonly = spec["access"] == "read-only" or r["observeOnly"]
+    if profile["vendor"] == "manual" and not readonly:
+        raise ApiError(
+            409, "manual_seat_readonly", "人工席位只能接只读任务（方案、审阅、第二意见），写文件的任务请派给模型成员"
+        )
     if readonly:
         settings.update(accessMode="read-only", approvalPolicy="never", agyMode="plan", agyTurbo=False)
         fleet.turn_policy[room, member] = "read-only"

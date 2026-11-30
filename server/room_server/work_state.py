@@ -11,7 +11,8 @@ TRANSITIONS = {
     "failed": ("working", "preparing", "queued"),
     "uncertain": ("working", "preparing"),
     "cancelled": ("queued", "preparing", "working"),
-    "queued": ("preparing",),
+    # working → queued 只用于宿主重启后让人工席位重新等待粘贴（见 Recovery.recover）。
+    "queued": ("preparing", "working"),
 }
 
 

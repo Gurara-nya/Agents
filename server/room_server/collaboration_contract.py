@@ -1,12 +1,14 @@
 """Public contract extensions shared by discovery, input validation and offline SDKs."""
 
-from .contract import ANY, NS, B, I, S, arr, enum, nullable, obj, param, ref
+from .contract import ANY, NI, NS, B, I, S, arr, enum, nullable, obj, param, ref
 from .host_insights import ATTENTION_EVENTS
+
+REPORT_STATUSES = ("done", "blocked", "failed", "progress")
 
 PLAN = enum("off", "onWrite", "always")
 ISOLATION = enum("shared", "worktree")
 PURPOSE = enum("normal", "decision_needed", "blocker", "handoff_to_user")
-VENDOR = {"type": "string", "pattern": "^(openai|google|acp:[a-z][a-z0-9_-]{0,47})$"}
+VENDOR = {"type": "string", "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$"}
 MATCH = param("If-Match", where="header", required=True)
 IDS = arr(S)
 COMMENT = obj(
@@ -332,6 +334,104 @@ def types(s):
         conflicts=IDS,
         canMerge=B,
     )
+    checked = {"ok": B, "problem": NS}
+    s["ManualReply"] = obj(
+        "turnKey body handoff suggested accepted",
+        turnKey=S,
+        body=S,
+        handoff=obj(
+            "to note unknown deliver",
+            to=IDS,
+            note=S,
+            unknown=IDS,
+            source=nullable(enum("block", "line", "override")),
+            deliver=B,
+            reason=NS,
+        ),
+        suggested=IDS,
+        task=nullable(
+            obj(
+                "runId taskId title kind",
+                runId=S,
+                runTitle=S,
+                taskId=S,
+                title=S,
+                kind=S,
+                access=S,
+            )
+        ),
+        report=nullable(
+            obj(
+                "status summary source",
+                status=enum(*REPORT_STATUSES),
+                summary=S,
+                risks=IDS,
+                needs=IDS,
+                artifacts=IDS,
+                approved={"type": ["boolean", "null"]},
+                failures=NI,
+                total=NI,
+                source=enum("block", "override", "default"),
+            )
+        ),
+        debate=nullable(
+            obj(
+                "phase challenges answers",
+                phase=NS,
+                position=nullable(
+                    obj(
+                        "stance",
+                        stance=S,
+                        arguments=IDS,
+                        assumptions=IDS,
+                        confidence={"type": ["number", "null"]},
+                        wouldChangeMind=S,
+                        readyToConverge={"type": ["boolean", "null"]},
+                        **checked,
+                    )
+                ),
+                challenges=arr(
+                    obj(
+                        "objection",
+                        target=S,
+                        targetId=NS,
+                        claim=S,
+                        objection=S,
+                        evidence=S,
+                        severity=nullable(enum("blocking", "major", "minor")),
+                        issueId=S,
+                        **checked,
+                    )
+                ),
+                answers=arr(
+                    obj(
+                        "issueId",
+                        issueId=S,
+                        outcome=nullable(enum("concede", "defend", "refine")),
+                        explanation=S,
+                        evidence=S,
+                        **checked,
+                    )
+                ),
+                verdict=nullable(
+                    obj(
+                        "recommendation",
+                        recommendation=S,
+                        rationale=S,
+                        consensus=IDS,
+                        dissent=arr(obj("member argument", member=S, argument=S)),
+                        openQuestions=IDS,
+                        confidence={"type": ["number", "null"]},
+                        needsUser={"type": ["boolean", "null"]},
+                        **checked,
+                    )
+                ),
+            )
+        ),
+        problems=IDS,
+        applied=IDS,
+        accepted=B,
+    )
     s["SteerReceipt"] = obj(
         "turnKey memberId delivered mode",
         turnKey=S,
@@ -422,6 +522,31 @@ def routes(add, paths, schemas):
         "turns.steer",
         ref("SteerReceipt"),
         obj("turnKey text", turnKey=S, text=S, clientMessageId=S),
+    )
+    route(
+        "POST",
+        m + "/manual-reply",
+        "submitManualReply",
+        "members.manualSeat",
+        ref("ManualReply"),
+        obj(
+            "turnKey body",
+            turnKey=S,
+            body=S,
+            dryRun=B,
+            deliver=B,
+            handoff=obj("to", to=IDS, note=S),
+            report=obj(
+                status=enum(*REPORT_STATUSES),
+                summary=S,
+                risks=IDS,
+                needs=IDS,
+                artifacts=IDS,
+                approved=B,
+                failures=I,
+                total=I,
+            ),
+        ),
     )
     route("GET", "attention", "listAttention", "attention", ref("Attention"), q=(param("roomId"),))
     route("POST", r + "/attention/{attentionId}/ack", "ackAttention", "attention", ANY, obj())

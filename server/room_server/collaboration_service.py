@@ -5,12 +5,13 @@ import json
 from .collaboration_fields import relative, strings, words
 from .file_store import ApiError
 from .ledger import digest
+from .manual_replies import ManualReplies
 from .models import utc_now_iso
 from .review_service import ReviewService
 from .write_receipts import checkpoint
 
 
-class Collaboration(ReviewService):
+class Collaboration(ReviewService, ManualReplies):
     def __init__(self, h):
         self.h = h
         self.s = h.s

@@ -77,6 +77,9 @@ class CollaborationAPI:
             raise ApiError(404, "room_not_found", "圆桌不存在")
         if sub[0] == "members" and len(sub) == 3:
             member = sub[1]
+            if sub[2] == "manual-reply" and verb == "POST":
+                self.h.q.participant(room, member)
+                return response(await self.collab.manual_reply(room, member, body))
             if sub[2] in ("steer", "merge"):
                 self.h.q.participant(room, member)
                 if sub[2] == "steer" and verb == "POST":

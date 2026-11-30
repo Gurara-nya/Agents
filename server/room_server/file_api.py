@@ -215,6 +215,7 @@ class FileApi:
                     "orchestrator.multiRun",
                     "members.aliases",
                     "members.agentPage",
+                    "members.manualSeat",
                     "runtimes.acpProfiles",
                     "host.automations",
                     "messages.deltaOffset",

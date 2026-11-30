@@ -253,7 +253,7 @@ class MemberApi:
             )
         if len(parts) in (4, 5) and parts[:2] == ["host", "runtimes"] and parts[3] == "models":
             vendor = parts[2]
-            if vendor not in ("openai", "google"):
+            if vendor not in ("openai", "google", "manual"):
                 raise ApiError(400, "invalid_profile", "未知运行时")
             if len(parts) == 4 and method == "GET":
                 return web.json_response(self.f.model_catalog(vendor))

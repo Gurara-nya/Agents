@@ -10,13 +10,22 @@ from .work_state import Delivery, transition
 
 
 class DeliveryQueue:
+    def busy(self):
+        """Workers holding a parallel slot. A manual seat waiting for the user's paste holds none."""
+        waiting = 0
+        for key in self.running:
+            entry = self.f.peers.get(key)
+            if entry and getattr(entry[0], "waiting", False):
+                waiting += 1
+        return len(self.running) - waiting
+
     def kick(self):
         if self.stopping or self.recovering:
             return
         for row in self.s.sql.execute("SELECT DISTINCT room,member FROM host_work WHERE state='queued'"):
             key = tuple(row)
             conductors = len(self.orchestrator.conductor.active) if getattr(self, "orchestrator", None) else 0
-            if len(self.running) + conductors >= self.settings.get()["maxParallel"]:
+            if self.busy() + conductors >= self.settings.get()["maxParallel"]:
                 break
             if key not in self.running:
                 task = self.s.obj("task", key[0], "current", {})

@@ -156,6 +156,24 @@ class Insights:
                     blocking=item["blocking"],
                     createdAt=item["createdAt"],
                 )
+            for mid in rec.member_ids:
+                entry = self.h.f.peers.get((rid, mid))
+                if not entry or not getattr(entry[0], "waiting", False):
+                    continue
+                work = self.s.sql.execute(
+                    "SELECT reply FROM host_work WHERE room=? AND member=? AND state='working' ORDER BY id DESC LIMIT 1",
+                    (rid, mid),
+                ).fetchone()
+                if work:
+                    add(
+                        "manual_reply",
+                        work["reply"],
+                        f"等你转交：{self.s.profiles.profile(mid)['name']}",
+                        1,
+                        memberId=mid,
+                        messageId=work["reply"],
+                        createdAt=getattr(entry[0], "since", None),
+                    )
             for (payload,) in self.s.sql.execute(
                 "SELECT payload FROM approvals WHERE room=? AND resolved IS NULL", (rid,)
             ):
@@ -266,6 +284,7 @@ class Insights:
                 "questions": counts["question"],
                 "blockers": counts["blocker"],
                 "decisions": counts["decision"],
+                "manualReplies": counts["manual_reply"],
             },
         }
 

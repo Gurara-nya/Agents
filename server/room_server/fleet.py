@@ -538,6 +538,14 @@ class Fleet:
             await peer.close()
 
     def model_catalog(self, vendor):
+        if vendor == "manual":
+            return {
+                "vendor": vendor,
+                "models": ["manual"],
+                "modelDetails": [{"id": "manual", "name": "人工转交", "description": "由你把输入交给外部助手"}],
+                "source": "configuredProfiles",
+                "checkedAt": None,
+            }
         if vendor.startswith("acp:"):
             p = self.profiles.get(vendor[4:])
             return {
@@ -582,7 +590,7 @@ class Fleet:
         return setup
 
     async def refresh_catalog(self, vendor):
-        if vendor.startswith("acp:"):
+        if vendor.startswith("acp:") or vendor == "manual":
             return self.model_catalog(vendor)
         async with self.catalog_locks[vendor]:
             directory = self.root / "model-catalog"
@@ -647,7 +655,7 @@ class Fleet:
 
     async def models(self, room, member):
         vendor = self.store.profiles.profile(member)["vendor"]
-        if vendor.startswith("acp:"):
+        if vendor.startswith("acp:") or vendor == "manual":
             return self.model_catalog(vendor)["models"]
         if vendor not in self.options:
             await self.refresh_catalog(vendor)

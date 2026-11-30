@@ -341,7 +341,7 @@ class NativeProjects:
             raise ApiError(409, "workspace_unavailable", "成员工作目录不可用")
         profile = self.f.store.profiles.profile(mid)
         vendor = profile["vendor"]
-        if vendor.startswith("acp:"):return self.record(room,mid,status="ready",nativeVisibility="runtimeManaged")
+        if vendor.startswith("acp:") or vendor == "manual":return self.record(room,mid,status="ready",nativeVisibility="runtimeManaged")
         if self.f.store.obj("forkNative",room,mid) and not (self.f.store.binding(room,mid) or {"native":None})["native"]:
             await self.f.ensure(room,mid)
         mapping = await self.ensure(project, vendor)

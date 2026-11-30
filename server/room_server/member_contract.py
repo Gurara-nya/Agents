@@ -4,7 +4,7 @@ from .contract import ANY, NI, NS, B, I, S, arr, enum, nullable, obj, paged, par
 
 
 def types(s):
-    vendor = enum("openai", "google")
+    vendor = enum("openai", "google", "manual")
     boolmap = {"type": "object", "additionalProperties": B}
     fields = {
         "name": {"type": "string", "minLength": 1, "maxLength": 80},

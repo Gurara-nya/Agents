@@ -41,7 +41,9 @@ def permission_presets(options):
     for key, (label, description) in PRESETS.items():
         values = preset_values(vendor, key)
         reason = None
-        if values["accessMode"] not in options.get("accessModes", ACCESS):
+        if vendor == "manual" and key != "readOnly":
+            reason = "人工席位不在本机执行任何操作"
+        elif values["accessMode"] not in options.get("accessModes", ACCESS):
             reason = "运行时不支持此访问范围"
         elif key == "handsOff" and vendor != "openai" and not options.get("supportsTurbo"):
             reason = "此运行时或模型不支持免询问模式"
@@ -154,7 +156,7 @@ class AgentSettings:
         }
         requested["model"] = model
         access = requested["accessMode"]
-        if member == "scribe":
+        if member == "scribe" or vendor == "manual":
             access = "read-only"
         elif access == "inherit":
             access = "workspace-write"
@@ -196,7 +198,7 @@ class AgentSettings:
             rules = self.s.obj("approvalRules", room, member, {}).get("rules", [])
             if any(rule["decision"] == "allow" for rule in rules):
                 preset = "autoRules"
-        if member == "scribe":
+        if member == "scribe" or vendor == "manual":
             preset = "readOnly"
         policy = self.permission_view(
             room, member, vendor, preset, requested, effective, turn, stored.get("permissionPreset")
@@ -264,6 +266,8 @@ class AgentSettings:
                 + " · "
                 + ("免询问" if effective["agyTurbo"] else "保留审批")
             )
+        elif vendor == "manual":
+            native = "人工席位：由你把输入交给外部助手，宿主只发布你粘贴回来的回复"
         else:
             native = "ACP 启动策略：" + effective["accessMode"] + " · 审批请求由宿主处理"
         restrictions = []
@@ -296,6 +300,23 @@ class AgentSettings:
         return {**options, "permissionPresets": permission_presets(options)}
 
     async def native_options(self, vendor, model, refresh=False):
+        if vendor == "manual":
+            return {
+                "vendor": vendor,
+                "model": "manual",
+                "modelName": "人工转交",
+                "reasoningEfforts": [],
+                "defaultAgyMode": None,
+                "defaultReasoningEffort": None,
+                "agyModeDetails": [],
+                "extraConfigOptions": [],
+                "accessModes": ["inherit", "read-only"],
+                "approvalPolicies": [],
+                "approvalsReviewers": [],
+                "agyModes": [],
+                "supportsTurbo": False,
+                "supportsAgentName": False,
+            }
         if vendor.startswith("acp:"):
             p = self.f.profiles.get(vendor[4:], True)
             if model not in p["models"]:

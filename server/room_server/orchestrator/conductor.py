@@ -165,7 +165,13 @@ class Conductor:
         for member in self.h.db.get_room(room).member_ids:
             profile = e.s.profiles.profile(member)
             binding = e.s.binding(room, member)
-            roster.append({**profile, "model": binding["model"] if binding else profile["model"]})
+            entry = {**profile, "model": binding["model"] if binding else profile["model"]}
+            if profile["vendor"] == "manual":
+                entry["note"] = (
+                    "人工席位：没有模型，由用户把任务转交给外部助手再粘贴回复。只能接 access=read-only 的任务"
+                    "（方案、审阅、第二意见），不能改文件、跑命令或调用工具，回复较慢；用户可能要过一段时间才粘贴。"
+                )
+            roster.append(entry)
         root_message = e.s.message(room, r["rootMessageId"])
         habits = [
             v[0]

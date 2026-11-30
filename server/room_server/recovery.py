@@ -25,6 +25,12 @@ class Recovery:
                     continue
                 self._failed(row, "uncertain", "指挥任务中断，等待核对执行证据")
                 continue
+            if self.s.profiles.profile(row["member"])["vendor"] == "manual":
+                # 人工席位没有原生回合可核对：重新排队，再次等你粘贴回复（输入按当前圆桌重新整理）。
+                with self.s.transaction():
+                    transition(self.s, row["id"], "queued")
+                    self.s.delivery(row["room"], row["source"], row["member"], "queued")
+                continue
             try:
                 existing = self.s.binding(row["room"], row["member"])
                 if existing and existing["vendor"] == "openai" and existing["native"] and row["native_turn"]:

@@ -113,7 +113,7 @@ def specification():
             "id name vendor model status",
             id=S,
             name=S,
-            vendor=enum("openai", "google"),
+            vendor=enum("openai", "google", "manual"),
             model=S,
             status=S,
             roomId=S,

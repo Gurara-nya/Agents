@@ -28,6 +28,19 @@ class Segment:
 
 
 class PromptBuilder:
+    def manual_handoff_block(self, room, row):
+        """人工席位这一轮不能按回复交付的原因；能交付时为 None。与 manual-reply 的判断一致。"""
+        orch = getattr(self, "orchestrator", None)
+        if orch and orch.linked(room, row["reply"]):
+            return "这是指挥者派的任务，结果交给指挥者，由它安排下一步"
+        if row["task"]:
+            return "本轮属于接力或讨论任务，宿主会按任务顺序交给下一位"
+        if self.s.obj("mode", room, row["source"]) == "fanout":
+            return "各自作答模式只回复用户，不能交给其他成员"
+        if self.s.obj("depth", room, row["source"], 0) >= 8:
+            return "已达到交接上限，请把结论交回给用户"
+        return None
+
     def prompt(self, row):
         room, member, key = row["room"], row["member"], row["reply"]
         src = self.s.message(room, row["source"])
@@ -36,16 +49,19 @@ class PromptBuilder:
         debating = bool(task and task.get("id") == row["task"] and task.get("protocol") == "debate")
         question = self.s.message(room, task["roundId"]) if debating else src
         profile = self.s.profiles.profile(member)
+        # 人工席位背后没有保留上下文的原生会话：每轮都带全量前文，并整理成可直接复制的 Markdown。
+        manual = profile["vendor"] == "manual"
         binding = self.s.binding(room, member)
         native = binding["native"] if binding else None
-        cursor = binding["last_seen"] if binding else 0
+        cursor = 0 if manual else binding["last_seen"] if binding else 0
         roster = [(m, self.s.profiles.profile(m)["name"]) for m in self.s.db.get_room(room).member_ids]
+        names = dict(roster)
         role = json.dumps(
             {k: profile[k] for k in ("name", "description", "instructions")}, ensure_ascii=False
         )
         signature = digest(json.dumps([native, role, roster], ensure_ascii=False))
         previous = self.s.obj("contextStamp", room, member, {})
-        budget = self.settings.get()["contextBudgetTokens"] * 4
+        budget = self.settings.get()["contextBudgetTokens"] * 4 * (4 if manual else 1)
         sections = []
         remaining = budget
 
@@ -58,25 +74,31 @@ class PromptBuilder:
             sections.append(section)
             remaining -= len(text) + len(kind) + 5
 
-        add(
-            "delivery",
-            f"[Agents delivery {row['id']} / {key}]\n"
-            + (
-                "按席位职责参与圆桌讨论。用 get_message 查原话，attachment_preview 查附件；"
-                "立场、质询、答辩与裁决用 debate_position / debate_challenge / debate_answer / debate_verdict 提交。"
-                if debating
-                else "按席位职责参与圆桌。你的最终回复就是你本轮的公开发言，宿主会发布到圆桌（接力 / 讨论时同时交给下一位）；"
-                "不要再用 send_message 重复发布同样的内容，send_message 只用于回合中途另外点名、唤醒其他成员。"
-                "用 get_message 查原话，attachment_preview 查附件，互评用 discussion_signal 提交结论。"
-            ),
-        )
+        if manual:
+            from .manual_seat import DELIVERY_NOTE
+
+            add("delivery", f"[Agents delivery {row['id']} / {key}]\n" + DELIVERY_NOTE)
+        else:
+            add(
+                "delivery",
+                f"[Agents delivery {row['id']} / {key}]\n"
+                + (
+                    "按席位职责参与圆桌讨论。用 get_message 查原话，attachment_preview 查附件；"
+                    "立场、质询、答辩与裁决用 debate_position / debate_challenge / debate_answer / debate_verdict 提交。"
+                    if debating
+                    else "按席位职责参与圆桌。你的最终回复就是你本轮的公开发言，宿主会发布到圆桌（接力 / 讨论时同时交给下一位）；"
+                    "不要再用 send_message 重复发布同样的内容，send_message 只用于回合中途另外点名、唤醒其他成员。"
+                    "用 get_message 查原话，attachment_preview 查附件，互评用 discussion_signal 提交结论。"
+                ),
+            )
         add("request", question["body"], [question["id"]], budget // 3)
         if debating:
             add("debate", self.debate_brief(room, member, task, row), [src["id"]], budget // 4)
-        if previous.get("signature") != signature:
+        if manual or previous.get("signature") != signature:
             add("roleInstructions", role, quota=budget // 8)
             add("roster", json.dumps(roster, ensure_ascii=False), quota=budget // 16)
-        add("workspace", self.f.workspace(room, member)["configuredCwd"])
+        if not manual:
+            add("workspace", self.f.workspace(room, member)["configuredCwd"])
         board = self.board.get_board(room)
         add(
             "board",
@@ -135,7 +157,7 @@ class PromptBuilder:
             add("approvedPlan", json.dumps(plan, ensure_ascii=False), quota=budget // 6)
         if review := self.s.obj("reviewContext", room, key):
             add("review", json.dumps(review, ensure_ascii=False), quota=budget // 5)
-        if self.s.obj("planRequest", room, key):
+        if self.s.obj("planRequest", room, key) and not manual:
             add("planGate", "本轮只读。使用 plan_submit 提交 steps、files 和 risks，等待设备审批。")
         if not previous and (warm := self.s.obj("forkSummary", room, member)):
             add("forkSource", warm.get("text", ""), warm.get("messageIds", []), budget // 8)
@@ -157,7 +179,10 @@ class PromptBuilder:
                 # 盲答期间被隐藏的立论不算“已读”，下一阶段仍会出现在公开消息里。
                 hidden.append(m["seq"])
                 continue
-            line = f"{m['author']} [{m['id']}] {m['body']}"
+            if manual:
+                line = f"**{names.get(m['author'], '用户' if m['author'] == 'user' else m['author'])}**：{m['body']}\n"
+            else:
+                line = f"{m['author']} [{m['id']}] {m['body']}"
             if len(line) + 1 > available:
                 break
             selected.append((m, line))
@@ -174,7 +199,12 @@ class PromptBuilder:
             ).fetchall()
             add(
                 "compressed",
-                f"公开消息序号 {omitted[0]}–{omitted[1]} 已省略，可按 ID 取原文。最近书记员简报："
+                (
+                    f"更早的 {omitted[1] - omitted[0] + 1} 条以内公开消息没有全文附上。最近的书记员简报：\n"
+                    + "\n".join(f"- {n[0]}：{' '.join(json.loads(n[1]))}" for n in notes)
+                )
+                if manual
+                else f"公开消息序号 {omitted[0]}–{omitted[1]} 已省略，可按 ID 取原文。最近书记员简报："
                 + json.dumps([n[0] + ": " + " ".join(json.loads(n[1])) for n in notes], ensure_ascii=False),
                 quota=700,
             )
@@ -184,7 +214,32 @@ class PromptBuilder:
                 "\n".join(v for _, v in reversed(selected)),
                 [r["id"] for r, _ in reversed(selected)],
             )
-        text = "\n".join("[" + seg.kind + "] " + seg.text for seg in sections)
+        if manual:
+            from .manual_seat import render
+
+            phase = None
+            if debating:
+                turn = task["debate"]["turns"].get(key)
+                phase = turn["phase"] if turn else task["debate"]["phase"]
+            text = render(
+                self.s.db.get_room(room).name,
+                {"id": member, "name": profile["name"]},
+                sections,
+                [
+                    {
+                        "id": mid,
+                        "name": name,
+                        "description": self.s.profiles.profile(mid).get("description") or "",
+                        "aliases": self.s.profiles.profile(mid).get("aliases") or [],
+                    }
+                    for mid, name in roster
+                ],
+                debating=debating,
+                phase=phase,
+                handoff=self.manual_handoff_block(room, row),
+            )
+        else:
+            text = "\n".join("[" + seg.kind + "] " + seg.text for seg in sections)
         record = {
             "roomId": room,
             "turnKey": key,

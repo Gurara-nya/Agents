@@ -73,9 +73,13 @@ class Scheduler(
         }
 
     def status(self, room, member, state, detail=None):
+        before = (self.s.obj("member", room, member) or {}).get("status")
         payload = {"status": state, "activity": detail, "unavailableReason": detail if state == "error" else None}
         self.s.save("member", room, member, payload)
         self.s.event("member.updated", room, self.member(room, member))
+        if before != state and "awaitingReply" in (before, state):
+            # 人工席位开始或结束等你转交：刷新“待你处理”。
+            self.s.event("attention.updated", room, {"roomId": room, "source": "member.updated", "memberId": member})
 
     async def close(self):
         self.stopping = True
