@@ -9,11 +9,11 @@
 | 项目 | 实测值 |
 | :--- | :--- |
 | 操作系统 | Windows 64-bit |
-| 官方二进制路径 | `C:\Users\LLG-P\AppData\Local\agy\bin\agy.exe`（已写入用户 `PATH`） |
+| 官方二进制路径 | `C:\Users\you\AppData\Local\agy\bin\agy.exe`（已写入用户 `PATH`） |
 | 二进制签名 | Google LLC 有效签名 |
 | 实测版本 | `Antigravity ACP Server 1.5.18`（ACP Protocol `v1`） |
 | 鉴权状态 | **已静默共享本机 Antigravity App 登录态**（`Google AI Ultra`，无需 API Key） |
-| Python 运行时 | Python `3.12.10`（`C:\Users\LLG-P\AppData\Local\Programs\Python\Python312\python.exe`） |
+| Python 运行时 | Python `3.12.10`（`C:\Users\you\AppData\Local\Programs\Python\Python312\python.exe`） |
 | CLI 配置目录 | `%USERPROFILE%\.gemini\antigravity-cli\settings.json` |
 | ACP 日志目录 | `%USERPROFILE%\.gemini\antigravity-cli\log\acp-*.log` |
 

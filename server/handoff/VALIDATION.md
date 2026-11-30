@@ -1,6 +1,6 @@
 # AgentsHost 0.7.0 · Windows 验收记录
 
-2026 年 11 月 28 日在 Windows x64 主机 LLG-WS 上完成。正式宿主使用原数据库 `%LOCALAPPDATA%\AgentsHost\rooms.sqlite3` 和 `127.0.0.1:18820`。
+2026 年 11 月 28 日在 Windows x64 主机 WIN-DEV 上完成。正式宿主使用原数据库 `%LOCALAPPDATA%\AgentsHost\rooms.sqlite3` 和 `127.0.0.1:18820`。
 
 | 验收项 | 实际观察 |
 |---|---|

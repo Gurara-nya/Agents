@@ -10,7 +10,7 @@
 
 ```python
 cmd = [
-    agy_binary_path,           # C:\Users\LLG-P\AppData\Local\agy\bin\agy.exe
+    agy_binary_path,           # C:\Users\you\AppData\Local\agy\bin\agy.exe
     "acp",
     "--process-per-session",   # 需要为会话传入本机 HTTP MCP 时必选！
     # 可选参数：
@@ -150,7 +150,7 @@ cmd = [
 5. `POST` `method: "notifications/roots/list_changed"`
 
 ### 坑 3：`session/list` 与 `tool_call` 的 Windows 路径格式混杂
-* `session/list` 即使传了 `cwd`，仍可能返回跨项目会话；且原生 Antigravity App 创建的会话 `cwd` 形如 `"/c%3A/Users/LLG-P/Documents/Antigravity%20Design"`，而 CLI 会话是 `"c:\\Users\\LLG-P\\Documents\\Antigravity Design"`。
+* `session/list` 即使传了 `cwd`，仍可能返回跨项目会话；且原生 Antigravity App 创建的会话 `cwd` 形如 `"/c%3A/Users/you/Documents/Antigravity%20Design"`，而 CLI 会话是 `"c:\\Users\\you\\Documents\\Antigravity Design"`。
 * `tool_call_update` 的 `locations[].path` 也可能出现 `"/C:/Users/..."` 与 `"C:\\Users\\..."` 混用。
 * **解决方案**：
   1. 群成员与会话绑定**始终按本地 SQLite 存下的显式 `sessionId`** 调用 `session/resume` / `session/load`，不要靠 `session/list` 猜；

@@ -35,7 +35,7 @@ agy_acp/
 
 ## 本机实测已确认状态（2026-11-27）
 
-* **官方二进制**：`C:\Users\LLG-P\AppData\Local\agy\bin\agy.exe`（`Antigravity ACP Server 1.5.18`，Google LLC 签名，已入用户 `PATH`）
+* **官方二进制**：`C:\Users\you\AppData\Local\agy\bin\agy.exe`（`Antigravity ACP Server 1.5.18`，Google LLC 签名，已入用户 `PATH`）
 * **登录与配额**：已静默共享本机 Antigravity App 登录态（`Google AI Ultra`，**无需额外 API Key**）
 * **全链路实测通过**：
   * ✅ `agy acp --process-per-session` 开启 `mcpCapabilities.http: true`，携带自定义 `Authorization: Bearer ...` 成功握手本地 HTTP MCP 并拉取 `tools/list`
@@ -71,7 +71,7 @@ async def main():
             print(update["content"].get("text", ""), end="", flush=True)
 
     async with AgyAcpClient(
-        cwd=r"C:\Users\LLG-P\Documents\Agents",
+        cwd=r"C:\Users\you\Documents\Agents",
         process_per_session=True,
         on_session_update=on_update,
     ) as client:

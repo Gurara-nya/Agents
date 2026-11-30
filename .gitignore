@@ -22,3 +22,13 @@ venv/
 Thumbs.db
 desktop.ini
 *.iml
+
+# Local secrets & data (never commit: API keys, host databases, logs)
+.env
+.env.*
+*.sqlite3
+*.sqlite3-*
+*.log
+*.pem
+*.key
+.claude/settings.local.json

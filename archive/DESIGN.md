@@ -62,4 +62,4 @@ Google 明确支持 ACP 编辑器在自己的面板中调用 Antigravity，登�
 
 本轮在这台 Windows 主机重新完成了两端的协议握手。Codex CLI 为 `0.171.0-alpha.13.2`，App Server 返回的模型目录包含 Astra 和 Sol。Google 二进制签名有效，签名方为 Google LLC。ACP 握手返回 `Antigravity ACP Server 1.5.18`、协议版本 1，并声明支持会话载入和恢复。
 
-交接包的能力快照记录了会话建立与关闭，模型候选中有 Carbon，默认选中 Neon，`chatResult` 为 `null`。实际模型回复、跨厂商投递和重启恢复列入上述验收。交接包也记录了 `session/list` 可能返回其他项目的会话，所以群成员始终按本地保存的明确 ID 绑定。[本机能力快照](<C:/Users/LLG-P/Documents/Antigravity Design/agy-acp-handoff/captured_capabilities.json:314>) · [会话列表的本机记录](<C:/Users/LLG-P/Documents/Antigravity Design/agy-acp-handoff/AGY_ACP_BACKEND_SPEC.md:392>)
+交接包的能力快照记录了会话建立与关闭，模型候选中有 Carbon，默认选中 Neon，`chatResult` 为 `null`。实际模型回复、跨厂商投递和重启恢复列入上述验收。交接包也记录了 `session/list` 可能返回其他项目的会话，所以群成员始终按本地保存的明确 ID 绑定。[本机能力快照](<C:/Users/you/Documents/Antigravity Design/agy-acp-handoff/captured_capabilities.json:314>) · [会话列表的本机记录](<C:/Users/you/Documents/Antigravity Design/agy-acp-handoff/AGY_ACP_BACKEND_SPEC.md:392>)

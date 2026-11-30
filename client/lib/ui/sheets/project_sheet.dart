@@ -387,7 +387,7 @@ class _ProjectSheetBodyState extends State<_ProjectSheetBody> {
                   Expanded(
                     child: _StyledField(
                       controller: _openPathCtrl,
-                      hint: r'例如：G:\Workshop\my-repo 或点击右侧选择目录',
+                      hint: r'例如：D:\Projects\my-repo 或点击右侧选择目录',
                       mono: true,
                       autofocus: widget.initialTab == ProjectSheetTab.open,
                       onChanged: (_) => setState(() => _error = null),
@@ -512,7 +512,7 @@ class _ProjectSheetBodyState extends State<_ProjectSheetBody> {
                     child: _StyledField(
                       controller: _customFullPath ? _createFullPathCtrl : _createParentCtrl,
                       hint: _customFullPath
-                          ? r'例如：G:\Workshop\my-new-project'
+                          ? r'例如：D:\Projects\my-new-project'
                           : (app.capabilities.projectsHome ?? r'主机默认项目根目录'),
                       mono: true,
                       onChanged: (_) => setState(() => _error = null),

@@ -209,7 +209,7 @@ String cleanRawFileDestination(String raw) {
       s = s.substring('localhost'.length);
     }
     if (s.startsWith('/') && s.length >= 3 && s[2] == ':') {
-      // file:///G:/Workshop/... -> G:/Workshop/...
+      // file:///D:/Projects/... -> D:/Projects/...
       s = s.substring(1);
     }
     try {

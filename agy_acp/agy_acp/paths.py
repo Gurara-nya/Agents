@@ -61,8 +61,8 @@ def normalize_workspace_path(raw_path: str) -> str:
     """Normalize `cwd` strings returned by `agy acp` `session/list`.
 
     Antigravity App (Electron) records Windows paths in URI-encoded POSIX form such as
-    `/c%3A/Users/LLG-P/Documents/Antigravity%20Design`, whereas CLI sessions store native
-    Windows paths such as `c:\\Users\\LLG-P\\Documents\\Antigravity Design`.
+    `/c%3A/Users/you/Documents/Antigravity%20Design`, whereas CLI sessions store native
+    Windows paths such as `c:\\Users\\you\\Documents\\Antigravity Design`.
 
     This helper converts both into a canonical path for reliable comparison and grouping.
     """
