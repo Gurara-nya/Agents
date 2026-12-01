@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/file_links.dart';
 import '../../core/format.dart';
 import '../../core/motion.dart';
+import '../../core/platform.dart';
 import '../../core/shared_clock.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
@@ -410,13 +411,20 @@ class _TurnDetailState extends State<TurnDetail> {
     };
 
     final flowBadges = turnFlowBadges(context, widget.room, m, p);
+    // 手机宽度：「跟随最新」「停止回复」只留图标，成员名字和状态才放得下。
+    final narrow = MediaQuery.sizeOf(context).width < 560;
     final header = Padding(
       padding: EdgeInsets.fromLTRB(20, widget.standalone ? 14 : 16, 12, 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          MemberAvatar(memberId: m.authorId, size: 40, status: statusLive ? MemberStatus.streaming : null, ring: statusLive),
-          const SizedBox(width: 12),
+          MemberAvatar(
+            memberId: m.authorId,
+            size: narrow ? 32 : 40,
+            status: statusLive ? MemberStatus.streaming : null,
+            ring: statusLive,
+          ),
+          SizedBox(width: narrow ? 10 : 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -465,10 +473,10 @@ class _TurnDetailState extends State<TurnDetail> {
             ),
           ),
           const SizedBox(width: 8),
-          _FollowTogglePill(active: _followLatest, onTap: _toggleFollow),
+          _FollowTogglePill(active: _followLatest, onTap: _toggleFollow, compact: narrow),
           if (live || statusLive) ...[
             const SizedBox(width: 6),
-            StopTurnButton(memberId: m.authorId, roomId: widget.room.roomId, turnKey: m.processRef?.turnKey),
+            StopTurnButton(memberId: m.authorId, roomId: widget.room.roomId, turnKey: m.processRef?.turnKey, compact: narrow),
           ],
           if (!widget.standalone) ...[
             const SizedBox(width: 4),
@@ -795,7 +803,9 @@ class _TurnDetailState extends State<TurnDetail> {
                     style: TextStyle(fontSize: 12.5, color: c.text),
                     decoration: InputDecoration(
                       isDense: true,
-                      hintText: '回合进行中插话给 ${app.nameOf(m.authorId)}（Ctrl+Enter 热注入）…',
+                      hintText: isPhone
+                          ? '回合进行中插话给 ${app.nameOf(m.authorId)}…'
+                          : '回合进行中插话给 ${app.nameOf(m.authorId)}（Ctrl+Enter 热注入）…',
                       hintStyle: TextStyle(fontSize: 12, color: c.textTertiary),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -1837,9 +1847,12 @@ class _TurnFileRowState extends State<_TurnFileRow> {
 
 /// 详情页顶部“跟随最新”自动滚动开关。
 class _FollowTogglePill extends StatelessWidget {
-  const _FollowTogglePill({required this.active, required this.onTap});
+  const _FollowTogglePill({required this.active, required this.onTap, this.compact = false});
   final bool active;
   final VoidCallback onTap;
+
+  /// 窄屏只显示图标（说明在长按提示里）。
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -1862,9 +1875,11 @@ class _FollowTogglePill extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.vertical_align_bottom_rounded, size: 13.5, color: fg),
-            const SizedBox(width: 4),
-            Text('跟随最新', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: fg)),
+            Icon(Icons.vertical_align_bottom_rounded, size: compact ? 16 : 13.5, color: fg),
+            if (!compact) ...[
+              const SizedBox(width: 4),
+              Text('跟随最新', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: fg)),
+            ],
           ],
         ),
       ),

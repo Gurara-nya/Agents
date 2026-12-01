@@ -175,10 +175,10 @@ class AppSettings extends ChangeNotifier {
     };
     try {
       final host = Platform.localHostname;
-      if (host.isNotEmpty) return '$host · $os';
+      if (host.isNotEmpty && host != 'localhost') return '$host · $os';
     } on Object {
       // 部分平台拿不到主机名
     }
-    return '我的 $os';
+    return defaultTargetPlatform == TargetPlatform.android ? '我的 Android 手机' : '我的 $os';
   }
 }

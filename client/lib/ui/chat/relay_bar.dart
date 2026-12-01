@@ -97,7 +97,7 @@ class _Strip extends StatelessWidget {
                 RelayStatus.awaitingUser => '$label完成 · 最后一位的回复就是结果；想继续就直接发消息，不需要了点「结束」',
                 _ => task.status.label,
               },
-        maxLines: 1,
+        maxLines: compact ? 2 : 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text),
       );

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/motion.dart';
+import '../../core/platform.dart';
 import '../../core/theme.dart';
 import '../../data/backend.dart';
 import '../../data/mock_backend.dart';
@@ -203,14 +204,17 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
           Text('连接到主机', style: context.textStyles.headlineSmall),
           const SizedBox(height: 6),
           Text(
-            '第一次连接：在主机电脑任务栏右下角找到 AgentsHost 图标，右键选择「获取配对码」，'
-            '把 6 位数字填在下面。配对过的设备以后直接点「连接」。',
+            isPhone
+                ? '主机运行在电脑上。用数据线连接时，在电脑上运行 adb reverse tcp:18820 tcp:18820，地址保持默认；'
+                    '远程时填主机的 HTTPS 地址。配对码：右键电脑任务栏的 AgentsHost 图标，选「获取配对码」。'
+                : '第一次连接：在主机电脑任务栏右下角找到 AgentsHost 图标，右键选择「获取配对码」，'
+                    '把 6 位数字填在下面。配对过的设备以后直接点「连接」。',
             style: TextStyle(fontSize: 12.5, height: 1.6, color: c.textSecondary),
           ),
           const SizedBox(height: 20),
           _Field(
             controller: _url,
-            label: '主机地址（主机就在这台电脑上时保持默认）',
+            label: isPhone ? '主机地址（数据线连接保持默认，远程填 https://）' : '主机地址（主机就在这台电脑上时保持默认）',
             hint: 'http://127.0.0.1:18820/',
             icon: Icons.link_rounded,
             enabled: !_busy,
@@ -545,11 +549,19 @@ class _ArchitectureStripState extends State<_ArchitectureStrip> with SingleTicke
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          node(Icons.download_rounded, '① 安装主机', '运行 AgentsHost'),
-          link(0),
-          node(Icons.pin_rounded, '② 获取配对码', '右键托盘图标'),
-          link(1),
-          node(Icons.forum_rounded, '③ 开始协作', '在这里连接'),
+          if (isPhone) ...[
+            node(Icons.computer_rounded, '① 电脑运行主机', '运行 AgentsHost'),
+            link(0),
+            node(Icons.cable_rounded, '② 连到电脑', '数据线或 HTTPS'),
+            link(1),
+            node(Icons.pin_rounded, '③ 填配对码', '右键托盘图标'),
+          ] else ...[
+            node(Icons.download_rounded, '① 安装主机', '运行 AgentsHost'),
+            link(0),
+            node(Icons.pin_rounded, '② 获取配对码', '右键托盘图标'),
+            link(1),
+            node(Icons.forum_rounded, '③ 开始协作', '在这里连接'),
+          ],
         ],
       ),
     );

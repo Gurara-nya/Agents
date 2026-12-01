@@ -84,12 +84,23 @@ class _SettingsBodyState extends State<_SettingsBody> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: SegmentedPill<SettingsTab>(
-            values: visibleTabs,
-            selected: activeTab,
-            label: (t) => t.label,
-            onChanged: (t) => setState(() => _tab = t),
-            height: 34,
+          child: LayoutBuilder(
+            builder: (context, cons) {
+              final pill = SegmentedPill<SettingsTab>(
+                values: visibleTabs,
+                selected: activeTab,
+                label: (t) => t.label,
+                onChanged: (t) => setState(() => _tab = t),
+                height: 34,
+              );
+              // 手机宽度放不下全部页签时，每个页签保持能读全的宽度，整条横向滑动。
+              final need = visibleTabs.length * 84.0;
+              if (cons.maxWidth >= need) return pill;
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(width: need, child: pill),
+              );
+            },
           ),
         ),
         const SizedBox(height: 10),

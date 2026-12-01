@@ -171,6 +171,12 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
       bytes = res.$1;
       filename = res.$2;
     }
+    if (Platform.isAndroid) {
+      // 系统“另存为”：用户选位置，原生侧把内容写进去；取消时返回 null。
+      final saved = await RemoteBackend.platform.invokeMethod<String>('saveBytes', {'filename': filename, 'bytes': bytes});
+      if (saved != null) messenger?.showSnackBar(SnackBar(content: Text('已保存：$saved')));
+      return;
+    }
     String? destPath;
     if (Platform.isWindows) {
       try {

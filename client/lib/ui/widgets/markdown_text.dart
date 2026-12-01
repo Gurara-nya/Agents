@@ -441,6 +441,22 @@ class _WebLinkChipState extends State<_WebLinkChip> {
           }
         },
       ));
+    } else if (Platform.isAndroid) {
+      unawaited(const MethodChannel('agents/window').invokeMethod<bool>('openUrl', {'url': safeUrl}).then(
+        (opened) {
+          if (opened == true) return;
+          Clipboard.setData(ClipboardData(text: safeUrl));
+          if (context.mounted) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('没有可用的浏览器，已复制链接：$safeUrl')));
+          }
+        },
+        onError: (Object _) {
+          Clipboard.setData(ClipboardData(text: safeUrl));
+          if (context.mounted) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已复制链接：$safeUrl')));
+          }
+        },
+      ));
     } else {
       Clipboard.setData(ClipboardData(text: safeUrl));
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已复制链接：$safeUrl')));

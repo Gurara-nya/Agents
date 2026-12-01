@@ -29,6 +29,12 @@ Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/r
 
 **Ubuntu x64**：客户端发行版里有 `.deb` 和 `.tar.gz`，安装后运行 `agents --demo` 可以先体验演示模式。主机只有 Windows 版，而且默认只接受本机连接。
 
+**Android 手机**：APK 需要自己构建（见下方「客户端」一节）。主机只监听电脑的本机地址，手机有两种连法：
+- **数据线**：手机打开 USB 调试并连上电脑，在电脑上运行 `adb reverse tcp:18820 tcp:18820`，手机里的主机地址保持默认 `http://127.0.0.1:18820`。
+- **远程**：用你自己的 HTTPS 隧道或反向代理（例如 Tailscale、Cloudflare Tunnel）把电脑上的 `127.0.0.1:18820` 发布成 HTTPS 地址，手机里填这个 `https://` 地址。如果代理转发时保留了原来的域名，主机需要设置环境变量 `AGENTS_HOST_NAMES=你的域名`。手机只接受 HTTPS，配对码和圆桌内容不会以明文经过网络。
+
+配对方法和电脑上一样：右键托盘图标「获取配对码」。手机上的设备令牌用 Android Keystore 加密保存，不随系统备份迁移。
+
 **升级**：先右键托盘图标选「停止主机」，再运行新版 MSI 或换上新的一体包。圆桌、附件和配对都会保留。脚本部署和静默安装见[主机说明](server/README.md#安装与部署)。
 
 ## 第一次使用
@@ -123,6 +129,16 @@ flutter build windows --release
 # 或自动发起一次接力演示：
 .\build\windows\x64\runner\Release\agents_client.exe --demo --autoplay
 ```
+
+Android 构建（需要 JDK 17、Android SDK 36 与 NDK 28.2，`flutter doctor` 里 Android toolchain 通过即可）：
+
+```powershell
+cd client
+flutter build apk --release
+# 产物：build\app\outputs\flutter-apk\app-release.apk
+```
+
+发布签名放在 `client/android/key.properties`（`storeFile`、`storePassword`、`keyAlias`、`keyPassword`），这个文件和签名库都不要提交；没有它时 release 包使用调试签名。
 
 Ubuntu x64 构建与打包：
 

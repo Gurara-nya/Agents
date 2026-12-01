@@ -576,19 +576,25 @@ class _ChatHeader extends StatelessWidget {
                 );
               },
             ),
-            if (app.capabilities.roomsSearch || app.isDemo) ...[
+            // 手机宽度：搜索收进「视图选项」，三个视图合成一个按钮，给圆桌名留出位置。
+            if (!compact && (app.capabilities.roomsSearch || app.isDemo)) ...[
               IconAction(
                 icon: Icons.search_rounded,
-                size: compact ? 30 : 34,
+                size: 34,
                 iconSize: 18,
                 tooltip: '搜索本圆桌（Ctrl+K）',
                 onTap: () => showRoomSearchSheet(context, room),
               ),
-              SizedBox(width: compact ? 2 : 4),
+              const SizedBox(width: 4),
             ],
-            _LayoutToggle(room: room, compact: compact, showLabel: showLabel),
+            if (compact) _LayoutMenu(room: room) else _LayoutToggle(room: room, compact: compact, showLabel: showLabel),
             SizedBox(width: compact ? 2 : 4),
-            _ViewMenu(room: room, memberIds: r.memberIds, filterInMenu: !inlineFilter),
+            _ViewMenu(
+              room: room,
+              memberIds: r.memberIds,
+              filterInMenu: !inlineFilter,
+              searchInMenu: compact && (app.capabilities.roomsSearch || app.isDemo),
+            ),
             SizedBox(width: compact ? 4 : 8),
             if (onToggleContext != null)
               _Toolbar(room: room, compact: compact, showLabel: showLabel, onToggleContext: onToggleContext!),
@@ -938,10 +944,13 @@ class _FilterAvatar extends StatelessWidget {
 
 /// 视图选项：轮次折叠、系统事件，以及顶栏放不下头像筛选条时的成员筛选。
 class _ViewMenu extends StatelessWidget {
-  const _ViewMenu({required this.room, required this.memberIds, required this.filterInMenu});
+  const _ViewMenu({required this.room, required this.memberIds, required this.filterInMenu, this.searchInMenu = false});
   final RoomController room;
   final List<String> memberIds;
   final bool filterInMenu;
+
+  /// 手机宽度：顶栏放不下搜索按钮时，搜索放在菜单第一项。
+  final bool searchInMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -952,6 +961,14 @@ class _ViewMenu extends StatelessWidget {
       builder: (context, _) => MenuAnchor(
         alignmentOffset: const Offset(-140, 6),
         menuChildren: [
+          if (searchInMenu) ...[
+            MenuItemButton(
+              leadingIcon: const Icon(Icons.search_rounded, size: 16),
+              onPressed: () => showRoomSearchSheet(context, room),
+              child: const Text('搜索本圆桌…'),
+            ),
+            const Divider(height: 9),
+          ],
           MenuItemButton(
             leadingIcon: const Icon(Icons.unfold_less_rounded, size: 16),
             onPressed: room.collapseEarlier,
@@ -1126,6 +1143,55 @@ class _FilterEmpty extends StatelessWidget {
           TextButton(onPressed: room.clearFilter, child: const Text('显示全部成员')),
         ],
       ),
+    );
+  }
+}
+
+/// 手机宽度的视图切换：一个按钮显示当前视图，点开选时间线 / 流程图 / 指挥台。
+class _LayoutMenu extends StatelessWidget {
+  const _LayoutMenu({required this.room});
+  final RoomController room;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final c = context.colors;
+    final showOrch = app.capabilities.orchestratorV1 || app.isDemo;
+    return ListenableBuilder(
+      listenable: Listenable.merge([room, app.layoutTick, app.settings]),
+      builder: (context, _) {
+        final current = app.layoutForRoom(room.roomId);
+        final pending = room.pendingOrchestratorItems;
+        (IconData, String) info(ChatLayout v) => switch (v) {
+              ChatLayout.timeline => (Icons.forum_outlined, '时间线：按时间看所有发言'),
+              ChatLayout.flow => (Icons.account_tree_outlined, '流程图：谁交给了谁、谁质疑了谁'),
+              ChatLayout.orchestrator => (Icons.hub_outlined, '指挥台：指挥者的分工与进度'),
+            };
+        final (icon, _) = info(current);
+        return MenuAnchor(
+          alignmentOffset: const Offset(-150, 6),
+          menuChildren: [
+            for (final v in [ChatLayout.timeline, ChatLayout.flow, if (showOrch) ChatLayout.orchestrator])
+              MenuItemButton(
+                leadingIcon: Icon(info(v).$1, size: 16, color: v == current ? c.accent : null),
+                trailingIcon: v == ChatLayout.orchestrator && pending > 0
+                    ? Text('$pending', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: c.warning))
+                    : (v == current ? Icon(Icons.check_rounded, size: 16, color: c.accent) : null),
+                onPressed: v == current ? null : () => app.setRoomLayout(room.roomId, v),
+                child: Text(info(v).$2),
+              ),
+          ],
+          builder: (context, controller, _) => IconAction(
+            icon: icon,
+            tooltip: '切换视图',
+            size: 34,
+            iconSize: 18,
+            color: c.text,
+            badge: current == ChatLayout.orchestrator ? 0 : pending,
+            onTap: () => controller.isOpen ? controller.close() : controller.open(),
+          ),
+        );
+      },
     );
   }
 }

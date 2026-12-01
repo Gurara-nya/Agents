@@ -5,7 +5,8 @@ import '../core/diagnostics.dart';
 
 /// 零第三方依赖的本机偏好持久化（F4）：
 /// 使用临时文件 + 原子替换写入 `%APPDATA%\Agents\prefs.json`（Windows）
-/// 或 `$XDG_CONFIG_HOME/agents/prefs.json`（Linux）/ `~/Library/Application Support/Agents/prefs.json`（macOS）。
+/// 或 `$XDG_CONFIG_HOME/agents/prefs.json`（Linux）/ `~/Library/Application Support/Agents/prefs.json`（macOS）/
+/// 应用私有目录下的 `files/agents/prefs.json`（Android）。
 class PrefsStore {
   PrefsStore({File? file, bool? enabled})
       : _file = file ?? _defaultFile(),
@@ -24,6 +25,12 @@ class PrefsStore {
         final appData = Platform.environment['APPDATA'] ?? Platform.environment['LOCALAPPDATA'];
         if (appData == null || appData.isEmpty) return null;
         return File('$appData\\Agents\\prefs.json');
+      }
+      if (Platform.isAndroid) {
+        // 应用私有目录（/data/user/<用户>/<包名>）；系统临时目录就在它下面。
+        final data = Directory.systemTemp.parent;
+        if (!data.path.contains('/data/')) return null;
+        return File('${data.path}/files/agents/prefs.json');
       }
       if (Platform.isMacOS) {
         final home = Platform.environment['HOME'];

@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/diagnostics.dart';
+import '../core/platform.dart';
 import '../core/theme.dart';
 import '../core/version.dart';
 import '../data/backend.dart';
@@ -472,7 +473,8 @@ class AppController extends ChangeNotifier {
   String get connectionKey => '${isDemo ? 'demo' : (remote?.base.toString() ?? 'none')}#$_connSeq';
   bool hasFeature(String feature) => capabilities.has(feature);
   bool get sharedWrites => capabilities.sharedWrites;
-  bool get isLocalHost => isDemo || (remote?.isLoopback ?? false);
+  // 手机永远不和主机在同一台设备上：用数据线转发时地址虽然也是 127.0.0.1，文件仍在电脑上。
+  bool get isLocalHost => isDemo || (!isPhone && (remote?.isLoopback ?? false));
 
   /// 仅当连接的是本机回环宿主（非远程/反代）时，才展示“打开文件所在位置”。
   /// 优先走宿主 `files.revealLocal` 接口；若运行中的本机 Windows 宿主尚未升级该接口，回退原生资源管理器定位。

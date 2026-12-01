@@ -5,6 +5,8 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 
+import '../core/platform.dart';
+
 import 'autocomplete_models.dart';
 import 'backend.dart';
 import 'events.dart';
@@ -43,7 +45,7 @@ class RemoteBackend implements RoomBackend {
   static const platform = MethodChannel('agents/window');
   String get _identity => base.toString();
   static Future<bool> hasSavedDevice(String baseUrl) async {
-    if(!Platform.isWindows) return false;
+    if (!hasNativeBridge) return false;
     final host=_normalize(baseUrl).toString();
     return (await platform.invokeMethod<String>('loadDeviceToken',{'host':host}))?.isNotEmpty == true;
   }
@@ -64,7 +66,9 @@ class RemoteBackend implements RoomBackend {
     if (uri == null || uri.host.isEmpty) throw const BackendException('服务地址格式不正确');
     if (!['http','https'].contains(uri.scheme) || uri.userInfo.isNotEmpty ||
         (uri.scheme == 'http' && !['127.0.0.1','localhost','::1'].contains(uri.host))) {
-      throw const BackendException('请使用本机回环地址或 HTTPS 主机');
+      throw BackendException(isPhone
+          ? '手机上请填 https:// 开头的地址；用数据线连接电脑时保持 http://127.0.0.1:18820'
+          : '请使用本机回环地址或 HTTPS 主机');
     }
     return uri;
   }
@@ -90,7 +94,7 @@ class RemoteBackend implements RoomBackend {
     if (host.protocol != 1) throw BackendException('主机协议版本 ${host.protocol} 与客户端不兼容');
 
     onStep?.call(ConnectStep.pair);
-    if (token == null && Platform.isWindows && (pairingCode?.isEmpty ?? true)) {
+    if (token == null && hasNativeBridge && (pairingCode?.isEmpty ?? true)) {
       token = await platform.invokeMethod<String>('loadDeviceToken', {'host':_identity});
     }
     if (token == null) {
@@ -108,7 +112,7 @@ class RemoteBackend implements RoomBackend {
     _bootstrap = await bootstrap();
     _cursor = (_bootstrap!['cursor'] as num).toInt();
     initialApprovals=_list(_bootstrap!['approvals']).map(ApprovalRequest.fromJson).toList();
-    if (Platform.isWindows && pairingCode?.isNotEmpty == true) {
+    if (hasNativeBridge && pairingCode?.isNotEmpty == true) {
       await platform.invokeMethod<void>('saveDeviceToken',{'host':_identity,'token':token});
     }
     return host;
@@ -166,7 +170,7 @@ class RemoteBackend implements RoomBackend {
       // 即使主机已断开，也要清理本地设备令牌。
     } finally {
       token = null;
-      if (Platform.isWindows) {
+      if (hasNativeBridge) {
         try {
           await platform.invokeMethod<void>('forgetDeviceToken', {'host': _identity});
         } on Object {
@@ -1473,7 +1477,7 @@ class RemoteBackend implements RoomBackend {
       final res = await req.close().timeout(const Duration(seconds: 90));
       final text = await res.transform(utf8.decoder).join();
       if (res.statusCode == 401) {
-        if (token != null && Platform.isWindows) await platform.invokeMethod<void>('forgetDeviceToken',{'host':_identity});
+        if (token != null && hasNativeBridge) await platform.invokeMethod<void>('forgetDeviceToken',{'host':_identity});
         throw BackendException(text.contains('配对码') ? text : '设备令牌失效，请重新配对',status:401);
       }
       if (res.statusCode >= 400) {
@@ -1507,7 +1511,7 @@ class RemoteBackend implements RoomBackend {
       final chunks = await res.fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
       final data = Uint8List.fromList(chunks);
       if (res.statusCode == 401) {
-        if (token != null && Platform.isWindows) await platform.invokeMethod<void>('forgetDeviceToken', {'host': _identity});
+        if (token != null && hasNativeBridge) await platform.invokeMethod<void>('forgetDeviceToken', {'host': _identity});
         throw const BackendException('设备令牌失效，请重新配对', status: 401);
       }
       if (res.statusCode >= 400) {

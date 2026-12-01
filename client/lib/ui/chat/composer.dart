@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/file_links.dart';
 import '../../core/format.dart';
+import '../../core/platform.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/autocomplete_models.dart';
@@ -111,7 +112,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   static const int _maxAttachments = 16;
   static const int _maxAttachmentBytes = 25 * 1024 * 1024;
 
-  bool get _mobile => Platform.isAndroid || Platform.isIOS;
+  bool get _mobile => isPhone;
   bool get _uploadingAttachments => _attachments.any((a) => a.uploading);
   List<String> get _readyAttachmentIds => [
         for (final a in _attachments)
@@ -552,7 +553,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       return;
     }
     List<String> paths = const [];
-    if (Platform.isWindows) {
+    if (hasNativeBridge) {
       try {
         final raw = await RemoteBackend.platform.invokeMethod<List<Object?>>('pickFiles');
         if (raw == null || raw.isEmpty) return;
@@ -570,7 +571,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       }
     } else {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('请使用 Windows 客户端选择本地文件，或通过剪贴板粘贴截图')),
+        const SnackBar(content: Text('当前平台还不能选择本地文件，请用 Windows 或 Android 客户端')),
       );
       return;
     }

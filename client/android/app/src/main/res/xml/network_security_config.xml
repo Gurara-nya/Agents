@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 明文 HTTP 只允许本机回环地址：手机通过 USB 转发（adb reverse）连到电脑上的主机时使用。
+     其他地址必须走 HTTPS，配对令牌和圆桌内容不会以明文经过网络。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>
