@@ -20,6 +20,7 @@ import '../context/approval_card.dart';
 import '../context/diff_view.dart';
 import '../sheets/file_preview_sheet.dart';
 import '../sheets/sheet.dart';
+import '../widgets/bounded_scroll.dart';
 import '../widgets/clamped.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
@@ -72,6 +73,13 @@ extension on _Tab {
       : ((p?.summary?.targetMemberIds.isNotEmpty ?? false) ? p!.summary!.targetMemberIds : m.to);
   // 宿主的阶段事件（system）只是触发者，不是收件人：旧版主机会把它当成“交给谁”，这里一律不显示。
   final toNames = [for (final id in toIds) if (id.isNotEmpty && id != systemId) nameOf(id)].join('、');
+  // send_message 点名成员时带的方式（交流 / 质疑 / 求助）：写“质疑 Sol 中”，而不是“交付给 Sol 中”。
+  final calling = CallIntentInfo.parse(cur?.attributes['callIntent']);
+  String handingOff() => calling != null ? calling.progress(toNames) : (toNames.isEmpty ? '交付中' : '交付给 $toNames 中');
+  String replying() {
+    if (m.callReply case final r?) return '${r.intent.answerPhrase(nameOf(r.caller))}中';
+    return toNames.isEmpty ? '回复中' : '交付给 $toNames 中';
+  }
 
   switch (m.state) {
     case MessageState.failed:
@@ -95,7 +103,7 @@ extension on _Tab {
           case 'publishing_artifact':
             return ('发布产物中', ink, true);
           case 'handing_off':
-            return (toNames.isEmpty ? '交付中' : '交付给 $toNames 中', ink, true);
+            return (handingOff(), ink, true);
           case 'running_command':
             return ('执行命令中', ink, true);
           case 'editing_files':
@@ -110,7 +118,7 @@ extension on _Tab {
           case 'thinking':
             return ('思考分析中', ink, true);
           case 'responding':
-            return (toNames.isEmpty ? '回复中' : '交付给 $toNames 中', ink, true);
+            return (replying(), ink, true);
           case 'delivered':
             return ('完成', c.success, false);
         }
@@ -122,7 +130,7 @@ extension on _Tab {
         if (tool == 'minutes_append') return ('撰写纪要中', ink, true);
         if (tool == 'board_upsert_item' || tool == 'board_set_focus') return ('更新面板中', ink, true);
         if (tool == 'artifact_publish') return ('发布产物中', ink, true);
-        if (tool == 'send_message') return (toNames.isEmpty ? '交付中' : '交付给 $toNames 中', ink, true);
+        if (tool == 'send_message') return (handingOff(), ink, true);
         if (tk == 'execute' || cur.attributes['command'] is String) return ('执行命令中', ink, true);
         if (tk == 'edit' || tk == 'delete' || tk == 'move') return ('编辑文件中', ink, true);
         if (tk == 'search') return ('检索代码中', ink, true);
@@ -130,7 +138,7 @@ extension on _Tab {
         if (cur.group == 'tools') return ('执行工具中', ink, true);
       }
       if (m.body.trim().isEmpty) return ('思考分析中', ink, true);
-      return (toNames.isEmpty ? '回复中' : '交付给 $toNames 中', ink, true);
+      return (replying(), ink, true);
   }
 }
 
@@ -152,7 +160,23 @@ List<(String label, Color tint, IconData icon)> turnFlowBadges(
       p?.summary?.sourceAuthorId ??
       p?.sourceMessage?.authorId ??
       (m.replyToId != null ? room.byId(m.replyToId!)?.value.authorId : null);
-  if (fromId != null && fromId.isNotEmpty && fromId != systemId) {
+  // 成员之间的点名往来：写“Astra 质疑了你”“收到 Sol 的回应”，而不是笼统的“收到 XX 任务”。
+  final reply = m.callReply;
+  final follow = m.callFollowUp;
+  if (reply != null) {
+    final who = app.nameOf(reply.caller);
+    out.add((
+      switch (reply.intent) {
+        CallIntent.challenge => '被 $who 质疑',
+        CallIntent.ask => '$who 来求助',
+        CallIntent.talk => '$who 来交流',
+      },
+      c.info,
+      Icons.move_to_inbox_outlined,
+    ));
+  } else if (follow != null) {
+    out.add((follow.intent.followUpPhrase(app.nameOf(follow.withMember)), c.info, Icons.move_to_inbox_outlined));
+  } else if (fromId != null && fromId.isNotEmpty && fromId != systemId) {
     out.add(('收到 ${app.nameOf(fromId)} 任务', c.info, Icons.move_to_inbox_outlined));
   }
 
@@ -160,13 +184,27 @@ List<(String label, Color tint, IconData icon)> turnFlowBadges(
       ? phase.toMemberIds
       : ((p?.summary?.targetMemberIds.isNotEmpty ?? false) ? p!.summary!.targetMemberIds : m.to);
   final toNames = [for (final id in rawTo) if (id.isNotEmpty && id != systemId) app.nameOf(id)];
-  if (toNames.isNotEmpty) {
+  if (reply != null) {
+    final who = app.nameOf(reply.caller);
+    if (live) {
+      out.add(('${reply.intent.answerPhrase(who)}中', ink, Icons.reply_rounded));
+    } else if (m.state == MessageState.done) {
+      out.add((reply.wakes ? '已交回 $who · 唤醒 TA 跟进' : '已交回 $who', c.success, Icons.done_all_rounded));
+    }
+  } else if (toNames.isNotEmpty) {
     final who = toNames.join('、');
     if (live) {
       out.add(('交付给 $who 中', ink, Icons.send_outlined));
     } else if (m.state == MessageState.done) {
       out.add(('已交付 $who', c.success, Icons.done_all_rounded));
     }
+  }
+  // 回合里点名了其他成员：每位一枚徽章。
+  for (final post in room.callPostsOf(m.id)) {
+    final call = post.value.call;
+    if (call == null) continue;
+    final names = call.targets.map(app.nameOf).join('、');
+    out.add((call.intent.phrase(names), ink, Icons.campaign_outlined));
   }
   return out;
 }
@@ -201,6 +239,9 @@ class _TurnDetailState extends State<TurnDetail> {
   final ScrollController _timelineScroll = ScrollController();
   final TextEditingController _steerCtrl = TextEditingController();
   late bool _followLatest = widget.message.value.isStreaming;
+
+  /// 用户的手指 / 鼠标正在拖动时间线：这时“跟随最新”不去抢滚动位置。
+  bool _userDragging = false;
   bool _listeningClock = false;
   bool _contextOpen = false;
   bool _loadingContext = false;
@@ -282,16 +323,49 @@ class _TurnDetailState extends State<TurnDetail> {
     if (_followLatest) _scheduleFollowScroll();
   }
 
-  void _scheduleFollowScroll({bool jump = false}) {
+  void _scheduleFollowScroll({bool jump = false, int attempt = 0}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_followLatest || !_timelineScroll.hasClients) return;
-      final max = _timelineScroll.position.maxScrollExtent;
+      if (!mounted || !_followLatest || !_timelineScroll.hasClients || _userDragging) return;
+      final pos = _timelineScroll.position;
+      final max = pos.maxScrollExtent;
       if (jump) {
-        _timelineScroll.jumpTo(max);
-      } else if ((max - _timelineScroll.offset).abs() > 2) {
+        pos.jumpTo(max);
+        // 时间线是懒加载的，总高度起初是估算值：跳过去以后再确认几次，直到真正到底。
+        if (attempt < 4) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || !_timelineScroll.hasClients) return;
+            final p = _timelineScroll.position;
+            if (p.maxScrollExtent - p.pixels > 1) _scheduleFollowScroll(jump: true, attempt: attempt + 1);
+          });
+        }
+      } else if ((max - pos.pixels).abs() > 2) {
         unawaited(_timelineScroll.animateTo(max, duration: const Duration(milliseconds: 220), curve: Curves.easeOut));
       }
     });
+  }
+
+  bool get _isLive => widget.message.value.isStreaming || (_p?.live ?? false);
+
+  /// 时间线的滚动：往回看就暂停跟随；回合还在进行时，拉回到底部又自动恢复跟随。
+  /// 只看时间线自己的滚动（depth 0），里面的代码块、差异横向滚动不算。
+  bool _onTimelineScroll(ScrollNotification n) {
+    if (n.depth != 0) return false;
+    if (n is ScrollStartNotification) {
+      if (n.dragDetails != null) _userDragging = true;
+    } else if (n is ScrollEndNotification) {
+      _userDragging = false;
+      final m = n.metrics;
+      if (!_followLatest && _isLive && m.maxScrollExtent - m.pixels < 24) {
+        setState(() => _followLatest = true);
+      }
+    } else if (_followLatest) {
+      if (n is UserScrollNotification && n.direction == ScrollDirection.forward) {
+        setState(() => _followLatest = false);
+      } else if (n is ScrollUpdateNotification && n.dragDetails != null && (n.scrollDelta ?? 0) < -4) {
+        setState(() => _followLatest = false);
+      }
+    }
+    return false;
   }
 
   void _toggleFollow() {
@@ -577,20 +651,8 @@ class _TurnDetailState extends State<TurnDetail> {
     final srcBody = localSrc?.body ?? remoteSrc?.body;
     final srcTime = localSrc?.createdAt ?? remoteSrc?.createdAt;
     final srcTruncated = remoteSrc?.truncated ?? false;
-    return NotificationListener<ScrollNotification>(
-      onNotification: (n) {
-        if (!_followLatest) return false;
-        if (n is UserScrollNotification && n.direction == ScrollDirection.forward) {
-          setState(() => _followLatest = false);
-        } else if (n is ScrollUpdateNotification && n.dragDetails != null && (n.scrollDelta ?? 0) < -4) {
-          setState(() => _followLatest = false);
-        }
-        return false;
-      },
-      child: ListView(
-        controller: _timelineScroll,
-        padding: const EdgeInsets.fromLTRB(14, 12, 18, 28),
-        children: [
+    // 懒加载：只构建、排版屏幕上看得见的条目（长回合有上百步，流式输出时每帧都要刷新）。
+    final items = <Widget>[
         _RailEntry(
           time: srcTime,
           icon: Icons.move_to_inbox_outlined,
@@ -689,8 +751,15 @@ class _TurnDetailState extends State<TurnDetail> {
             ),
           ),
         ),
-      ],
-    ),
+    ];
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onTimelineScroll,
+      child: ListView.builder(
+        controller: _timelineScroll,
+        padding: const EdgeInsets.fromLTRB(14, 12, 18, 28),
+        itemCount: items.length,
+        itemBuilder: (context, i) => items[i],
+      ),
     );
   }
 
@@ -1366,7 +1435,7 @@ class _TimelineRow extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              stepHeadline(p, s),
+                              stepHeadline(p, s, nameOf: AppScope.of(context).nameOf),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: mono
@@ -1674,10 +1743,9 @@ class _FileTouchRowState extends State<_FileTouchRow> {
           alignment: Alignment.topLeft,
           child: _open && patch.isNotEmpty
               ? Container(
-                  constraints: const BoxConstraints(maxHeight: 420),
                   margin: const EdgeInsets.fromLTRB(8, 2, 0, 10),
                   decoration: BoxDecoration(color: context.colors.codeBg, borderRadius: BorderRadius.circular(10)),
-                  child: SingleChildScrollView(child: Padding(padding: const EdgeInsets.all(4), child: DiffView(diff: patch))),
+                  child: BoundedScrollArea(maxHeight: 420, padding: const EdgeInsets.all(4), child: DiffView(diff: patch)),
                 )
               : const SizedBox(width: double.infinity),
         ),
@@ -1805,7 +1873,6 @@ class _TurnFileRowState extends State<_TurnFileRow> {
           alignment: Alignment.topLeft,
           child: _open && hasPatch
               ? Container(
-                  constraints: const BoxConstraints(maxHeight: 420),
                   margin: const EdgeInsets.fromLTRB(8, 2, 0, 10),
                   decoration: BoxDecoration(color: c.codeBg, borderRadius: BorderRadius.circular(10)),
                   child: failed && patch == null
@@ -1818,23 +1885,22 @@ class _TurnFileRowState extends State<_TurnFileRow> {
                         )
                       : patch == null || (loading && patch.text.isEmpty)
                           ? Padding(padding: const EdgeInsets.all(12), child: TypingDots(color: c.textTertiary, size: 4))
-                          : SingleChildScrollView(
-                              child: Padding(
-                                padding: const EdgeInsets.all(4),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    DiffView(diff: patch.text),
-                                    if (patch.nextOffset != null)
-                                      Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: TextButton(
-                                          onPressed: loading ? null : () => p.loadFilePatch(f, more: true),
-                                          child: Text(loading ? '正在加载更多差异…' : '继续加载差异'),
-                                        ),
+                          : BoundedScrollArea(
+                              maxHeight: 420,
+                              padding: const EdgeInsets.all(4),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  DiffView(diff: patch.text),
+                                  if (patch.nextOffset != null)
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: TextButton(
+                                        onPressed: loading ? null : () => p.loadFilePatch(f, more: true),
+                                        child: Text(loading ? '正在加载更多差异…' : '继续加载差异'),
                                       ),
-                                  ],
-                                ),
+                                    ),
+                                ],
                               ),
                             ),
                 )

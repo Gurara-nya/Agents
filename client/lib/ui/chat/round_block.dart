@@ -339,7 +339,14 @@ class _FanoutGroupState extends State<_FanoutGroup> {
     final id = widget.room.highlight.value;
     if (id == null) return;
     final m = widget.round.items.where((n) => n.value.id == id).firstOrNull?.value;
-    if (m != null && !m.isEvent && m.authorId != _selected) setState(() => _selected = m.authorId);
+    // 成员之间的交流不在标签页里，一直可见，不用切换。
+    if (m != null && !m.isEvent && _isAnswer(m) && m.authorId != _selected) setState(() => _selected = m.authorId);
+  }
+
+  /// 直接回答你这条消息的回复（放进标签页）；其余成员回复是成员之间的交流，按时间列在标签页下面。
+  bool _isAnswer(Message m) {
+    final root = widget.round.root?.value.id;
+    return m.replyToId == null || root == null || widget.room.effectiveMessageId(m.replyToId!) == root;
   }
 
   @override
@@ -352,16 +359,26 @@ class _FanoutGroupState extends State<_FanoutGroup> {
       listenable: Listenable.merge(listenables),
       builder: (context, _) {
         final rootMsg = widget.round.root?.value;
+        final answers = [
+          for (final n in widget.round.items)
+            if (!n.value.isEvent && _isAnswer(n.value)) n,
+        ];
+        final exchange = [
+          for (final n in widget.round.items)
+            if (!n.value.isEvent && !_isAnswer(n.value)) n,
+        ];
         final authors = <String>[
           ...{
             if (rootMsg != null) ...rootMsg.to.where((id) => id != userId),
-            ...widget.round.authors,
+            // 被点名来帮忙、但你没有请 TA 回答的成员只出现在下面的交流里。
+            for (final n in answers) n.value.authorId,
           },
         ];
+        if (authors.isEmpty) authors.addAll(widget.round.authors);
         final sel = _selected != null && authors.contains(_selected) ? _selected! : authors.first;
         final mine = [
-          for (final n in widget.round.items)
-            if (!n.value.isEvent && n.value.authorId == sel) n,
+          for (final n in answers)
+            if (n.value.authorId == sel) n,
         ];
         final events = [
           for (final n in widget.round.items)
@@ -394,10 +411,10 @@ class _FanoutGroupState extends State<_FanoutGroup> {
                     _FanoutTab(
                       memberId: a,
                       selected: a == sel,
-                      streaming: widget.round.items.any((n) => n.value.authorId == a && n.value.isStreaming) ||
-                          (widget.round.items.every((n) => n.value.authorId != a) &&
+                      streaming: answers.any((n) => n.value.authorId == a && n.value.isStreaming) ||
+                          (answers.every((n) => n.value.authorId != a) &&
                               (rootMsg?.deliveries[a] == DeliveryState.working || rootMsg?.deliveries[a] == DeliveryState.queued)),
-                      pending: !widget.round.items.any((n) => !n.value.isEvent && n.value.authorId == a),
+                      pending: !answers.any((n) => n.value.authorId == a),
                       onTap: () => setState(() => _selected = a),
                     ),
                 ],
@@ -437,10 +454,42 @@ class _FanoutGroupState extends State<_FanoutGroup> {
                       ],
                     ),
                   ),
+            // 成员之间的点名往来（交流 / 质疑 / 求助及其回应）按时间连着看，不拆进各人的标签页。
+            if (exchange.isNotEmpty) ...[
+              _ExchangeHeader(count: exchange.length, live: exchange.any((n) => n.value.isStreaming)),
+              for (final n in exchange) widget.build(n),
+            ],
             for (final n in events) widget.build(n),
           ],
         );
       },
+    );
+  }
+}
+
+/// 各自作答下方“成员之间的交流”分隔行。
+class _ExchangeHeader extends StatelessWidget {
+  const _ExchangeHeader({required this.count, required this.live});
+  final int count;
+  final bool live;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 12, 10, 2),
+      child: Row(
+        children: [
+          Icon(Icons.forum_outlined, size: 13, color: live ? c.accent : c.textTertiary),
+          const SizedBox(width: 6),
+          Text(
+            '成员之间的交流 · $count 条',
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: live ? c.accent : c.textTertiary),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Container(height: 1, color: c.divider)),
+        ],
+      ),
     );
   }
 }

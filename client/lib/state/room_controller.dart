@@ -115,6 +115,20 @@ class RoomController extends ChangeNotifier {
   /// 与某条回合回复折叠合并的同回合伴随消息（例如 `meta.producerTurnKey` 指向本回合的 `post_*`）。
   List<ValueNotifier<Message>> companionPostsOf(String messageId) => _companionPosts[messageId] ?? const [];
 
+  /// 回合里点名其他成员交流 / 质疑 / 求助的消息（`meta.call`）。它们也并在回合卡片里，但单独画成“点名”块，
+  /// 不并进正文、不算回合小结，收件人也不并进卡片头部。
+  List<ValueNotifier<Message>> callPostsOf(String messageId) => [
+        for (final c in _companionPosts[messageId] ?? const <ValueNotifier<Message>>[])
+          if (c.value.call != null) c,
+      ];
+
+  /// 并进正文的伴随发言（去掉点名消息）。
+  List<ValueNotifier<Message>>? _bodyCompanions(String messageId) {
+    final all = _companionPosts[messageId];
+    if (all == null || all.every((c) => c.value.call == null)) return all;
+    return [for (final c in all) if (c.value.call == null) c];
+  }
+
   static String _normText(String s) => s.trim().replaceAll(RegExp(r'\s+'), ' ');
 
   /// 回合的最终答复是不是对同回合 send_message 发言的“小结”（例如“已在圆桌回复……（post_…）”）：
@@ -135,7 +149,7 @@ class RoomController extends ChangeNotifier {
   /// 回合回复的最终展示正文：并入同回合伴随发言并去重，一个模型一轮只显示一份正文。
   /// 伴随发言是正文、最终答复只是小结时，小结改由 [turnReportOf] 单独提供。
   String effectiveBodyOf(Message m) {
-    final companions = _companionPosts[m.id];
+    final companions = _bodyCompanions(m.id);
     if (companions == null || companions.isEmpty) return m.body;
     final report = _isTurnReport(m, companions);
     final parts = <String>[];
@@ -159,7 +173,7 @@ class RoomController extends ChangeNotifier {
 
   /// 回合小结：同回合用 send_message 发了正文时，最终答复（“已发送 / 已完成……”）折叠显示在卡片底部。
   String? turnReportOf(Message m) {
-    final companions = _companionPosts[m.id];
+    final companions = _bodyCompanions(m.id);
     if (companions == null || companions.isEmpty || !_isTurnReport(m, companions)) return null;
     final own = m.body.trim();
     final norm = _normText(own);
@@ -169,7 +183,7 @@ class RoomController extends ChangeNotifier {
 
   /// 回合卡片的收件人：回合本身与同回合伴随消息的收件人合并（去掉自己；有具体对象时去掉 system）。
   List<String> effectiveRecipientsOf(Message m) {
-    final companions = _companionPosts[m.id];
+    final companions = _bodyCompanions(m.id);
     if (companions == null || companions.isEmpty) return m.to;
     final all = <String>{
       ...m.to,

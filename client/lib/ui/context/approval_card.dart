@@ -2,10 +2,12 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
+import '../../core/platform.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../members/agent_page.dart';
+import '../widgets/bounded_scroll.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/user_action_card.dart';
@@ -77,18 +79,16 @@ class _CollapsibleApprovalTextState extends State<CollapsibleApprovalText> {
           style: style,
         );
       }
-      return ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: widget.maxExpandedHeight),
-        child: SingleChildScrollView(
-          child: SelectableText.rich(
-            TextSpan(children: [
-              if (widget.prefix != null) TextSpan(text: widget.prefix, style: TextStyle(color: c.textTertiary)),
-              TextSpan(text: trimmed),
-            ]),
-            style: style,
-          ),
-        ),
+      final full = SelectableText.rich(
+        TextSpan(children: [
+          if (widget.prefix != null) TextSpan(text: widget.prefix, style: TextStyle(color: c.textTertiary)),
+          TextSpan(text: trimmed),
+        ]),
+        style: style,
       );
+      // 触屏上点了“展开”就是要看全文：直接随整页展开，不再嵌一层“展开全部”。
+      if (touchFirst) return full;
+      return BoundedScrollArea(maxHeight: widget.maxExpandedHeight, child: full);
     }
 
     return Container(

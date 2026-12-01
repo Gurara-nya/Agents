@@ -363,17 +363,49 @@ Windows 0.2.0 的连接、全机目录、会话移交、持久化与真实模型
 
 ## Android 手机版（2026-12-01）
 
-- **工程**：`client/android/`，应用 ID `io.github.gurara_nya.agents`，名称 Agents，Flutter 默认的最低 Android 7.0（API 24）、目标 API 36。启动图标是圆桌（品牌渐变的圆环、三位成员与中心的问题），含 Android 8+ 自适应图标。
+- **工程**：`client/android/`，应用 ID `io.github.gurara_nya.agents`，名称 Agents，Flutter 默认的最低 Android 7.0（API 24）、目标 API 36。启动图标是圆桌（品牌渐变的圆环、三位成员与中心的问题），含 Android 8+ 自适应图标。调试构建（`flutter run`）的应用 ID 加 `.debug` 后缀、名称为「Agents 调试版」，与正式签名的包互不覆盖，各有各的配对令牌。
 - **连接**：主机只监听电脑的回环地址，客户端对非回环地址只接受 HTTPS。手机用数据线时走 `adb reverse tcp:18820 tcp:18820` 后连 `http://127.0.0.1:18820`；远程时连用户自己配置的 HTTPS 隧道地址。`network_security_config.xml` 只允许本机回环地址走明文 HTTP。连接页在手机上换成对应的说明和三步图（电脑运行主机 → 连到电脑 → 填配对码），填了局域网 http 地址会直接说明该怎么填。
 - **原生通道**（`MainActivity.kt`，与 Windows 共用 `agents/window`）：设备令牌用 Android Keystore 的 AES-GCM 密钥加密后存进私有 SharedPreferences；网页链接交给系统浏览器；附件用系统文件选择器，复制到缓存目录（每个文件最多读 25 MB + 1 字节，超限由 Flutter 提示跳过）；保存文件走系统“另存为”。`allowBackup=false`，备份与换机迁移都排除。设置文件放在应用私有目录的 `files/agents/prefs.json`。
 - **界面**：窄屏沿用“圆桌列表 → 聊天 → 协作面板”分页与返回键。聊天顶栏把三个视图合成一个「切换视图」按钮、搜索收进「视图选项」，圆桌名完整显示；接力 / 讨论状态条在手机上最多两行；卡片详情标题行的「跟随最新」「停止回复」只留图标；插话框不再提示 Ctrl+Enter；设置页签在放不下时横向滑动。回归测试见 `test/phone_test.dart`（393×852、状态栏 / 导航条占位、Android 平台、软键盘）。
+
+## 自适应布局、折叠屏与流畅度（2026-12-01）
+
+- **断点**（`ui/shell/workspace_shell.dart`）：<720 手机页面栈；720–1180（平板、折叠屏内屏）左侧栏 + 聊天，协作面板从右侧浮出（iPad 的 Slide Over：弹簧滑入、顶部抓手、可向右拖走、点压暗处 / Esc / 返回键收起）；≥1180 三栏并排。
+- **两侧面板可收起**（macOS / iPadOS 的方式）：聊天顶栏最左是侧栏开关、右上是协作面板开关，图标仿 SF Symbols 的 sidebar.left / sidebar.right（`ui/widgets/sidebar_glyph.dart`），面板展开时栏位填充；快捷键与 VS Code 相同（Ctrl+B / Ctrl+Alt+B）。收起时外框随弹簧滑出、内容不重排；状态存进偏好（`sidebarOpen` / `inspectorOpen`，只落盘不触发全局重建）。
+- **系统栏**：所有布局都让开状态栏（通知栏）、导航条 / 三键 / 任务栏（Dock）和刘海（`core/adaptive.dart` 的 `floatingInsets`），壁纸照常铺满全屏；底部弹层（含卡片详情）也让开手势条和 Dock，软键盘弹出时按键盘高度让开。
+- **折叠屏**：读取 `MediaQuery.displayFeatures`。完全展开时按普通宽度布局；半开成书本形态（竖向折痕）或有物理铰链时按折痕分成两半——左半屏圆桌列表、右半屏聊天，协作面板在左半屏从折痕一侧滑出，内容不压在折痕上。折起 / 展开时接着显示刚才在看的圆桌（外屏在聊天页、内屏打开过协作面板都会保留）。
+- **安卓返回**：`android:enableOnBackInvokedCallback`。手机页面栈（`ui/shell/page_stack.dart`）实现预测式返回：手势进行中当前页缩到 90%、圆角、向手势一侧偏移，下面的上一页逐渐亮起；确认后从停下的位置继续滑出，取消则弹回。移动中的那一页垫一份与窗口对齐的壁纸副本（`WallpaperReplica`），盖住下层页面又看不出换了背景。浮出的协作面板同样跟随返回手势。页面上面压着弹层时手势归弹层。
+- **触屏下的内嵌滚动区**：终端输出、差异、审批长文本原来是页面里嵌的小滚动窗口，手指落在上面时整页“滚不动”（详情页滚动被锁）。`BoundedScrollArea` 在触屏上改为预览（终端看末尾几行、差异看开头）+「展开全部」，展开后随整页滚动；桌面仍可在区域内滚动，滚到头滚轮交给外层。卡片详情的时间线改为懒加载，「跟随最新」在手指拖动时不抢滚动，回合进行中拉回底部自动恢复。
+- **流畅度**：Impeller 每帧整屏重绘，任何一个循环动画都会让界面按屏幕刷新率（折叠屏 120Hz）不停重画。流场壁纸、头像光环、跳动的点、光标、微光等装饰动画改用 `core/decor_ticker.dart` 的低帧率节拍：全部对齐到约 30 帧/秒的同一拍（壁纸每两拍推进一次，约 15 帧/秒），同一拍只出一帧；滚动、拖动、页面切换照常满帧。Markdown 按（正文、颜色、字号、主题）缓存，上层重建而正文没变时直接跳过整棵子树；聊天列表的入场动画只给刚打开圆桌时的第一屏；折叠预览（`ClampedContent`）结构固定、只在需要淡出时才开离屏图层，展开动画也恢复正常。触屏设备上只压在壁纸前面的大面板（侧栏、并排的协作面板、连接卡片）不再做背景模糊（壁纸本身就是柔和渐变，观感几乎不变）；浮在内容上的玻璃照常模糊。没有用 `BackdropGroup`：同组的模糊共用一次背景截取，输入框就模糊不到它下面滚过的消息。
+- 回归测试：`test/adaptive_test.dart`（折叠屏内屏系统栏、宽屏收起侧栏与快捷键、浮出面板与返回手势、手机预测式返回、折起 / 展开接续、书本形态、触屏内嵌区域、装饰动画帧率）。
+
+## 1.2：远程选目录、系统通知与悬浮窗（2026-12-01）
+
+- **在手机上选主机的目录**：主机新增 `GET /api/v1/host/directories`（能力位 `host.directories`），只列文件夹。客户端的目录浏览器（`ui/sheets/host_folder_picker.dart`）从常用位置（主目录、桌面、文档、下载、默认项目目录）、已打开的项目和磁盘进入，面包屑逐级跳转，Git 仓库和已打开的项目有标记，可显示隐藏文件夹；同一次运行记住上次的位置。「打开项目」「新建项目放在哪里」、主机管理里的打开项目都用它；本机直连的 Windows 客户端仍用系统目录选择器。成员工作目录选择器多了「在主机上选择其他目录…」：落在已登记项目里就直接定位，否则把那个 Git 目录登记为项目（不切换当前项目）。主机太旧时提示手动输入路径。
+- **系统通知**（`state/notification_center.dart` + `core/system_bridge.dart`）：不在应用里时（安卓在后台、电脑窗口没有焦点或缩到托盘），成员请求审批、向你提问、当前圆桌的成员都忙完了会发系统通知；审批通知上直接有「允许一次 / 拒绝」；在别处处理掉的自动收回；点开回到对应圆桌并打开审批页；被点通知冷启动时等连上主机再跳转。刚连上主机的几秒里，主机推来的已有事项只记下不提醒。安卓分「需要你处理 / 成员进度 / 后台连接」三个通知渠道，Android 13+ 首次连上主机时请求一次通知权限，之后只在设置里引导（拒绝过两次直接打开系统通知设置）。Windows 用托盘通知（系统里显示为 Windows 通知），点通知恢复窗口。
+- **后台保持连接**（安卓）：应用离开前台时启动前台服务（`ConnectionService`，类型 specialUse），常驻通知里写着几位成员在工作、几项需要你处理；回到前台即停止。应用自己打开的选文件 / 另存为 / 权限对话框不算离开。
+- **悬浮窗**：成员在工作或有事等你处理时离开应用，自动缩成画中画小窗（Android 12+ 自动进入，8–11 在离开时进入），只显示进度卡片（谁在工作、在做什么、几项待处理）；原界面保持在进入前的尺寸、不绘制、动画暂停，回到全屏原样恢复。设置里可关，也可以「现在缩成悬浮窗」。安卓小窗（自由窗口）300×480 起不溢出：窄时进行中回合的过程栏不显示计时、状态文字可省略。
+- 设置「常规」新增「通知与悬浮窗」：系统通知、后台保持连接、成员工作时显示悬浮窗。回归测试：`test/system_integration_test.dart`、`test/adaptive_test.dart`（小窗）、主机 `tests/test_host_directories.py`。
+
+## 对话里成员互相点名：交流 / 质疑 / 求助（2026-12-01 · 需要主机 1.2.0，能力位 `members.calls`，协议见 [MEMBER_CALLS.md](server/handoff/MEMBER_CALLS.md)）
+
+起因：对话模式选了几位成员时只能“各自回答”，你没法让 A 去反驳 B，成员遇到拿不准的事也不能找别人帮忙。现在成员在回合里自己调用 `send_message`（带 `intent`）点名别人；你只要在消息里写明想法，例如选中 Astra 和 Sol 写“Astra 去反驳 Sol”。
+
+- **数据**（`data/call_models.dart`）：`meta.call`（发起者的点名消息）、`meta.callReply`（被点名者的回复，交回发起者，`wakes` 表示会再唤醒 TA）、`meta.callFollowUp`（发起者被回应唤醒后的跟进，结论交回给你）。`CallIntent` 统一文案：“质疑 Sol”“回应 Astra 的质疑”“收到 Sol 的回应”“质疑 Sol 中”。
+- **卡片**（`ui/chat/member_call_views.dart`）：点名消息仍并在发起者的回合卡片里（一个回合一张卡片），但单独画成点名块——方式（质疑用警示色、求助用信息色、交流用中性色）、对象、内容，以及每位被点名者的进度（排队 / 正在回应 / 已回应 · 查看，点一下跳到回应）。它不并进答案正文、不算“回合小结”，收件人也不并进卡片头部。回应、跟进卡片头部各有一枚标签；回应在宿主开始这一回合时就带上标记，回复过程中就看得到。
+- **各自作答**：直接回答你的回复仍在标签页里；成员之间的往来（回应、跟进）按时间列在标签页下方“成员之间的交流 · N 条”，不拆进各人的标签。只被点名来帮忙、你没请 TA 回答的成员不占标签。跳到某张回答卡片时自动切到对应标签。
+- **流程图**：`RoundUpstream` 新增 `call`（发起者 → 回应，标“质疑 / 求助 / 交流”）与 `callback`（回应 → 跟进，标“回应 / 答复 / 回复”）两种连线；回应还在写、宿主还没回写 meta 时按触发它的点名消息认出。卡片说明写“回应 Astra 的质疑”“质疑 Sol”等。
+- **过程与「往来」页**：工具步骤带 `callIntent` 时状态写“质疑 Sol 中 / 向 Sol 求助中”；卡片徽章写“被 Astra 质疑”“已交回 Astra · 唤醒 TA 跟进”；「往来」页的“收到”写明是质疑 / 求助 / 交流以及回复会不会唤醒对方，“决定”列出这一轮点了谁、说了什么。
+- **输入区**：主机支持时，提示语改为“Astra、Sol 各自回答，也能互相交流、质疑、求助（如“Astra 反驳 Sol”）”，单独提问写“需要时 TA 会自己找其他成员交流、质疑或求助”。
+- **人工席位**：转交面板第 ③ 步交给成员时可以选方式（交流 / 质疑 / 求助），按钮随之变为“提交并质疑 / 提交并求助”；默认按回复里交付块的 `intent:`。
+- **演示模式**：消息里写“反驳 / 质疑 / 求助 / 交流”时，成员按消息里的说法点名：“Carbon 去反驳 Astra”是 Carbon 质疑 Astra，单独问 Astra 时写“拿不准就向 Sol 求助”是 Astra 向 Sol 求助（各自作答没写名字时由第一位点名第二位），走完点名 → 回应 → 跟进三步。回归测试：`test/member_calls_test.dart`；主机 `tests/test_member_calls.py`。
 
 ## 代码结构
 
 ```
 client/
   lib/
-    core/      主题令牌、动效令牌、格式化
+    core/      主题令牌、动效令牌、格式化 · adaptive（系统栏留白、折叠屏折痕）· decor_ticker（装饰动画的低帧率节拍）
     data/      models（数据模型）· orchestrator_models（指挥编排模型）· events（事件）· backend（接口）
                mock_backend / mock_process / mock_members / mock_orchestrator（演示模拟）· remote_backend（HTTPS + WSS）
     state/     AppController（连接、选择、按圆桌记忆视图与发言方式、成员档案、工作目录、跨群审批）
@@ -382,10 +414,14 @@ client/
                members/agent_page · overview_tab · role_tab · model_tab · permission_tab · rules_section（统一成员单页）
                orchestrator/orchestrator_console · plan_card · orchestrator_sheets（指挥台、安排卡、习惯与模板）
                widgets/user_action_card（统一待办/审批/提问/裁决卡）· widgets/clamped（长回复截断）
+               shell/workspace_shell（断点、两侧面板收起、浮出面板、书本形态）· shell/page_stack（手机页面栈与预测式返回）
+               widgets/bounded_scroll（触屏下不嵌套滚动的终端 / 差异区域）· widgets/sidebar_glyph（侧栏开关图标）
                sheets/member_admin（邀请成员与目录总览）· sheets/member_sheet（Worktree 合并与路由兼容）
+               chat/member_call_views（成员互相点名的点名块与标签；数据在 data/call_models）
   docs/API.md               客户端 ↔ 主机接口契约
   docs/BACKEND_REQUESTS.md  需要后端补充的接口
   test/        冒烟测试 · 时间线测试 · 流程视图测试 · 成员与目录测试 · 0.9 指挥编排测试 · delivery_1129_test（F1/F2 全量验收）
+               phone_test（手机）· adaptive_test（系统栏、折叠屏、侧栏收起、预测式返回、触屏滚动、装饰帧率）
 ```
 
 后端和接口按“占位”处理：

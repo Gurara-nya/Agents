@@ -14,8 +14,14 @@ Future<T?> showAdaptiveSheet<T>(BuildContext context, {required WidgetBuilder bu
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.45),
+      // useSafeArea 只让开顶部的状态栏：底部的手势条、三键导航和任务栏（Dock）由这里让开；
+      // 软键盘弹出时按键盘高度让开（键盘本身已盖住导航条）。
       builder: (ctx) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(ctx).bottom + MediaQuery.paddingOf(ctx).bottom,
+          left: MediaQuery.paddingOf(ctx).left,
+          right: MediaQuery.paddingOf(ctx).right,
+        ),
         child: _Frame(compact: true, child: builder(ctx)),
       ),
     );
@@ -59,6 +65,8 @@ class _Frame extends StatelessWidget {
         child: GlassPanel(
           radius: 24,
           color: c.paneSolid,
+          // 底色不透明，背景模糊看不见却照样要算：关掉。
+          blur: false,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

@@ -10,6 +10,7 @@ import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import 'member_call_views.dart' show callIcon, callTone;
 import '../widgets/segmented_pill.dart';
 import '../widgets/user_action_card.dart';
 
@@ -76,6 +77,12 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
 
   /// 你在界面上改过的去向；为空时以回复里写的为准。
   List<String>? _handoffOverride;
+
+  /// 你在界面上改过的交付方式（交流 / 质疑 / 求助）；为空时以回复里交付块写的为准。
+  CallIntent? _intentOverride;
+
+  /// 改了方式但没改收件人时，按回复里写的收件人一起提交（宿主的覆盖参数需要收件人）。
+  List<String>? get _handoffTo => _handoffOverride ?? (_intentOverride != null ? _preview?.to : null);
   ManualReportStatus? _statusOverride;
   bool _deliver = true;
   bool _submitting = false;
@@ -193,7 +200,8 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
         turnKey: _turnKey,
         body: text,
         dryRun: true,
-        handoffTo: _handoffOverride,
+        handoffTo: _handoffTo,
+        handoffIntent: _intentOverride,
         report: _reportOverride,
       );
       if (!mounted || seq != _previewSeq) return;
@@ -222,6 +230,11 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
     _schedulePreview(immediate: true);
   }
 
+  void _setIntent(CallIntent intent) {
+    setState(() => _intentOverride = intent);
+    _schedulePreview(immediate: true);
+  }
+
   Future<void> _submit() async {
     final text = _reply.text;
     if (text.trim().isEmpty || _submitting || _cancelling) return;
@@ -238,7 +251,8 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
         turnKey: _turnKey,
         body: text,
         deliver: _deliver,
-        handoffTo: _handoffOverride,
+        handoffTo: _handoffTo,
+        handoffIntent: _intentOverride,
         report: _reportOverride,
       );
       _draftStore.remove(_turnKey);
@@ -412,8 +426,11 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
                 members: app.roomById(widget.room.roomId)?.memberIds ?? const [],
                 selected: _handoffOverride ?? p.to,
                 deliver: _deliver,
+                intent: _intentOverride ?? p.intent,
+                calls: app.capabilities.membersCalls,
                 onToggle: _toggleTarget,
                 onDeliverChanged: (v) => setState(() => _deliver = v),
+                onIntent: _setIntent,
               ),
             if (p != null && p.problems.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -469,7 +486,11 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
     if (p.debate != null) return '提交发言';
     final to = _handoffOverride ?? p.to;
     if (to.isEmpty || !_deliver || p.reason != null) return '提交回复';
-    return '提交并交付';
+    return switch (_intentOverride ?? p.intent) {
+      CallIntent.challenge => '提交并质疑',
+      CallIntent.ask => '提交并求助',
+      CallIntent.talk => '提交并交付',
+    };
   }
 }
 
@@ -508,16 +529,26 @@ class _HandoffOutcome extends StatelessWidget {
     required this.members,
     required this.selected,
     required this.deliver,
+    required this.intent,
+    required this.calls,
     required this.onToggle,
     required this.onDeliverChanged,
+    required this.onIntent,
   });
   final ManualReply preview;
   final String memberId;
   final List<String> members;
   final List<String> selected;
   final bool deliver;
+
+  /// 交付方式：交流 / 质疑 / 求助。
+  final CallIntent intent;
+
+  /// 主机支持成员互相点名（能选方式）。
+  final bool calls;
   final ValueChanged<String> onToggle;
   final ValueChanged<bool> onDeliverChanged;
+  final ValueChanged<CallIntent> onIntent;
 
   @override
   Widget build(BuildContext context) {
@@ -527,6 +558,7 @@ class _HandoffOutcome extends StatelessWidget {
     final p = preview;
     final others = [for (final id in members) if (id != memberId) id];
     String names(List<String> ids) => ids.map(app.nameOf).join('、');
+    final going = intent == CallIntent.talk ? '发布后交给 ${names(selected)}' : '发布后${intent.phrase(names(selected))}';
     final status = p.reason != null
         ? Text('不会交付：${p.reason}', style: small.copyWith(color: c.warning))
         : selected.isEmpty
@@ -535,7 +567,7 @@ class _HandoffOutcome extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      deliver ? '发布后交给 ${names(selected)}' : '只发布，不交给 ${names(selected)}',
+                      deliver ? going : '只发布，不交给 ${names(selected)}',
                       style: small.copyWith(color: c.text, fontWeight: FontWeight.w500),
                     ),
                   ),
@@ -547,6 +579,38 @@ class _HandoffOutcome extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         status,
+        // 交给成员时可以选方式：质疑和求助时，对方的回复会交回这个席位（轮到时你再转交一次）。
+        if (calls && p.reason == null && selected.isNotEmpty && deliver) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('方式', style: small),
+              for (final option in CallIntent.values)
+                Pressable(
+                  key: ValueKey('manual-intent:${option.name}'),
+                  onTap: () => onIntent(option),
+                  pressScale: 0.95,
+                  builder: (context, hi, _) => Tag(
+                    option.label,
+                    icon: callIcon(option),
+                    color: option == intent ? callTone(c, option) : (hi ? c.text : c.textTertiary),
+                    filled: option == intent,
+                  ),
+                ),
+            ],
+          ),
+          if (intent != CallIntent.talk)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '${names(selected)} 的回复会交回${app.nameOf(memberId)}，轮到时请你再转交一次。',
+                style: small.copyWith(color: c.textTertiary),
+              ),
+            ),
+        ],
         if (p.reason == null && others.isNotEmpty) ...[
           const SizedBox(height: 6),
           Wrap(

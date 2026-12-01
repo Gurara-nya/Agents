@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/decor_ticker.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
@@ -18,7 +19,7 @@ class RelayGraph extends StatefulWidget {
   State<RelayGraph> createState() => _RelayGraphState();
 }
 
-class _RelayGraphState extends State<RelayGraph> with SingleTickerProviderStateMixin {
+class _RelayGraphState extends State<RelayGraph> with DecorTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
 
   bool get _flowing => widget.task.status == RelayStatus.running || widget.task.status == RelayStatus.awaitingUser;

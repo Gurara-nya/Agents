@@ -247,6 +247,9 @@ def input_fields(arguments, *, acp=False):
         targets = member_ids(params.get("to", params.get("targetMemberIds")))
         if targets:
             fields["targetMemberIds"] = targets
+        # send_message 点名成员的方式（交流 / 质疑 / 求助），界面据此写“质疑 Sol”而不是“交付给 Sol”。
+        if params.get("intent") in ("talk", "challenge", "ask"):
+            fields["callIntent"] = params["intent"]
         for key in ("boardItemId", "focusItemId", "artifactId", "milestoneId", "toolCallId", "ownerId"):
             if isinstance(params.get(key), str):
                 fields[key] = clean(params[key])[:160]

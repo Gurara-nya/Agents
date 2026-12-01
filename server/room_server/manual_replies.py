@@ -12,6 +12,7 @@ from .debate import CHALLENGES_PER_TURN, UNRESOLVED
 from .file_store import ApiError
 from .fleet import Conflict
 from .manual_seat import first_paragraph, mentions, parse, resolve
+from .member_calls import intent_of
 
 REPORT_STATUSES = ("done", "blocked", "failed", "progress")
 _REJECTED = (ApiError, Conflict, ValueError, KeyError, StopIteration)
@@ -41,7 +42,7 @@ class ManualReplies:
         orch = getattr(self.q, "orchestrator", None)
         linked = orch.linked(room, key) if orch else None
         problems = []
-        handoff = self._manual_handoff(room, member, row, roster, parsed, body)
+        handoff = self._manual_handoff(room, member, row, roster, parsed, body, problems)
         task, report = self._manual_task(linked, parsed, body, reply, problems)
         debate = self._manual_debate(room, member, row, parsed, problems)
         result = {
@@ -64,32 +65,47 @@ class ManualReplies:
             raise ApiError(409, "turn_not_ready", "这一轮还没开始等待回复，或已经收到回复")
         # 结构化内容要在回合结束前记录（讨论台账和任务报告都只接受进行中的回合）。
         applied, failed = self._manual_apply(room, member, key, report, debate)
-        if not peer.submit(reply, {"to": handoff["to"], "note": handoff["note"]} if handoff["deliver"] else None):
+        delivery = {"to": handoff["to"], "note": handoff["note"], "intent": handoff["intent"]}
+        if not peer.submit(reply, delivery if handoff["deliver"] else None):
             raise ApiError(409, "turn_not_ready", "这一轮已经收到回复")
         result.update(applied=applied, problems=problems + failed, accepted=True)
         return result
 
     # ------------------------------------------------------------------ handoff
 
-    def _manual_handoff(self, room, member, row, roster, parsed, body):
+    def _manual_handoff(self, room, member, row, roster, parsed, body, problems):
         override = body.get("handoff")
+        request = parsed["handoff"]
         if override is not None:
             if not isinstance(override, dict):
                 raise ApiError(400, "invalid_request", "交付参数无效", field="handoff")
             names = strings(override.get("to") or [], "handoff.to")
-            note = override["note"].strip() if isinstance(override.get("note"), str) else ""
+            # 只改了收件人或方式、没写说明时，沿用回复里交付块写的说明。
+            note = (
+                override["note"].strip()
+                if isinstance(override.get("note"), str)
+                else (request["note"] if request else "")
+            )
             source = "override"
+            intent = override.get("intent")
+            if intent is not None and intent_of(intent) is None:
+                raise ApiError(400, "invalid_request", "intent 须为 talk、challenge 或 ask", field="handoff.intent")
+            # 只改了收件人、没选方式时，沿用回复里交付块写的方式。
+            intent = intent_of(intent) if intent is not None else (request or {}).get("intent")
         else:
-            request = parsed["handoff"]
             names = request["names"] if request else []
             note = request["note"] if request else ""
             source = request["source"] if request else None
+            intent = request.get("intent") if request else None
+            if request and request.get("intentRaw"):
+                problems.append(f"看不懂交付块的 intent（{request['intentRaw']}），按“交流”处理")
         to, unknown = resolve(names, roster)
         targets = [m for m in to if m not in ("user", member)]
         reason = self.q.manual_handoff_block(room, row) if targets else None
         return {
             "to": targets,
             "note": note[:6000],
+            "intent": intent or "talk",
             "unknown": unknown,
             "source": source,
             "deliver": bool(targets) and reason is None and body.get("deliver", True) is not False,

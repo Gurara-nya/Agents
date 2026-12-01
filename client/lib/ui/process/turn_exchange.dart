@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
+import '../chat/member_call_views.dart' show callIcon, callTone;
 import '../widgets/clamped.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
@@ -62,6 +63,33 @@ TurnSender turnSenderOf(AppController app, Message reply, {String? authorId, Jso
     }
     return TurnSender(label: '宿主', stage: stamp == null ? null : _stageOf(stamp.phase, stamp.round));
   }
+  // 成员之间的点名往来：对方质疑 / 求助 / 交流，或回应了这位成员之前的点名。
+  if (MemberCall.of(meta) case final call?) {
+    return TurnSender(
+      label: app.nameOf(authorId),
+      memberId: authorId,
+      stage: switch (call.intent) {
+        CallIntent.challenge => '质疑',
+        CallIntent.ask => '求助',
+        CallIntent.talk => '交流',
+      },
+      note: call.expectReply
+          ? '回复会交回 ${app.nameOf(authorId)}，并唤醒 TA 继续'
+          : '回复会交给 ${app.nameOf(authorId)}，不会唤醒 TA',
+    );
+  }
+  if (CallReply.of(meta) case final back? when back.caller == reply.authorId) {
+    return TurnSender(
+      label: app.nameOf(authorId),
+      memberId: authorId,
+      stage: switch (back.intent) {
+        CallIntent.challenge => '回应质疑',
+        CallIntent.ask => '答复求助',
+        CallIntent.talk => '回复',
+      },
+      note: '这是对 ${app.nameOf(reply.authorId)} 之前点名的回应；结论交回最初请 TA 回答的人，不再唤醒对方',
+    );
+  }
   return TurnSender(label: app.nameOf(authorId), memberId: authorId, stage: '成员点名');
 }
 
@@ -72,11 +100,12 @@ String _stageOf(DebatePhase phase, int round) => switch (phase) {
     };
 
 /// 提示词里“要他做的事”的分段；其余（公开消息、记忆、工作目录……）是附带的参考材料。
-const _primaryKinds = {'request', 'debate', 'handoff', 'quote', 'workItem', 'approvedPlan', 'review', 'planGate'};
+const _primaryKinds = {'request', 'debate', 'call', 'handoff', 'quote', 'workItem', 'approvedPlan', 'review', 'planGate'};
 
 String _segmentTitle(TurnContextSegment s) => switch (s.kind) {
       'request' => '原始问题',
       'debate' => '这一阶段要做的事（宿主的讨论简报）',
+      'call' => '成员之间的往来（宿主的说明）',
       'handoff' => '上一位交接过来的结论',
       'delivery' => '圆桌通用规则',
       _ => s.title.isEmpty ? s.kind : s.title,
@@ -381,20 +410,55 @@ class _TurnExchangeState extends State<TurnExchange> {
       );
     }
     if (stamp == null) {
+      // 回合里点名了其他成员（交流 / 质疑 / 求助）：点名本身就是这一轮的决定，进行中也列出来。
+      final calls = <Widget>[
+        for (final post in widget.room.callPostsOf(m.id))
+          if (post.value.call case final call?)
+            _Line(
+              icon: callIcon(call.intent),
+              tone: callTone(c, call.intent),
+              title: '${call.intent.phrase(call.targets.map(app.nameOf).join('、'))}'
+                  '${call.expectReply ? ' · 回复会交回并唤醒 ${app.nameOf(m.authorId)}' : ''}',
+              body: post.value.body,
+            ),
+      ];
       if (m.isStreaming) {
-        return Text('还在进行，结束后这里会写出这一轮的决定。', style: TextStyle(fontSize: 12.5, color: c.textTertiary));
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ...calls,
+            Text('还在进行，结束后这里会写出这一轮的决定。', style: TextStyle(fontSize: 12.5, color: c.textTertiary)),
+          ],
+        );
       }
       final toUser = recipients.contains(userId);
       final members = [for (final id in recipients) if (id != userId) app.nameOf(id)];
-      return _Line(
-        icon: Icons.send_outlined,
-        tone: c.textSecondary,
-        title: members.isNotEmpty ? '把结果交给 ${members.join('、')}' : (toUser ? '把结果交回给你' : '直接回复'),
-        body: members.isNotEmpty
-            ? '这一轮没有讨论里的结构化表态，这段回复就是交给下一位的内容。'
-            : toUser
-                ? '这一轮到此结束，上面的回复就是结果；有新要求直接在输入框发消息。'
-                : null,
+      final back = m.callReply;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ...calls,
+          if (back != null)
+            _Line(
+              icon: Icons.reply_rounded,
+              tone: callTone(c, back.intent),
+              title: back.intent.answerPhrase(app.nameOf(back.caller)),
+              body: back.wakes
+                  ? '这段回复交回 ${app.nameOf(back.caller)}，并唤醒 TA 决定接受、继续追问还是收尾。'
+                  : '这段回复交给 ${app.nameOf(back.caller)}，不会唤醒 TA。',
+            )
+          else
+            _Line(
+              icon: Icons.send_outlined,
+              tone: c.textSecondary,
+              title: members.isNotEmpty ? '把结果交给 ${members.join('、')}' : (toUser ? '把结果交回给你' : '直接回复'),
+              body: members.isNotEmpty
+                  ? '这一轮没有讨论里的结构化表态，这段回复就是交给下一位的内容。'
+                  : toUser
+                      ? '这一轮到此结束，上面的回复就是结果；有新要求直接在输入框发消息。'
+                      : null,
+            ),
+        ],
       );
     }
     final task = widget.room.task;

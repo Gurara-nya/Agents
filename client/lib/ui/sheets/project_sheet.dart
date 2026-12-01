@@ -6,10 +6,10 @@ import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/backend.dart';
 import '../../data/models.dart';
-import '../../data/remote_backend.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/segmented_pill.dart';
+import 'host_folder_picker.dart';
 import 'sheet.dart';
 
 enum ProjectSheetTab {
@@ -116,16 +116,20 @@ class _ProjectSheetBodyState extends State<_ProjectSheetBody> {
       _error = null;
     });
     try {
-      if (!Platform.isWindows) {
-        setState(() => _error = '当前平台不支持系统目录选择器，请手动输入目录路径');
-        return;
-      }
-      final picked = await RemoteBackend.platform.invokeMethod<String>('pickDirectory');
+      // 手机、远程电脑浏览的是主机的磁盘；本机直连的 Windows 客户端用系统目录选择器。
+      final typed = target.text.trim();
+      final picked = await pickHostFolder(
+        context,
+        initialPath: typed.isEmpty ? null : typed,
+        title: identical(target, _openPathCtrl) ? '选择要打开的项目目录' : '选择新项目放在哪里',
+      );
       if (picked != null && picked.trim().isNotEmpty && mounted) {
         setState(() => target.text = picked.trim());
       }
+    } on BackendException catch (e) {
+      if (mounted) setState(() => _error = e.message);
     } on Object catch (e) {
-      if (mounted) setState(() => _error = '无法打开系统目录选择器：$e');
+      if (mounted) setState(() => _error = '无法选择目录：$e');
     } finally {
       if (mounted) setState(() => _picking = false);
     }

@@ -13,6 +13,7 @@ import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/question_card.dart';
 import '../widgets/segmented_pill.dart';
+import '../widgets/sidebar_glyph.dart';
 import 'approval_card.dart';
 import 'board_tab.dart';
 import 'diff_view.dart';
@@ -21,11 +22,21 @@ import 'plan_card.dart';
 
 /// 右栏「协作面板」：任务、纪要、产物与差异、权限审批。
 class ContextPanel extends StatelessWidget {
-  const ContextPanel({super.key, required this.room, this.framed = true, this.onClose, this.onJump});
+  const ContextPanel({
+    super.key,
+    required this.room,
+    this.framed = true,
+    this.onClose,
+    this.onJump,
+    this.overContent = false,
+  });
 
   final RoomController room;
   final bool framed;
   final VoidCallback? onClose;
+
+  /// 浮在聊天内容上（浮出面板）：玻璃要真的模糊下面的内容；并排时后面只有壁纸。
+  final bool overContent;
 
   /// 点纪要原话跳转时回到聊天页并高亮对应消息。
   final ValueChanged<String>? onJump;
@@ -51,7 +62,7 @@ class ContextPanel extends StatelessWidget {
                 },
               ),
               const Spacer(),
-              if (onClose != null) IconAction(icon: Icons.close_rounded, tooltip: '收起', onTap: onClose),
+              if (onClose != null) _CollapseButton(onTap: onClose!),
             ],
           ),
         ),
@@ -141,7 +152,31 @@ class ContextPanel extends StatelessWidget {
       ],
     );
     if (!framed) return content;
-    return GlassPanel(radius: 22, child: content);
+    return GlassPanel(radius: 22, wallpaperOnly: !overContent, child: content);
+  }
+}
+
+/// 面板右上角的“收起”：与顶栏的侧栏开关同一个图标，一眼看出是把这一栏收起来。
+class _CollapseButton extends StatelessWidget {
+  const _CollapseButton({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Pressable(
+      onTap: onTap,
+      tooltip: '收起协作面板（Ctrl+Alt+B）',
+      pressScale: 0.9,
+      builder: (context, hi, _) => AnimatedContainer(
+        duration: Motion.fast,
+        width: 34,
+        height: 32,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: hi ? c.hover : Colors.transparent, borderRadius: BorderRadius.circular(10)),
+        child: SidebarGlyph(right: true, shown: true, size: 18, color: hi ? c.text : c.textSecondary),
+      ),
+    );
   }
 }
 

@@ -204,6 +204,30 @@ void FlutterWindow::HideToTray() {
   }
 }
 
+void FlutterWindow::ShowTrayNotification(const std::wstring& title,
+                                         const std::wstring& body) {
+  HWND hwnd = GetHandle();
+  if (!hwnd) {
+    return;
+  }
+  if (!tray_added_) {
+    InitTrayIcon();
+  }
+  if (!tray_added_) {
+    return;
+  }
+  NOTIFYICONDATAW nid{};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = hwnd;
+  nid.uID = kTrayIconId;
+  nid.uFlags = NIF_INFO;
+  nid.dwInfoFlags = NIIF_USER;
+  nid.hBalloonIcon = tray_icon_;
+  wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
+  wcsncpy_s(nid.szInfo, body.empty() ? L" " : body.c_str(), _TRUNCATE);
+  Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
 void FlutterWindow::ShowTrayContextMenu() {
   HWND hwnd = GetHandle();
   if (!hwnd) {
@@ -324,6 +348,46 @@ bool FlutterWindow::OnCreate() {
           result->Success();
           return;
         }
+        if (call.method_name() == "showNotification") {
+          std::wstring title = L"Agents";
+          std::wstring body;
+          flutter::EncodableMap payload;
+          if (const auto* args =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto text = [args](const char* key) -> std::string {
+              const auto it = args->find(flutter::EncodableValue(key));
+              if (it == args->end()) {
+                return std::string();
+              }
+              if (const auto* val = std::get_if<std::string>(&it->second)) {
+                return *val;
+              }
+              return std::string();
+            };
+            if (!text("title").empty()) {
+              title = Utf8ToWide(text("title"));
+            }
+            body = Utf8ToWide(text("body"));
+            for (const char* key : {"tag", "roomId", "kind", "targetId"}) {
+              payload[flutter::EncodableValue(key)] =
+                  flutter::EncodableValue(text(key));
+            }
+          }
+          last_notification_ = payload;
+          ShowTrayNotification(title, body);
+          result->Success();
+          return;
+        }
+        // Balloons expire on their own; there is nothing to retract.
+        if (call.method_name() == "cancelNotification" ||
+            call.method_name() == "cancelAllNotifications") {
+          result->Success();
+          return;
+        }
+        if (call.method_name() == "notificationsAllowed") {
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
         if (call.method_name() == "hideToTray") {
           HideToTray();
           result->Success();
@@ -379,6 +443,17 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
     if (evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU) {
       ShowTrayContextMenu();
+      return 0;
+    }
+    if (evt == NIN_BALLOONUSERCLICK) {
+      // The user clicked our notification: bring the window back and let Dart
+      // open the room / approvals it was about.
+      ShowFromTray();
+      if (window_channel_ && !last_notification_.empty()) {
+        window_channel_->InvokeMethod(
+            "notificationTap",
+            std::make_unique<flutter::EncodableValue>(last_notification_));
+      }
       return 0;
     }
     return 0;

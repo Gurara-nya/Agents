@@ -31,6 +31,12 @@ enum UpstreamKind {
 
   /// 讨论协议：本阶段没有质询或答辩时，接着自己上一条发言。
   stance,
+
+  /// 成员点名：被点名者的回复接到发起者的回合（[UpstreamLink.note] 是交流 / 质疑 / 求助）。
+  call,
+
+  /// 点名的回应交回发起者、唤醒 TA 跟进（[UpstreamLink.note] 是回复 / 回应 / 答复）。
+  callback,
 }
 
 /// 一条回复的上游：[parent] 是本轮另一条回复的 ID，或 [RoundUpstream.root]（你的发言）。
@@ -91,6 +97,9 @@ class RoundUpstream {
 
     /// 已并入回合卡片的消息（同回合 send_message 发出的）映射回回合回复的 ID。
     String Function(String id)? canonical,
+
+    /// 按 ID 取原始消息（含已并入回合卡片的点名消息），用来认出成员之间的点名往来。
+    Message? Function(String id)? lookup,
   }) {
     String canon(String id) => canonical == null ? id : canonical(id);
     final replyIds = {for (final m in replies) m.id};
@@ -156,6 +165,31 @@ class RoundUpstream {
         continue;
       }
       final to = m.replyToId == null ? null : canon(m.replyToId!);
+      // 0. 成员之间的点名往来：回应接到发起者的回合（标交流 / 质疑 / 求助），跟进接到那条回应（标回应）。
+      if (to != null && to != m.id && replyIds.contains(to)) {
+        final trigger = lookup?.call(m.replyToId!);
+        final asked = trigger?.call?.intent ?? m.callReply?.intent;
+        if (asked != null) {
+          links[m.id] = [UpstreamLink(to, UpstreamKind.call, note: asked.label)];
+          continue;
+        }
+        final answered = m.callFollowUp?.intent ??
+            (trigger?.callReply?.caller == m.authorId ? trigger!.callReply!.intent : null);
+        if (answered != null) {
+          links[m.id] = [
+            UpstreamLink(
+              to,
+              UpstreamKind.callback,
+              note: switch (answered) {
+                CallIntent.challenge => '回应',
+                CallIntent.ask => '答复',
+                CallIntent.talk => '回复',
+              },
+            ),
+          ];
+          continue;
+        }
+      }
       // 1. 回复了本轮另一条成员消息（含回复了对方回合里用 send_message 发出、已并入回合卡片的消息）。
       if (to != null && to != m.id && replyIds.contains(to)) {
         links[m.id] = [UpstreamLink(to, UpstreamKind.reply)];

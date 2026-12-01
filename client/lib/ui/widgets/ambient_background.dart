@@ -2,9 +2,11 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/decor_ticker.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../state/app_controller.dart';
@@ -13,7 +15,8 @@ import '../../state/app_controller.dart';
 /// 中间保持安静，方便阅读消息。
 ///
 /// 成员工作时色场缓慢呼吸并向工作中的成员颜色靠拢；减弱动效时静止。
-/// 色场变化很慢，所以重绘限制在约 24 帧，节省 GPU（玻璃层每次重绘都要重新模糊）。
+/// 色场变化很慢，所以挂在装饰节拍上、每两拍才推进一次（约 15 帧/秒）：
+/// 不再每次屏幕刷新都出一帧，静止时整个界面不用跟着 120Hz 重绘（玻璃层也不用反复重新模糊）。
 class AmbientBackground extends StatefulWidget {
   const AmbientBackground({super.key, required this.mood, this.intensity = 1.0});
 
@@ -28,11 +31,13 @@ class AmbientBackground extends StatefulWidget {
 
 const _restColors = [Color(0xFF8B6CFF), Color(0xFF1FC8B0), Color(0xFFFF9E57), Color(0xFF2F7BFF)];
 
-class _AmbientBackgroundState extends State<AmbientBackground> with SingleTickerProviderStateMixin {
+class _AmbientBackgroundState extends State<AmbientBackground> with DecorTickerProviderStateMixin {
+  @override
+  int get decorEvery => 2;
+
   late final Ticker _ticker = createTicker(_tick);
   final _repaint = ValueNotifier<int>(0);
   Duration _last = Duration.zero;
-  double _sinceFrame = 0;
   double _time = 13;
   double _energy = 0.15;
   final List<Color> _colors = List.of(_restColors);
@@ -41,6 +46,18 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
   Color _bg = AppColors.dark.bg;
   Color _deep = AppColors.dark.bgDeep;
   bool _dark = true;
+
+  /// 上一次绘制时的窗口尺寸（[WallpaperReplica] 按它对齐）。
+  Size _size = Size.zero;
+
+  /// 窗口里只有一份壁纸；页面切换时的副本从这里取当前状态。
+  static _AmbientBackgroundState? _current;
+
+  @override
+  void initState() {
+    super.initState();
+    _current = this;
+  }
 
   @override
   void didChangeDependencies() {
@@ -58,7 +75,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
   void _tick(Duration elapsed) {
     var dt = (elapsed - _last).inMicroseconds / 1e6;
     _last = elapsed;
-    if (dt <= 0 || dt > 0.2) dt = 1 / 60;
+    if (dt <= 0 || dt > 0.25) dt = 1 / 15;
     final target = widget.mood.value;
     final k = 1 - math.exp(-dt * 0.9);
     _energy += ((target.energy * widget.intensity).clamp(0.0, 1.0) - _energy) * k;
@@ -70,15 +87,12 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
       _colors[i] = Color.lerp(_colors[i], want, k * 0.6)!;
     }
     _time += dt * (0.6 + _energy * 1.2);
-    _sinceFrame += dt;
-    if (_sinceFrame >= 1 / 24) {
-      _sinceFrame = 0;
-      _repaint.value++;
-    }
+    _repaint.value++;
   }
 
   @override
   void dispose() {
+    if (identical(_current, this)) _current = null;
     _ticker.dispose();
     _repaint.dispose();
     super.dispose();
@@ -113,6 +127,11 @@ class _WallpaperPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    s._size = size;
+    paintWallpaper(canvas, size, s);
+  }
+
+  static void paintWallpaper(Canvas canvas, Size size, _AmbientBackgroundState s) {
     final rect = Offset.zero & size;
     final dark = s._dark;
     _paint.shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter, [s._bg, s._deep]);
@@ -152,4 +171,81 @@ class _WallpaperPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_WallpaperPainter oldDelegate) => false;
+}
+
+/// 与窗口壁纸严丝合缝的一份副本。
+///
+/// 手机上页面推入 / 退出 / 预测式返回时，垫在正在移动的那一页下面：既能盖住下面那一页的文字（页面本身是透明的），
+/// 又和窗口壁纸完全对齐——移动结束拿掉副本时看不出任何变化。按全局坐标绘制，所以页面滑动时壁纸保持不动。
+class WallpaperReplica extends LeafRenderObjectWidget {
+  const WallpaperReplica({super.key});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderWallpaperReplica(_AmbientBackgroundState._current, context.colors.bg);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _RenderWallpaperReplica)
+      ..state = _AmbientBackgroundState._current
+      ..fallback = context.colors.bg;
+  }
+}
+
+class _RenderWallpaperReplica extends RenderBox {
+  _RenderWallpaperReplica(this._state, this._fallback);
+
+  _AmbientBackgroundState? _state;
+  Color _fallback;
+
+  set state(_AmbientBackgroundState? value) {
+    if (identical(value, _state)) return;
+    if (attached) _state?._repaint.removeListener(markNeedsPaint);
+    _state = value;
+    if (attached) _state?._repaint.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  set fallback(Color value) {
+    if (value == _fallback) return;
+    _fallback = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _state?._repaint.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _state?._repaint.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final canvas = context.canvas;
+    final rect = offset & size;
+    final s = _state;
+    if (s == null || !s.mounted || s._size.isEmpty) {
+      canvas.drawRect(rect, Paint()..color = _fallback);
+      return;
+    }
+    // 本框左上角在窗口里的位置：把画布平移回窗口原点，按窗口尺寸画壁纸，正好与真正的壁纸重合。
+    final origin = localToGlobal(Offset.zero);
+    canvas
+      ..save()
+      ..clipRect(rect)
+      ..translate(offset.dx - origin.dx, offset.dy - origin.dy);
+    _WallpaperPainter.paintWallpaper(canvas, s._size, s);
+    canvas.restore();
+  }
 }

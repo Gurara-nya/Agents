@@ -1,9 +1,11 @@
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/motion.dart';
+import '../../core/system_bridge.dart';
 import '../../core/theme.dart';
 import '../../core/version.dart';
 import '../../state/app_controller.dart';
@@ -265,7 +267,115 @@ class _GeneralTab extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 12),
+        _NotificationsSection(settings: s),
+        const SizedBox(height: 12),
         const ShortcutEditorSection(),
+      ],
+    );
+  }
+}
+
+/// 通知与悬浮窗：系统通知（安卓 / Windows）、后台保持连接与画中画悬浮窗（安卓）。
+class _NotificationsSection extends StatefulWidget {
+  const _NotificationsSection({required this.settings});
+  final AppSettings settings;
+
+  @override
+  State<_NotificationsSection> createState() => _NotificationsSectionState();
+}
+
+class _NotificationsSectionState extends State<_NotificationsSection> {
+  bool? _allowed;
+
+  bool get _android => defaultTargetPlatform == TargetPlatform.android;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_android) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final ok = await SystemBridge.instance.notificationsAllowed();
+    if (mounted) setState(() => _allowed = ok);
+  }
+
+  Widget _hint(BuildContext context, String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(text, style: TextStyle(fontSize: 11.5, color: context.colors.textTertiary, height: 1.45)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.settings;
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionLabel('通知与悬浮窗'),
+        SheetRow(
+          label: '系统通知',
+          icon: Icons.notifications_active_outlined,
+          child: Switch(value: s.systemNotifications, onChanged: (v) => s.update((x) => x.systemNotifications = v)),
+        ),
+        _hint(
+          context,
+          _android
+              ? '应用在后台时，成员请求审批、向你提问、都忙完了会发系统通知；审批通知上可以直接「允许一次」或「拒绝」。'
+              : '窗口没有焦点或缩到托盘时，成员请求审批、向你提问、都忙完了会用 Windows 通知提醒你，点通知回到对应圆桌。',
+        ),
+        if (_android && _allowed == false)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Icon(Icons.notifications_off_outlined, size: 16, color: c.warning),
+                const SizedBox(width: 6),
+                Expanded(child: Text('系统还没有允许 Agents 发通知', style: TextStyle(fontSize: 12, color: c.warning))),
+                TextButton(
+                  onPressed: () async {
+                    final ok = await SystemBridge.instance.requestNotificationPermission();
+                    // 拒绝过两次后系统不再弹授权框：直接打开本应用的通知设置页。
+                    if (!ok) await SystemBridge.instance.openNotificationSettings();
+                    await _refresh();
+                  },
+                  child: const Text('去允许'),
+                ),
+              ],
+            ),
+          ),
+        if (_android) ...[
+          SheetRow(
+            label: '后台保持连接',
+            icon: Icons.sync_rounded,
+            child: Switch(
+              value: s.keepAliveInBackground,
+              onChanged: (v) => s.update((x) => x.keepAliveInBackground = v),
+            ),
+          ),
+          _hint(
+            context,
+            '应用在后台时用一条常驻通知保持与主机的连接，否则系统几分钟后会冻结应用、收不到提醒。'
+            '如果仍然收不到，在系统设置里允许 Agents 在后台运行（vivo：设置 › 电池 › 后台耗电管理 › Agents › 允许后台高耗电）。',
+          ),
+          SheetRow(
+            label: '成员工作时显示悬浮窗',
+            icon: Icons.picture_in_picture_alt_outlined,
+            child: Switch(value: s.floatingWindow, onChanged: (v) => s.update((x) => x.floatingWindow = v)),
+          ),
+          _hint(context, '成员在工作、或有事等你处理时离开应用，会自动缩成画中画小窗显示进度；点小窗回到应用。'),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                Navigator.of(context).maybePop();
+                await SystemBridge.instance.enterPip();
+              },
+              icon: const Icon(Icons.picture_in_picture_alt_outlined, size: 15),
+              label: const Text('现在缩成悬浮窗'),
+            ),
+          ),
+        ],
       ],
     );
   }

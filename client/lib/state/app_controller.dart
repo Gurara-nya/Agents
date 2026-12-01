@@ -86,8 +86,12 @@ class AppController extends ChangeNotifier {
   final collabTick = ValueNotifier<int>(0);
 
   /// 右栏「会议桌」状态：当前页签、是否展开；contextReveal 递增时窄屏跳到右栏页。
+  /// 宽屏时左侧栏和右侧协作面板都可以收起（工具栏按钮 / Ctrl+B / Ctrl+Alt+B），状态会记住。
   final contextTab = ValueNotifier<ContextTab>(ContextTab.board);
-  final contextOpen = ValueNotifier<bool>(true);
+  late final ValueNotifier<bool> contextOpen = ValueNotifier<bool>(settings.inspectorOpen)
+    ..addListener(() => settings.rememberPanels(inspector: contextOpen.value));
+  late final ValueNotifier<bool> sidebarOpen = ValueNotifier<bool>(settings.sidebarOpen)
+    ..addListener(() => settings.rememberPanels(sidebar: sidebarOpen.value));
   final contextReveal = ValueNotifier<int>(0);
 
   final Map<String, ValueNotifier<Member>> _members = {};
@@ -432,6 +436,12 @@ class AppController extends ChangeNotifier {
       backend.listDirectory(projectId, path, type: type);
   Future<String> makeDirectory(String projectId, String path) => backend.makeDirectory(projectId, path);
 
+  /// 能在这台设备上浏览主机的文件夹（手机、远程电脑选择项目 / 工作目录）。
+  bool get canBrowseHost => isDemo || capabilities.hostDirectories;
+
+  Future<HostDirListing> browseHostDirectories(String? path, {bool hidden = false}) =>
+      backend.browseHostDirectories(path, hidden: hidden);
+
   void registerProject(Project p) {
     projects = [...projects.where((v) => v.id != p.id), p];
     for (final r in p.rooms) {
@@ -446,6 +456,13 @@ class AppController extends ChangeNotifier {
     final p = await backend.openProject(path, name: name);
     registerProject(p);
     selectProject(p.id);
+    return p;
+  }
+
+  /// 把主机上的一个 Git 目录登记为项目，但不切换当前项目（给成员选工作目录时用）。
+  Future<Project> registerHostFolder(String path) async {
+    final p = await backend.openProject(path);
+    registerProject(p);
     return p;
   }
 
@@ -1186,6 +1203,7 @@ class AppController extends ChangeNotifier {
     roomsTick.dispose();
     contextTab.dispose();
     contextOpen.dispose();
+    sidebarOpen.dispose();
     contextReveal.dispose();
     presenceTick.dispose();
     profiles.dispose();

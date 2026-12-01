@@ -14,8 +14,37 @@ import 'common.dart';
 
 /// 轻量 Markdown：段落、标题、列表、勾选项、引用、行内代码、加粗、文件/网页链接胶囊和带高亮的代码块。
 /// 流式输出时传入 [caretColor]，在文字末尾显示闪烁光标。
-class MarkdownText extends StatelessWidget {
+class MarkdownText extends StatefulWidget {
   const MarkdownText(this.source, {super.key, this.caretColor, this.color, this.fontSize = 14});
+
+  final String source;
+  final Color? caretColor;
+  final Color? color;
+  final double fontSize;
+
+  @override
+  State<MarkdownText> createState() => _MarkdownTextState();
+}
+
+/// 解析和排版结果按（正文、颜色、字号、主题）缓存：上层重建（流式输出时整张卡片每帧都在刷新）
+/// 而正文没变时，返回同一个组件实例，Flutter 会直接跳过整棵子树——不重新解析、不重新排版。
+class _MarkdownTextState extends State<MarkdownText> {
+  _MarkdownBody? _body;
+  Object? _key;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    final key = (w.source, w.caretColor, w.color, w.fontSize, context.colors);
+    final cached = _body;
+    if (cached != null && key == _key) return cached;
+    _key = key;
+    return _body = _MarkdownBody(w.source, caretColor: w.caretColor, color: w.color, fontSize: w.fontSize);
+  }
+}
+
+class _MarkdownBody extends StatelessWidget {
+  const _MarkdownBody(this.source, {this.caretColor, this.color, this.fontSize = 14});
 
   final String source;
   final Color? caretColor;

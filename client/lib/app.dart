@@ -4,13 +4,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'core/motion.dart';
+import 'core/system_bridge.dart';
 import 'core/theme.dart';
 import 'core/version.dart';
 import 'data/mock_backend.dart';
 import 'data/models.dart';
 import 'state/app_controller.dart';
+import 'state/notification_center.dart';
 import 'state/settings.dart';
 import 'ui/connect/connect_screen.dart';
+import 'ui/shell/pip_view.dart';
 import 'ui/shell/workspace_shell.dart';
 import 'ui/widgets/ambient_background.dart';
 
@@ -44,10 +47,15 @@ class AgentsApp extends StatefulWidget {
 class _AgentsAppState extends State<AgentsApp> {
   final _settings = AppSettings();
   late final _app = AppController(_settings);
+  late final _notices = NotificationCenter(_app);
 
   @override
   void initState() {
     super.initState();
+    SystemBridge.instance.install();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _notices.start();
+    });
     if (widget.host!=null) _settings.serverUrl=widget.host!;
     _settings.themeMode = widget.themeMode;
     _settings.chatLayout = widget.layout;
@@ -75,6 +83,7 @@ class _AgentsAppState extends State<AgentsApp> {
 
   @override
   void dispose() {
+    _notices.dispose();
     _app.dispose();
     _settings.dispose();
     super.dispose();
@@ -99,7 +108,7 @@ class _AgentsAppState extends State<AgentsApp> {
               reduceMotion: _settings.reduceMotion,
               glass: _settings.glass,
               blurScale: (_settings.adaptiveGlassOnStream && streamingCount >= 2) ? 0.45 : 1.0,
-              child: _WindowChrome(child: child ?? const SizedBox.shrink()),
+              child: _WindowChrome(child: PipSwitch(child: child ?? const SizedBox.shrink())),
             ),
           ),
           home: const _Root(),

@@ -305,6 +305,10 @@ abstract interface class RoomBackend {
   /// 新建项目内目录，返回其项目相对路径。
   Future<String> makeDirectory(String projectId, String path);
 
+  /// 浏览主机上的文件夹（只列文件夹），供手机等远程设备选择项目或工作目录。
+  /// [path] 为空时返回常用位置与磁盘。能力位 `host.directories`（`GET /api/v1/host/directories`）。
+  Future<HostDirListing> browseHostDirectories(String? path, {bool hidden = false});
+
   // ---------------------------------------------------------------------------
   // 成员运行设置（模型、思考强度、权限、审批策略 / Agy 模式）
   // ---------------------------------------------------------------------------
@@ -354,6 +358,7 @@ abstract interface class RoomBackend {
   /// 人工席位：提交（或 `dryRun` 预览）用户粘贴回来的外部回复。
   /// `handoffTo` 不为空时覆盖回复里写的交付对象；`deliver: false` 只发布、不交付。
   /// `report` 覆盖指挥者任务的报告字段（例如 `{'status': 'blocked'}`），只对指挥者派的任务生效。
+  /// `handoffIntent` 覆盖交付方式（交流 / 质疑 / 求助，宿主能力位 `members.calls`），需要同时给出 `handoffTo`。
   Future<ManualReply> submitManualReply(
     String roomId,
     String memberId, {
@@ -363,6 +368,7 @@ abstract interface class RoomBackend {
     bool deliver = true,
     List<String>? handoffTo,
     String? handoffNote,
+    CallIntent? handoffIntent,
     Json? report,
   });
 

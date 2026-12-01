@@ -22,6 +22,7 @@ import '../widgets/member_avatar.dart';
 import '../windows/app_windows.dart';
 import 'round_block.dart' show excerpt;
 import 'debate_labels.dart';
+import 'member_call_views.dart' show callIcon;
 import 'round_causality.dart';
 import 'round_scribe_card.dart';
 
@@ -138,6 +139,7 @@ class FlowRound extends StatelessWidget {
       rootId: root?.value.id,
       run: run,
       canonical: room.effectiveMessageId,
+      lookup: (id) => room.byId(id)?.value,
     );
     final rootChildren = upstream.links.values.where((ls) => ls.any((l) => l.parent == RoundUpstream.root)).length;
     final debating = events.any((e) => e.meta['protocol'] == 'debate' || DebatePhaseEvent.of(e.meta) != null);
@@ -254,7 +256,7 @@ class FlowRound extends StatelessWidget {
           final label = switch (l.kind) {
             UpstreamKind.reply when parent != 'root' => handoffLabel(parent, m),
             UpstreamKind.iteration => '第 ${l.iteration} 轮迭代',
-            UpstreamKind.challenge || UpstreamKind.answer => l.note,
+            UpstreamKind.challenge || UpstreamKind.answer || UpstreamKind.call || UpstreamKind.callback => l.note,
             _ => null,
           };
           // 与指挥台一致：连线统一中性色，只有进行中的一条用强调色。
@@ -268,6 +270,16 @@ class FlowRound extends StatelessWidget {
         }
         final task = upstream.tasks[m.id];
         final stamp = DebateStamp.of(m.meta);
+        // 成员之间的点名往来：“回应 Astra 的质疑”“收到 Sol 的回应”“质疑 Sol”。
+        final calls = room.callPostsOf(m.id).map((p) => p.value.call).nonNulls.toList();
+        final callCaption = m.callReply != null
+            ? m.callReply!.intent.answerPhrase(app.nameOf(m.callReply!.caller))
+            : m.callFollowUp != null
+                ? m.callFollowUp!.intent.followUpPhrase(app.nameOf(m.callFollowUp!.withMember))
+                : calls.isEmpty
+                    ? null
+                    : calls.map((x) => x.intent.phrase(x.targets.map(app.nameOf).join('、'))).toSet().join(' · ');
+        final callIntent = m.callReply?.intent ?? m.callFollowUp?.intent ?? calls.firstOrNull?.intent;
         nodes.add(FlowNode(
           id: m.id,
           level: level[m.id]!,
@@ -281,9 +293,13 @@ class FlowRound extends StatelessWidget {
               caption: stamp != null
                   ? debateCaption(stamp)
                   : task == null
-                      ? null
+                      ? callCaption
                       : '${task.title}${task.iteration > 1 ? ' · 第 ${task.iteration} 轮' : ''}',
-              captionIcon: stamp != null ? debateIcon(stamp.phase) : null,
+              captionIcon: stamp != null
+                  ? debateIcon(stamp.phase)
+                  : task == null && callIntent != null
+                      ? callIcon(callIntent)
+                      : null,
             ),
           ),
         ));
@@ -1052,7 +1068,10 @@ class _FlowCardState extends State<FlowCard> {
                   _StateBadge(label: status, color: tone, live: live),
                   if (widget.caption != null)
                     Tag(widget.caption!, color: c.textSecondary, icon: widget.captionIcon ?? Icons.assignment_outlined),
-                  for (final (label, tint, icon) in flowBadges.take(widget.caption == null ? 2 : 1)) Tag(label, color: tint, icon: icon),
+                  // 与说明重复的徽章（例如“收到 Sol 的回应”）不再画第二遍。
+                  for (final (label, tint, icon)
+                      in flowBadges.where((b) => b.$1 != widget.caption).take(widget.caption == null ? 2 : 1))
+                    Tag(label, color: tint, icon: icon),
                   if (metrics.isNotEmpty)
                     Text(
                       metrics.join(' · '),
@@ -1144,7 +1163,7 @@ class _RecentRow extends StatelessWidget {
           const SizedBox(width: 5),
           Expanded(
             child: Text(
-              stepHeadline(p, s),
+              stepHeadline(p, s, nameOf: AppScope.of(context).nameOf),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: command || s.group == 'changes'

@@ -24,6 +24,7 @@ STEP = "manual-reply"
 SECTIONS = [
     ("roleInstructions", "你的角色"),
     ("request", "本次交给你的内容"),
+    ("call", "成员之间的往来"),
     ("quote", "被引用的原文"),
     ("handoff", "接力 / 讨论进度"),
     ("debate", "讨论简报"),
@@ -47,7 +48,7 @@ MODES = {
 }
 DELIVERY_NOTE = (
     "人工席位：宿主把本轮输入整理成 Markdown，由用户复制给外部助手，再把回复粘贴回圆桌。"
-    "外部助手不能调用圆桌工具；需要交给其他成员时，在回复末尾写交付块。"
+    "外部助手不能调用圆桌工具；需要交给其他成员，或找 TA 交流、质疑、求助时，在回复末尾写交付块。"
 )
 
 _FENCE = re.compile(r"```[ \t]*handoff[^\n]*\n(.*?)```[ \t]*", re.S | re.I)
@@ -57,6 +58,7 @@ _DIRECTIVE = re.compile(
     re.I,
 )
 _TO = re.compile(r"^\s*(?:to|收件人|交给|交付|成员)\s*[:：]\s*(.*)$", re.I)
+_INTENT = re.compile(r"^\s*(?:intent|意图|类型|方式)\s*[:：]\s*(.*)$", re.I)
 _NOTE = re.compile(r"^\s*(?:note|说明|备注|任务|内容)\s*[:：]\s*(.*)$", re.I)
 _NOTE_SPLIT = re.compile(r"\s*(?:[，,;；]\s*)?(?:说明|备注|note)\s*[:：]\s*", re.I)
 _MENTION = re.compile(r"(?<![\w@])@([\w一-鿿][\w.\-一-鿿]{0,47})")
@@ -282,10 +284,12 @@ def render(room_name, member, sections, roster, *, debating=False, phase=None, h
     if handoff is None and not debating:
         out += [
             "",
-            "如果需要把工作交给圆桌里的其他成员继续，请在回复最后附上一个交付块；不需要交付就不要写：",
+            "如果需要请圆桌里的其他成员接着做，或者找 TA 交流、质疑（反驳）、求助，请在回复最后附上一个交付块；"
+            "不需要就不要写。质疑和求助时，对方的回复会交回给你（轮到你时再转交一次）：",
             "",
             "```handoff",
             "to: 成员名或 ID，多个用逗号分隔",
+            "intent: 交流 / 质疑 / 求助（可省略，默认交流）",
             "note: 交给他们时的说明",
             "```",
         ]
@@ -593,17 +597,29 @@ def parse_reply(text, roster=None):
     body = (text or "").replace("\r\n", "\n").replace("\r", "\n")
     blocks = list(_FENCE.finditer(body))
     if blocks:
+        from .member_calls import intent_of
+
         block = blocks[-1]
-        names, note = [], []
+        names, note, intent, raw = [], [], None, None
         for line in block.group(1).splitlines():
             if m := _TO.match(line):
                 names += _names(m.group(1))
+            elif not note and (m := _INTENT.match(line)):
+                # “交流 / 质疑 / 求助（可省略，默认交流）”原样抄回来时取第一个说法。
+                raw = m.group(1).strip()
+                words = re.split(r"[\s/|,，、（(]+", raw)
+                intent = next((v for v in map(intent_of, words) if v), None)
             elif m := _NOTE.match(line):
                 note.append(m.group(1))
             elif note and line.strip():
                 note.append(line.strip())
         body = re.sub(r"\n{3,}", "\n\n", body[: block.start()] + body[block.end() :]).strip()
-        return body, {"names": names, "note": "\n".join(note).strip(), "source": "block"}
+        request = {"names": names, "note": "\n".join(note).strip(), "source": "block"}
+        if intent:
+            request["intent"] = intent
+        elif raw:
+            request["intentRaw"] = raw[:80]
+        return body, request
     lines = body.rstrip().split("\n")
     last = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].strip()), None)
     if last is not None and (m := _DIRECTIVE.match(lines[last])):

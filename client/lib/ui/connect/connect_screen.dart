@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/decor_ticker.dart';
 import '../../core/motion.dart';
 import '../../core/platform.dart';
 import '../../core/theme.dart';
@@ -196,6 +197,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
     final c = context.colors;
     return GlassPanel(
       radius: 26,
+      wallpaperOnly: true,
       padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -491,7 +493,7 @@ class _ArchitectureStrip extends StatefulWidget {
   State<_ArchitectureStrip> createState() => _ArchitectureStripState();
 }
 
-class _ArchitectureStripState extends State<_ArchitectureStrip> with SingleTickerProviderStateMixin {
+class _ArchitectureStripState extends State<_ArchitectureStrip> with DecorTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
 
   @override

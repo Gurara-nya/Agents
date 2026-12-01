@@ -14,6 +14,7 @@ import '../context/approval_card.dart';
 import '../process/process_views.dart';
 import '../process/turn_detail.dart';
 import '../windows/app_windows.dart';
+import '../widgets/bounded_scroll.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
 
@@ -229,7 +230,10 @@ class _ProcessCardState extends State<ProcessCard> {
           pressScale: 0.99,
           builder: (context, hi, _) => Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
-            child: Row(
+            // 窄（手机小窗、分屏）时：进行中的回合不再显示计时（状态已经说明在进行），状态文字可以省略，避免整行溢出。
+            child: LayoutBuilder(builder: (context, box) {
+              final tight = box.maxWidth < 360;
+              return Row(
               children: [
                 AnimatedRotation(
                   turns: open ? 0.25 : 0,
@@ -257,9 +261,13 @@ class _ProcessCardState extends State<ProcessCard> {
                 if (liveStatus != null) ...[
                   SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.5, color: liveStatus.$2)),
                   const SizedBox(width: 6),
-                  Text(
-                    liveStatus.$1,
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: liveStatus.$2),
+                  Flexible(
+                    child: Text(
+                      liveStatus.$1,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: liveStatus.$2),
+                    ),
                   ),
                   const SizedBox(width: 6),
                   StopTurnButton(
@@ -270,10 +278,11 @@ class _ProcessCardState extends State<ProcessCard> {
                   ),
                   const SizedBox(width: 6),
                 ],
-                Text(
-                  live ? fmtDuration(elapsed) : (run.failed ? '未完成' : fmtDuration(elapsed)),
-                  style: monoStyle(context, size: 11, color: run.failed ? c.warning : c.textTertiary),
-                ),
+                if (!(tight && live))
+                  Text(
+                    live ? fmtDuration(elapsed) : (run.failed ? '未完成' : fmtDuration(elapsed)),
+                    style: monoStyle(context, size: 11, color: run.failed ? c.warning : c.textTertiary),
+                  ),
                 const SizedBox(width: 2),
                 IconAction(
                   icon: Icons.open_in_full_rounded,
@@ -286,7 +295,8 @@ class _ProcessCardState extends State<ProcessCard> {
                   },
                 ),
               ],
-            ),
+              );
+            }),
           ),
         ),
         AnimatedSize(
@@ -874,12 +884,12 @@ class _Output extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return Container(
-      constraints: const BoxConstraints(maxHeight: 240),
       width: double.infinity,
       decoration: BoxDecoration(color: c.codeBg, borderRadius: BorderRadius.circular(10)),
-      child: SingleChildScrollView(
-        // 像终端一样贴着最新输出。
-        reverse: true,
+      // 像终端一样贴着最新输出；手机上不嵌套滚动（见 BoundedScrollArea）。
+      child: BoundedScrollArea(
+        maxHeight: 240,
+        tail: true,
         padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
         child: AnsiText(text),
       ),

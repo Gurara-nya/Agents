@@ -1,13 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 连接主机（HTTP / WebSocket）。 -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 成员请求审批、向你提问时发系统通知（Android 13+ 运行时授权）。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- 应用在后台时保持与主机的连接（前台服务，常驻通知）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
 
     <!-- allowBackup=false：配对令牌与设置不随系统备份带到别的设备。
-         networkSecurityConfig：明文 HTTP 只允许本机回环地址（USB 转发主机端口时用），其余必须 HTTPS。 -->
+         networkSecurityConfig：明文 HTTP 只允许本机回环地址（USB 转发主机端口时用），其余必须 HTTPS。
+         enableOnBackInvokedCallback：预测式返回（Android 13+），返回手势由 Flutter 驱动页面跟随动画。 -->
     <application
-        android:label="Agents"
+        android:label="${appLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:enableOnBackInvokedCallback="true"
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -20,6 +27,8 @@
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
             <!-- Specifies an Android theme to apply to this Activity as soon as
                  the Android process has started. This theme is visible to the user
@@ -39,6 +48,19 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- 应用离开前台时保持与主机的连接（只让进程不被冻结；回到前台即停止）。 -->
+        <service
+            android:name=".ConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the connection to the user's own AgentsHost alive while the app is in the background, so approval requests and questions from AI members arrive as notifications." />
+        </service>
+        <!-- 审批通知上的「允许一次 / 拒绝」。 -->
+        <receiver
+            android:name=".NotificationActionReceiver"
+            android:exported="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

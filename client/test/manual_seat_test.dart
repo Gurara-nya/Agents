@@ -30,6 +30,7 @@ class _ManualBackend extends MockBackend {
     bool deliver = true,
     List<String>? handoffTo,
     String? handoffNote,
+    CallIntent? handoffIntent,
     Json? report,
   }) async {
     calls.add({
@@ -39,6 +40,7 @@ class _ManualBackend extends MockBackend {
       'dryRun': dryRun,
       'deliver': deliver,
       'handoffTo': handoffTo,
+      'handoffIntent': handoffIntent?.name,
       'report': report,
     });
     if (body.contains('```report')) {
@@ -84,6 +86,7 @@ class _ManualBackend extends MockBackend {
         'note': to.isEmpty ? '' : '请复核边界',
         'unknown': body.contains('Nobody') ? ['Nobody'] : <String>[],
         'source': handoffTo != null ? 'override' : (to.isEmpty ? null : 'block'),
+        'intent': handoffIntent?.name ?? (body.contains('intent: 质疑') ? 'challenge' : 'talk'),
         'deliver': to.isNotEmpty && deliver,
         'reason': null,
       },

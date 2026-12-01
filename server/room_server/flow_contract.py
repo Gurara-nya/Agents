@@ -174,6 +174,15 @@ def types(s):
         target=S,
         kind=enum("dispatch", "reply", "handoff", "post", "return"),
         handoff=nullable(ref("RoundHandoff")),
+        call=obj(
+            "direction intent",
+            direction={
+                **enum("call", "reply"),
+                "description": "call：成员用 send_message 点名对方；reply：对方的回应交回发起者并唤醒 TA",
+            },
+            intent=enum("talk", "challenge", "ask"),
+            expectReply=B,
+        ),
     )
     s["RoundFlow"] = obj(
         "round nodes edges nextAfter cursor",

@@ -2,14 +2,14 @@
 
 让多个 AI 坐到同一张“圆桌”上，一起讨论、分工、接力、互相审阅和修改代码。你只需说出目标，**指挥者**会拟好分工请你确认，再派单、跟进并核对证据。每位成员都在自己的工作目录和权限内工作，危险操作交给你审批，权限边界由本机的**主机**（AgentsHost）把守。
 
-当前版本：主机 **AgentsHost 1.1.0**（Windows x64，API v1）· 桌面客户端 **1.1.0**（Windows x64、Ubuntu x64）。[下载发行版](https://github.com/Gurara-nya/Agents/releases)
+当前版本：主机 **AgentsHost 1.2.0**（Windows x64，API v1）· 客户端 **1.2.0**（Windows x64、Ubuntu x64、Android）。[下载发行版](https://github.com/Gurara-nya/Agents/releases)
 
 ## 能做什么
 
 | | |
 | --- | --- |
 | **圆桌成员** | OpenAI Codex（`codex app-server`）、Google Antigravity（`agy acp`）、手动登记的其他 ACP 运行时，以及没有模型的**人工席位**。同一个模型可以扮演多个角色，每个角色有自己的职责、每轮指令、工作目录和权限 |
-| **对话** | 点成员头像选择请谁回答：选一位是单独提问，选几位是各自作答，一位不选就只发到群里。可以引用消息、附加文件和截图 |
+| **对话** | 点成员头像选择请谁回答：选一位是单独提问，选几位是各自作答，一位不选就只发到群里。成员需要时会自己点名其他成员**交流、质疑（反驳）或求助**，你也可以直接安排，例如选中 Astra 和 Sol 写“Astra 去反驳 Sol”；质疑和求助的回应会交回发起者再跟进一次，往来在时间线和流程图里单独标出。可以引用消息、附加文件和截图 |
 | **指挥** | 说出目标，指挥者把它编成分工安排请你确认，再按依赖派单、跟进、催办，核对测试和改动证据，关键决定交给你 |
 | **讨论** | 立论（可盲答）→ 质询 → 答辩 → 主持人裁决。分歧记进争点台账，是否收敛看全体表态，而不是最后一个发言的人；不限轮数，分歧处理完或一轮没有新进展时由主持人裁决 |
 | **人工席位** | 轮到它时，主机把交给它的内容和前文整理成一份完整的 Markdown。你复制给任意外部助手，再把回复贴回来。回复里的结构化块可以把工作交给下一位成员、向指挥者报告任务结果，或参加讨论 |
@@ -22,18 +22,22 @@
 
 Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/releases)，有两种装法：
 
-- **一体包（最省事）**：下载客户端发行版 `client-v1.1.0` 中的 `agents-1.1.0-windows-x64.zip`。它包含客户端 1.1.0 和主机 1.1.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
-- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.1.0` 中的 `agents-host-1.1.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
+- **一体包（最省事）**：下载客户端发行版 `client-v1.2.0` 中的 `agents-1.2.0-windows-x64.zip`。它包含客户端 1.2.0 和主机 1.2.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
+- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.2.0` 中的 `agents-host-1.2.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
 
 **配对**：右键任务栏右下角的 AgentsHost 图标，选「获取配对码」，然后把主机地址（默认 `http://127.0.0.1:18820`）和 6 位配对码填进客户端。配对过的客户端再次打开时会自动连接。
 
 **Ubuntu x64**：客户端发行版里有 `.deb` 和 `.tar.gz`，安装后运行 `agents --demo` 可以先体验演示模式。主机只有 Windows 版，而且默认只接受本机连接。
 
-**Android 手机**：APK 需要自己构建（见下方「客户端」一节）。主机只监听电脑的本机地址，手机有两种连法：
+**Android 手机**：下载客户端发行版里的 `agents-1.2.0-android.apk` 安装（Android 7.0 及以上），也可以自己构建（见下方「客户端」一节）。主机只监听电脑的本机地址，手机有两种连法：
 - **数据线**：手机打开 USB 调试并连上电脑，在电脑上运行 `adb reverse tcp:18820 tcp:18820`，手机里的主机地址保持默认 `http://127.0.0.1:18820`。
 - **远程**：用你自己的 HTTPS 隧道或反向代理（例如 Tailscale、Cloudflare Tunnel）把电脑上的 `127.0.0.1:18820` 发布成 HTTPS 地址，手机里填这个 `https://` 地址。如果代理转发时保留了原来的域名，主机需要设置环境变量 `AGENTS_HOST_NAMES=你的域名`。手机只接受 HTTPS，配对码和圆桌内容不会以明文经过网络。
 
 配对方法和电脑上一样：右键托盘图标「获取配对码」。手机上的设备令牌用 Android Keystore 加密保存，不随系统备份迁移。
+
+折叠屏和平板也能用：折起时是手机的单栏页面，展开后是左侧栏 + 聊天，协作面板从右侧浮出；半开成书本形态时按折痕分成左右两半。支持安卓的预测式返回手势，界面会让开状态栏、手势条和任务栏（Dock）。
+
+应用在后台时，成员请求审批、向你提问、都忙完了会发系统通知，审批通知上可以直接允许或拒绝；成员工作时离开应用会缩成画中画悬浮窗显示进度。在手机上打开项目、选工作目录时，浏览的是电脑（主机）上的文件夹。这些都可以在设置「通知与悬浮窗」里调整。
 
 **升级**：先右键托盘图标选「停止主机」，再运行新版 MSI 或换上新的一体包。圆桌、附件和配对都会保留。脚本部署和静默安装见[主机说明](server/README.md#安装与部署)。
 
@@ -45,6 +49,8 @@ Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/r
 4. **处理待办**：需要你决定的事都会出现在顶栏的「待处理」里。轮到人工席位时，它的成员卡上会出现转交面板。
 
 没有装主机也可以先看看：运行 `agents_client.exe --demo` 进入演示模式，加 `--autoplay` 会自动演示一次接力。
+
+窗口宽时，左侧栏和右侧协作面板都可以从顶栏两端的按钮收起，也可以按 Ctrl+B / Ctrl+Alt+B；收起状态会记住。
 
 ## 使用须知
 
@@ -68,6 +74,7 @@ Agents 本身只负责调度，不附带任何模型或账号。各家模型由�
 
 | 版本 | 手册 |
 | --- | --- |
+| 1.2 | [成员之间的点名往来：交流、质疑、求助（能力位 `members.calls`）](server/handoff/MEMBER_CALLS.md) |
 | 0.11 | [人工席位：转交、预览与提交，交付块、任务报告块与讨论块](server/handoff/MANUAL_SEAT.md) |
 | 0.10 | 圆桌讨论协议（能力位 `discussion.debate`，字段见 [DISCUSSION_DESIGN.md](DISCUSSION_DESIGN.md) 与 [OpenAPI](server/handoff/openapi.json)） |
 | 0.9 | [指挥者](server/handoff/ORCHESTRATOR_HANDOFF.md) · [成员单页](server/handoff/AGENT_PAGE.md) |
@@ -140,6 +147,8 @@ flutter build apk --release
 
 发布签名放在 `client/android/key.properties`（`storeFile`、`storePassword`、`keyAlias`、`keyPassword`），这个文件和签名库都不要提交；没有它时 release 包使用调试签名。
 
+在自己的手机上调试：手机打开 USB 调试并连上电脑（`adb devices` 里能看到它），电脑上运行主机和 `adb reverse tcp:18820 tcp:18820`，再在 `client` 目录运行 `flutter run`。调试版装成单独的「Agents 调试版」（应用 ID 末尾加 `.debug`），和正式版可以同时装在手机上，各自配对；`flutter run --release` 或 `adb install -r` 安装正式包会原地升级正式版，配对保留。
+
 Ubuntu x64 构建与打包：
 
 ```bash
@@ -155,14 +164,15 @@ agents --demo
 2. 提交并推送后，为两边各打一个标签并推送：
 
    ```bash
-   git tag host-v1.1.0
-   git tag client-v1.1.0
-   git push origin host-v1.1.0 client-v1.1.0
+   git tag host-v1.2.0
+   git tag client-v1.2.0
+   git push origin host-v1.2.0 client-v1.2.0
    ```
 
 3. 工作流先跑完测试再发布。主机标签必须和 `server/pyproject.toml` 里的版本一致。
    - 主机发行版包含 MSI、`.sha256` 和 `Install-AgentsHost.ps1`。
    - 客户端发行版包含 Windows 一体包和 Ubuntu 的 `.deb`、`.tar.gz`。
+   - Android APK 用发布签名在本地构建（签名文件不进仓库），再上传到客户端发行版：`gh release upload client-v1.2.0 agents-1.2.0-android.apk`。
 
    发布完成后，可以在 GitHub 上补充发行说明。
 
@@ -175,6 +185,7 @@ agents --demo
 | Windows 一体包（客户端 + 主机） | `python server/build_windows.py` | 推送 `client-v*` 标签，或手动运行 **Release Desktop Clients (Windows & Ubuntu x64)** |
 | Windows 客户端 ZIP | `python client/scripts/build_windows_x64.py` | — |
 | Ubuntu `.deb` 与 `.tar.gz` | `bash client/scripts/build_ubuntu_x64.sh` | 同客户端发版 |
+| Android APK | 在 `client/` 运行 `flutter build apk --release`（需要 `client/android/key.properties`） | — （本地构建后上传） |
 
 ## 许可证
 

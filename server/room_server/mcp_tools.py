@@ -83,14 +83,36 @@ TOOLS_CATALOG: list[dict[str, Any]] = [
     },
     {
         "name": "send_message",
-        "description": "Address other roundtable members in the middle of your turn (it wakes them). Your final reply is already published to the table as your public statement, so do not repeat it here.",
+        "description": (
+            "Call other roundtable members during your turn: talk with them, challenge (rebut) a specific claim, "
+            "or ask them for help. Each member in `to` is woken and replies to you. With intent challenge or ask "
+            "(or expectReply: true) their reply comes back to you and wakes you once more, so you can accept it, "
+            "press further or wrap up. Members answering the same message in parallel cannot see each other's "
+            "answer until it is published: to rebut one that is not out yet, state your view and challenge them; "
+            "they will answer after finishing theirs. Your final reply is already published to the table as your "
+            "public statement, so do not repeat it here."
+        ),
         "inputSchema": {
             "type": "object",
             "required": ["to", "body"],
             "properties": {
-                "to": {"type": "array", "items": {"type": "string"}},
-                "body": {"type": "string"},
-                "replyTo": {"type": "string"},
+                "to": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Member ids from the table roster; \"user\" addresses the user without waking anyone.",
+                },
+                "body": {"type": "string", "description": "What you say to them: the point, the objection or the question."},
+                "intent": {
+                    "type": "string",
+                    "enum": ["talk", "challenge", "ask"],
+                    "description": "talk (default): share or discuss; challenge: dispute a claim, the target must "
+                    "concede, defend with reasons or refine; ask: ask for help, information or a review.",
+                },
+                "expectReply": {
+                    "type": "boolean",
+                    "description": "Wake you again with their reply. Defaults to true for challenge and ask, false for talk.",
+                },
+                "replyTo": {"type": "string", "description": "Message id you are responding to or quoting."},
             },
         },
     },

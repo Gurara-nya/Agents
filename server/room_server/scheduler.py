@@ -10,6 +10,7 @@ from .artifact_actions import ArtifactActions
 from .debate import DebateMachine
 from .delivery_queue import DeliveryQueue
 from .discussion_machine import DiscussionMachine
+from .member_calls import MemberCalls
 from .process_trace import ProcessTrace
 from .prompt_builder import PromptBuilder
 from .questions import Questions
@@ -22,6 +23,7 @@ class Scheduler(
     DeliveryQueue,
     TurnRunner,
     DiscussionMachine,
+    MemberCalls,
     DebateMachine,
     ApprovalBroker,
     Recovery,

@@ -185,6 +185,19 @@ class RoundFlow:
                     "meta": m.get("meta", {}),
                 }
             )
+        def call_of(source, member):
+            """成员之间的点名往来：这条投递是被点名（call）还是回应交回发起者（reply）。"""
+            row = self.sql.execute(
+                "SELECT json_extract(payload,'$.meta') FROM host_messages WHERE room=? AND id=?", (room, source)
+            ).fetchone()
+            meta = json.loads(row[0]) if row and row[0] else {}
+            call, back = meta.get("call"), meta.get("callReply")
+            if isinstance(call, dict) and member in (call.get("targets") or []):
+                return {"direction": "call", "intent": call.get("intent"), "expectReply": call.get("expectReply")}
+            if isinstance(back, dict) and back.get("caller") == member:
+                return {"direction": "reply", "intent": back.get("intent"), "expectReply": back.get("wakes")}
+            return None
+
         for w in jobs:
             if w["posted"] is None:
                 nodes.append(
@@ -201,15 +214,16 @@ class RoundFlow:
                 )
             handled.add(w["reply"])
             hop = hops.get((w["source"], w["member"]))
-            edges.append(
-                {
-                    "id": "work:" + str(w["id"]),
-                    "source": "msg:" + w["source"],
-                    "target": "msg:" + w["reply"],
-                    "kind": "handoff" if hop else "dispatch" if w["source"] == root else "reply",
-                    "handoff": handoff_meta(task, hop[1], hop[0], w["reply"]) if hop else None,
-                }
-            )
+            edge = {
+                "id": "work:" + str(w["id"]),
+                "source": "msg:" + w["source"],
+                "target": "msg:" + w["reply"],
+                "kind": "handoff" if hop else "dispatch" if w["source"] == root else "reply",
+                "handoff": handoff_meta(task, hop[1], hop[0], w["reply"]) if hop else None,
+            }
+            if not hop and w["task"] is None and (call := call_of(w["source"], w["member"])):
+                edge["call"] = call
+            edges.append(edge)
         for m in messages:
             if m["id"] == root or m["kind"] == "event" or m["id"] in handled:
                 continue

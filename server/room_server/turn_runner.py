@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .member_calls import DEFAULT_NOTES, INTENTS
 from .models import utc_now_iso
 from .process_trace import clean
 from .work_state import native_started, transition
@@ -12,19 +13,27 @@ class TurnRunner:
             claimed = transition(self.s, row["id"], "preparing", expected="queued")
             if not claimed.rowcount:
                 return
+            # 被点名、或点名得到回应的回合：一开始就写明交给谁、因何而来，界面在回复过程中就能标出往来。
+            to, extra, _ = self.call_route(row)
             if self.s.sql.execute(
                 "SELECT 1 FROM host_messages WHERE room=? AND id=?", (room, row["reply"])
             ).fetchone():
-                self.s.change(room, row["reply"], body="", state="streaming")
+                fields = {}
+                if extra:
+                    meta = self.s.message(room, row["reply"]).get("meta") or {}
+                    fields = {"to": to, "meta": {**meta, **extra}}
+                self.s.change(room, row["reply"], body="", state="streaming", **fields)
             else:
                 self.s.post(
                     room,
                     member,
                     "",
+                    to if extra else (),
                     mid=row["reply"],
                     reply_to=row["source"],
                     state="streaming",
                     process_key=row["reply"],
+                    meta=extra or None,
                 )
             self.collab.prepare_turn(row)
             profile = self.member(room, member)
@@ -135,11 +144,17 @@ class TurnRunner:
         """人工席位的回复里要求交付时，在正文发布后按 send_message 的同一条路径交出去。"""
         room, member, key = row["room"], row["member"], row["reply"]
         names = "、".join(self.s.profiles.profile(m)["name"] for m in handoff["to"])
+        intent = handoff.get("intent") or "talk"
         try:
             sent = self.tool_message(
                 room,
                 member,
-                {"to": handoff["to"], "body": handoff.get("note") or "请接着处理上面这条回复。", "replyTo": key},
+                {
+                    "to": handoff["to"],
+                    "body": handoff.get("note") or DEFAULT_NOTES.get(intent, DEFAULT_NOTES["talk"]),
+                    "replyTo": key,
+                    **({"intent": intent} if intent != "talk" else {}),
+                },
             )
         except Exception as exc:  # Conflict / NotFound / ValueError all mean the host refused the handoff.
             with self.s.transaction():
@@ -147,6 +162,9 @@ class TurnRunner:
                     room, key, "run", "handoff", "manual-handoff", "按回复要求交付失败", "failed", text=str(exc)[:500]
                 )
             return None
+        verb = {"challenge": f"已按回复要求质疑 {names}", "ask": f"已按回复要求向 {names} 求助"}.get(
+            intent, f"已按回复要求交给 {names}"
+        )
         with self.s.transaction():
             self.trace.step(
                 room,
@@ -154,9 +172,14 @@ class TurnRunner:
                 "run",
                 "handoff",
                 "manual-handoff",
-                f"已按回复要求交给 {names}",
+                verb,
                 "done",
-                attributes={"messageId": sent["id"], "to": handoff["to"]},
+                attributes={
+                    "messageId": sent["id"],
+                    "to": handoff["to"],
+                    "callIntent": intent,
+                    "intentLabel": INTENTS[intent],
+                },
             )
         return sent
 

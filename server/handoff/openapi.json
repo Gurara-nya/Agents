@@ -5718,6 +5718,34 @@
       },
       "FlowEdge": {
         "properties": {
+          "call": {
+            "properties": {
+              "direction": {
+                "description": "call：成员用 send_message 点名对方；reply：对方的回应交回发起者并唤醒 TA",
+                "enum": [
+                  "call",
+                  "reply"
+                ],
+                "type": "string"
+              },
+              "expectReply": {
+                "type": "boolean"
+              },
+              "intent": {
+                "enum": [
+                  "talk",
+                  "challenge",
+                  "ask"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "direction",
+              "intent"
+            ],
+            "type": "object"
+          },
           "handoff": {
             "anyOf": [
               {
@@ -6261,6 +6289,114 @@
           "runtimes",
           "recentErrors",
           "storage"
+        ],
+        "type": "object"
+      },
+      "HostDirectories": {
+        "properties": {
+          "git": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HostDirectory"
+            },
+            "type": "array"
+          },
+          "parent": {
+            "description": "上一级目录；空字符串表示回到常用位置与磁盘，null 表示已在最上层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "当前目录的绝对路径；空字符串表示“常用位置与磁盘”",
+            "type": "string"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "separator": {
+            "type": "string"
+          },
+          "shortcuts": {
+            "items": {
+              "$ref": "#/components/schemas/HostDirectoryShortcut"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "子文件夹超过 1000 个时只返回前 1000 个",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "parent",
+          "separator",
+          "git",
+          "projectId",
+          "items",
+          "truncated",
+          "shortcuts"
+        ],
+        "type": "object"
+      },
+      "HostDirectory": {
+        "properties": {
+          "git": {
+            "description": "这个文件夹本身是 Git 仓库（可以直接打开为项目）",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "projectId": {
+            "description": "已经登记为项目时的项目 ID",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "git",
+          "projectId"
+        ],
+        "type": "object"
+      },
+      "HostDirectoryShortcut": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "home",
+              "folder",
+              "projectsHome",
+              "project",
+              "drive"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "path",
+          "kind"
         ],
         "type": "object"
       },
@@ -6828,6 +6964,14 @@
             "properties": {
               "deliver": {
                 "type": "boolean"
+              },
+              "intent": {
+                "enum": [
+                  "talk",
+                  "challenge",
+                  "ask"
+                ],
+                "type": "string"
               },
               "note": {
                 "type": "string"
@@ -13366,7 +13510,7 @@
   "info": {
     "description": "API v1，路径均在 Windows 宿主上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
     "title": "AgentsHost Windows Local API",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -15267,6 +15411,66 @@
           }
         },
         "summary": "本机运行时故障、队列与事件循环",
+        "tags": [
+          "host"
+        ]
+      }
+    },
+    "/api/v1/host/directories": {
+      "get": {
+        "operationId": "browseHostDirectories",
+        "parameters": [
+          {
+            "description": "主机上的绝对路径；为空时返回常用位置与磁盘",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "hidden",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostDirectories"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "浏览主机上的文件夹（只列文件夹），供远程设备选择项目或工作目录；path 为空时返回常用位置与磁盘",
         "tags": [
           "host"
         ]
@@ -25155,6 +25359,15 @@
                   },
                   "handoff": {
                     "properties": {
+                      "intent": {
+                        "description": "交流 / 质疑 / 求助；不填时沿用回复里交付块写的方式",
+                        "enum": [
+                          "talk",
+                          "challenge",
+                          "ask"
+                        ],
+                        "type": "string"
+                      },
                       "note": {
                         "type": "string"
                       },
@@ -33540,16 +33753,32 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Address other roundtable members in the middle of your turn (it wakes them). Your final reply is already published to the table as your public statement, so do not repeat it here.",
+      "description": "Call other roundtable members during your turn: talk with them, challenge (rebut) a specific claim, or ask them for help. Each member in `to` is woken and replies to you. With intent challenge or ask (or expectReply: true) their reply comes back to you and wakes you once more, so you can accept it, press further or wrap up. Members answering the same message in parallel cannot see each other's answer until it is published: to rebut one that is not out yet, state your view and challenge them; they will answer after finishing theirs. Your final reply is already published to the table as your public statement, so do not repeat it here.",
       "inputSchema": {
         "properties": {
           "body": {
+            "description": "What you say to them: the point, the objection or the question.",
+            "type": "string"
+          },
+          "expectReply": {
+            "description": "Wake you again with their reply. Defaults to true for challenge and ask, false for talk.",
+            "type": "boolean"
+          },
+          "intent": {
+            "description": "talk (default): share or discuss; challenge: dispute a claim, the target must concede, defend with reasons or refine; ask: ask for help, information or a review.",
+            "enum": [
+              "talk",
+              "challenge",
+              "ask"
+            ],
             "type": "string"
           },
           "replyTo": {
+            "description": "Message id you are responding to or quoting.",
             "type": "string"
           },
           "to": {
+            "description": "Member ids from the table roster; \"user\" addresses the user without waking anyone.",
             "items": {
               "type": "string"
             },

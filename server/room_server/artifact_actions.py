@@ -80,6 +80,8 @@ class ArtifactActions:
             receipt = {"artifactId": result["id"]}
         elif name == "send_message":
             receipt = {"messageId": result["id"], "targetMemberIds": member_ids(result.get("to"))}
+            if result.get("intent"):
+                receipt.update(callIntent=result["intent"], expectReply=result["expectReply"])
         record("done", {**receipt, "resultSummary": safe_text(receipt, 160)})
         return result
 

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/decor_ticker.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 
@@ -15,7 +16,7 @@ class OrbitLogo extends StatefulWidget {
   State<OrbitLogo> createState() => _OrbitLogoState();
 }
 
-class _OrbitLogoState extends State<OrbitLogo> with SingleTickerProviderStateMixin {
+class _OrbitLogoState extends State<OrbitLogo> with DecorTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 16));
 
   @override

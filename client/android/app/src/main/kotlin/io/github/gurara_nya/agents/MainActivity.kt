@@ -1,12 +1,19 @@
 package io.github.gurara_nya.agents
 
+import android.Manifest
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
+import android.util.Rational
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -25,24 +32,193 @@ import javax.crypto.spec.GCMParameterSpec
  * 与 Windows 版共用的原生通道 `agents/window`，Android 上实现手机需要的几项：
  * - 设备令牌：用 Android Keystore 里的 AES-GCM 密钥加密后存进本应用私有的 SharedPreferences；
  * - 用系统浏览器打开回复里的网页链接（只接受 http / https）；
- * - 用系统文件选择器选附件，复制到本应用缓存目录后把路径交给 Flutter（每个文件最多读 25 MB + 1 字节）。
+ * - 用系统文件选择器选附件，复制到本应用缓存目录后把路径交给 Flutter（每个文件最多读 25 MB + 1 字节）；
+ * - 系统通知（见 AgentNotifications）、后台保持连接的前台服务（ConnectionService）、画中画悬浮窗。
  * 其余只在桌面端有意义的方法（托盘、窗口标题栏等）返回 notImplemented，Dart 侧已按平台跳过。
  */
 class MainActivity : FlutterActivity() {
     private var pendingPick: MethodChannel.Result? = null
     private var pendingSave: Pair<ByteArray, MethodChannel.Result>? = null
+    private var pendingPermission: MethodChannel.Result? = null
+    private var channel: MethodChannel? = null
+
+    /** 被点通知启动时的那条通知，等 Dart 准备好以后取走（只取一次）。 */
+    private var launchPayload: Map<String, Any?>? = null
+
+    private var keepAliveWanted = false
+    private var keepAliveText = ""
+    private var pipWanted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 上次选附件留下的临时副本，启动时清掉。
         File(cacheDir, PICKED_DIR).deleteRecursively()
+        AgentNotifications.ensureChannels(this)
+        if (savedInstanceState == null) launchPayload = payloadOf(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val payload = payloadOf(intent) ?: return
+        val ch = channel
+        if (ch != null) ch.invokeMethod("notificationTap", payload) else launchPayload = payload
+    }
+
+    /** 离开前台（切到后台、进入画中画、锁屏）：需要时启动前台服务，保持与主机的连接。 */
+    override fun onPause() {
+        super.onPause()
+        // 应用自己打开的系统界面（选文件、另存为、权限对话框）不算离开应用，不必启动后台连接。
+        val ownUi = pendingPick != null || pendingSave != null || pendingPermission != null
+        if (keepAliveWanted && !ownUi && !ConnectionService.requested && !isChangingConfigurations) {
+            ConnectionService.start(this, keepAliveText)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (ConnectionService.requested) ConnectionService.stop(this)
+    }
+
+    /** 安卓 8–11 没有“自动进入画中画”，在用户离开应用时手动进入。 */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pipWanted && Build.VERSION.SDK_INT in 26..30) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        channel?.invokeMethod("pipChanged", isInPictureInPictureMode)
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) ConnectionService.stop(this)
+        super.onDestroy()
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        if (Bridge.channel === channel) Bridge.channel = null
+        channel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun payloadOf(intent: Intent?): Map<String, Any?>? {
+        val tag = intent?.getStringExtra(AgentNotifications.EXTRA_TAG) ?: return null
+        return mapOf(
+            "tag" to tag,
+            "roomId" to intent.getStringExtra(AgentNotifications.EXTRA_ROOM),
+            "kind" to intent.getStringExtra(AgentNotifications.EXTRA_KIND),
+            "targetId" to intent.getStringExtra(AgentNotifications.EXTRA_TARGET),
+        )
+    }
+
+    private fun pipSupported(): Boolean =
+        Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun pipParams(): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < 26) return null
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(4, 3))
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setAutoEnterEnabled(pipWanted)
+            builder.setSeamlessResizeEnabled(false)
+        }
+        return builder.build()
+    }
+
+    private fun applyPipParams() {
+        if (!pipSupported()) return
+        val params = pipParams() ?: return
+        try {
+            setPictureInPictureParams(params)
+        } catch (e: Exception) {
+            // 某些设备 / 分屏状态下不允许设置，忽略。
+        }
+    }
+
+    private fun enterPip(): Boolean {
+        if (!pipSupported()) return false
+        val params = pipParams() ?: return false
+        return try {
+            enterPictureInPictureMode(params)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(AgentNotifications.allowed(this))
+            return
+        }
+        if (pendingPermission != null) {
+            result.error("busy", "正在请求通知权限", null)
+            return
+        }
+        pendingPermission = result
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFICATIONS) return
+        pendingPermission?.success(AgentNotifications.allowed(this))
+        pendingPermission = null
+    }
+
+    /** 用户拒绝过两次后系统不再弹窗：打开本应用的通知设置页。 */
+    private fun openNotificationSettings(): Boolean = try {
+        val intent = if (Build.VERSION.SDK_INT >= 26) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        }
+        startActivity(intent)
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "agents/window").setMethodCallHandler { call, result ->
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "agents/window")
+        channel = ch
+        Bridge.channel = ch
+        ch.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "notificationsAllowed" -> result.success(AgentNotifications.allowed(this))
+                    "requestNotificationPermission" -> requestNotificationPermission(result)
+                    "openNotificationSettings" -> result.success(openNotificationSettings())
+                    "showNotification" -> {
+                        (call.arguments as? Map<*, *>)?.let { AgentNotifications.post(this, it) }
+                        result.success(null)
+                    }
+                    "cancelNotification" -> {
+                        AgentNotifications.cancel(this, call.argument<String>("tag").orEmpty())
+                        result.success(null)
+                    }
+                    "cancelAllNotifications" -> {
+                        AgentNotifications.cancelAll(this)
+                        result.success(null)
+                    }
+                    "setKeepAlive" -> {
+                        keepAliveWanted = call.argument<Boolean>("enabled") == true
+                        keepAliveText = call.argument<String>("text").orEmpty()
+                        if (keepAliveWanted) ConnectionService.update(this, keepAliveText) else ConnectionService.stop(this)
+                        result.success(null)
+                    }
+                    "setPip" -> {
+                        pipWanted = call.argument<Boolean>("enabled") == true
+                        applyPipParams()
+                        result.success(null)
+                    }
+                    "enterPip" -> result.success(enterPip())
+                    "takeLaunchNotification" -> {
+                        result.success(launchPayload)
+                        launchPayload = null
+                    }
                     "loadDeviceToken" -> result.success(DeviceTokens.load(this, call.argument<String>("host").orEmpty()))
                     "saveDeviceToken" -> {
                         DeviceTokens.save(this, call.argument<String>("host").orEmpty(), call.argument<String>("token").orEmpty())
@@ -195,6 +371,7 @@ class MainActivity : FlutterActivity() {
     private companion object {
         const val PICK_FILES = 4101
         const val SAVE_FILE = 4102
+        const val REQUEST_NOTIFICATIONS = 4103
         const val MAX_FILES = 16
         const val MAX_BYTES = 25L * 1024 * 1024
         const val PICKED_DIR = "picked"

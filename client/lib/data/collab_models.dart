@@ -367,6 +367,7 @@ class ManualReply {
     required this.body,
     this.to = const [],
     this.note = '',
+    this.intent = CallIntent.talk,
     this.unknown = const [],
     this.source,
     this.deliver = false,
@@ -388,6 +389,9 @@ class ManualReply {
   /// 回复要求交给的成员 ID（已解析，不含用户和本席位）。
   final List<String> to;
   final String note;
+
+  /// 交付方式：交流 / 质疑 / 求助（交付块的 `intent:`）。质疑和求助时对方的回复会交回这个席位。
+  final CallIntent intent;
 
   /// 回复里写了、但不在本桌的名字。
   final List<String> unknown;
@@ -425,6 +429,7 @@ class ManualReply {
       body: j['body'] as String? ?? '',
       to: _strList(h['to']),
       note: h['note'] as String? ?? '',
+      intent: CallIntent.values.asNameMap()[h['intent']] ?? CallIntent.talk,
       unknown: _strList(h['unknown']),
       source: h['source'] as String?,
       deliver: h['deliver'] as bool? ?? false,

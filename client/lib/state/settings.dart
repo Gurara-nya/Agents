@@ -43,6 +43,23 @@ class AppSettings extends ChangeNotifier {
   /// 输入区显示旧版发送方式（接力、看板协作）。默认隐藏，只保留「对话 / 讨论 / 指挥」。
   bool showLegacySendModes = false;
 
+  /// 宽屏的左侧栏 / 右侧协作面板是否展开。只负责记住（见 [rememberPanels]），
+  /// 界面上的实时状态是 AppController 的 sidebarOpen / contextOpen。
+  bool sidebarOpen = true;
+  bool inspectorOpen = true;
+
+  /// 不在应用里时（安卓在后台、电脑窗口没有焦点或缩到托盘），成员请求审批、向你提问、忙完了，发系统通知。
+  bool systemNotifications = true;
+
+  /// 安卓：应用在后台时保持与主机的连接（会有一条常驻通知），才能及时收到提醒。
+  bool keepAliveInBackground = true;
+
+  /// 安卓：成员工作时离开应用，自动缩成悬浮窗（画中画）显示进度。
+  bool floatingWindow = true;
+
+  /// 安卓 13+：已经请求过一次通知权限（之后只在设置里引导，不再反复弹窗）。
+  bool notificationPermissionAsked = false;
+
   /// 前端 Tab 输入补全快捷键组合。
   AutocompleteShortcuts autocompleteShortcuts = const AutocompleteShortcuts();
 
@@ -75,6 +92,14 @@ class AppSettings extends ChangeNotifier {
     if (data['showLegacySendModes'] is bool) {
       showLegacySendModes = data['showLegacySendModes'] as bool;
     }
+    if (data['sidebarOpen'] is bool) sidebarOpen = data['sidebarOpen'] as bool;
+    if (data['systemNotifications'] is bool) systemNotifications = data['systemNotifications'] as bool;
+    if (data['keepAliveInBackground'] is bool) keepAliveInBackground = data['keepAliveInBackground'] as bool;
+    if (data['floatingWindow'] is bool) floatingWindow = data['floatingWindow'] as bool;
+    if (data['notificationPermissionAsked'] is bool) {
+      notificationPermissionAsked = data['notificationPermissionAsked'] as bool;
+    }
+    if (data['inspectorOpen'] is bool) inspectorOpen = data['inspectorOpen'] as bool;
     if (data['autocompleteShortcuts'] is Map) {
       final sc = data['autocompleteShortcuts'] as Map;
       String? str(String k) => sc[k] is String ? sc[k] as String : null;
@@ -110,6 +135,12 @@ class AppSettings extends ChangeNotifier {
         'autocompleteAnimations': autocompleteAnimations,
         'closeToTray': closeToTray,
         'showLegacySendModes': showLegacySendModes,
+        'sidebarOpen': sidebarOpen,
+        'systemNotifications': systemNotifications,
+        'keepAliveInBackground': keepAliveInBackground,
+        'floatingWindow': floatingWindow,
+        'notificationPermissionAsked': notificationPermissionAsked,
+        'inspectorOpen': inspectorOpen,
         'autocompleteShortcuts': {
           'acceptAll': autocompleteShortcuts.acceptAll.wire,
           'acceptWord': autocompleteShortcuts.acceptWord.wire,
@@ -145,6 +176,14 @@ class AppSettings extends ChangeNotifier {
     serverUrl = norm;
     _scheduleSave();
     notifyListeners();
+  }
+
+  /// 记住侧栏 / 协作面板的展开状态。不通知监听者：收起面板只是一次布局动画，
+  /// 不应该让整个应用（主题、所有 AppScope 依赖者）跟着重建。
+  void rememberPanels({bool? sidebar, bool? inspector}) {
+    if (sidebar != null) sidebarOpen = sidebar;
+    if (inspector != null) inspectorOpen = inspector;
+    _scheduleSave();
   }
 
   void resetAutocompleteShortcuts() {

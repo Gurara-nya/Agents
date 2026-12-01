@@ -885,13 +885,21 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   String _baseModeHint(AppController app) {
     final names = [for (final id in _to) app.nameOf(id)];
     final targetRun = _mode == SendMode.orchestrate ? _effectiveTargetRun() : null;
+    // 主机支持成员互相点名时，对话里的成员可以自己找别人交流、质疑、求助。
+    final calls = app.capabilities.membersCalls || app.isDemo;
     return switch (_mode) {
       SendMode.orchestrate => targetRun != null
           ? '对「${targetRun.title}」的指挥者说（如：进展如何、调整分工、换人）…'
           : '说出目标和要求，指挥者会先拟好分工请你确认…',
       SendMode.group => '只发到群里，不请任何成员回答（点上面的成员可以请 TA 回答）',
-      SendMode.direct => names.isEmpty ? '选择一位成员' : '问 ${names.first}（其他成员也看得到，但不会回答）',
-      SendMode.fanout => '${names.join('、')} 会各自独立回答',
+      SendMode.direct => names.isEmpty
+          ? '选择一位成员'
+          : calls
+              ? '问 ${names.first}（需要时 TA 会自己找其他成员交流、质疑或求助）'
+              : '问 ${names.first}（其他成员也看得到，但不会回答）',
+      SendMode.fanout => calls && names.length > 1
+          ? '${names.join('、')} 各自回答，也能互相交流、质疑、求助（如“${names[0]} 反驳 ${names[1]}”）'
+          : '${names.join('、')} 会各自独立回答',
       SendMode.discuss => names.length < 2
           ? '讨论至少选择两位成员'
           : _debating(app)

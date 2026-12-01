@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/decor_ticker.dart';
 import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
@@ -24,6 +26,7 @@ import '../widgets/glass.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/orbit_logo.dart';
 import '../widgets/question_card.dart';
+import '../widgets/sidebar_glyph.dart';
 import '../widgets/size_reporter.dart';
 import 'chat_nav_rail.dart';
 import 'composer.dart';
@@ -34,12 +37,28 @@ import 'relay_bar.dart';
 /// 中栏（Liquid Glass 布局）：消息列表铺满，标题栏与输入区浮在列表之上，
 /// 消息从玻璃下方滚过；输入区的实际高度决定列表底部留白。
 class ChatView extends StatefulWidget {
-  const ChatView({super.key, required this.room, required this.compact, this.onBack, this.onToggleContext});
+  const ChatView({
+    super.key,
+    required this.room,
+    required this.compact,
+    this.onBack,
+    this.onToggleContext,
+    this.inspectorShown,
+    this.onToggleSidebar,
+    this.sidebarShown,
+  });
 
   final RoomController room;
   final bool compact;
   final VoidCallback? onBack;
   final VoidCallback? onToggleContext;
+
+  /// 宽屏：协作面板此刻是否展开（工具栏按钮的选中态）。手机上为 null（按钮是进入协作面板页）。
+  final ValueListenable<bool>? inspectorShown;
+
+  /// 宽屏：收起 / 展开左侧栏（顶栏最左边的按钮，macOS / iPadOS 的位置）。
+  final VoidCallback? onToggleSidebar;
+  final ValueListenable<bool>? sidebarShown;
 
   @override
   State<ChatView> createState() => _ChatViewState();
@@ -52,7 +71,15 @@ class _ChatViewState extends State<ChatView> {
   final _composerIntent = ValueNotifier<ComposerIntent?>(null);
   bool _showJump = false;
 
+  /// 入场动画只给刚打开圆桌时第一屏的轮次：往回翻历史时轮次被懒加载重建，不再一条条淡入
+  /// （每条淡入都要开一个离屏图层，快速滚动时会成片掉帧）。
+  final Set<String> _introduced = {};
+  DateTime _openedAt = DateTime.now();
+
   double get _headerHeight => widget.compact ? 58 : 68;
+
+  bool _shouldIntro(String roundId) =>
+      DateTime.now().difference(_openedAt) < const Duration(milliseconds: 900) && _introduced.add(roundId);
 
   @override
   void initState() {
@@ -68,6 +95,8 @@ class _ChatViewState extends State<ChatView> {
       oldWidget.room.highlight.removeListener(_onHighlight);
       widget.room.highlight.addListener(_onHighlight);
       _keys.clear();
+      _introduced.clear();
+      _openedAt = DateTime.now();
     }
   }
 
@@ -243,6 +272,9 @@ class _ChatViewState extends State<ChatView> {
                 height: header,
                 onBack: widget.onBack,
                 onToggleContext: widget.onToggleContext,
+                inspectorShown: widget.inspectorShown,
+                onToggleSidebar: widget.onToggleSidebar,
+                sidebarShown: widget.sidebarShown,
               ),
             ),
             // 全应用唯一的底部 Composer（时间线 / 回合流程 / 指挥台三视图统一复用）。
@@ -405,13 +437,12 @@ class _ChatViewState extends State<ChatView> {
           child: Center(
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxWidth),
-              child: fresh
-                  ? block
-                  : FadeSlideIn(
-                      delay: Duration(milliseconds: math.min(i, 5) * 45),
-                      offset: const Offset(0, 10),
-                      child: block,
-                    ),
+              child: FadeSlideIn(
+                enabled: !fresh && _shouldIntro(r.id),
+                delay: Duration(milliseconds: math.min(i, 5) * 45),
+                offset: const Offset(0, 10),
+                child: block,
+              ),
             ),
           ),
         );
@@ -435,6 +466,9 @@ class _ChatHeader extends StatelessWidget {
     required this.height,
     this.onBack,
     this.onToggleContext,
+    this.inspectorShown,
+    this.onToggleSidebar,
+    this.sidebarShown,
   });
 
   final RoomController room;
@@ -442,6 +476,9 @@ class _ChatHeader extends StatelessWidget {
   final double height;
   final VoidCallback? onBack;
   final VoidCallback? onToggleContext;
+  final ValueListenable<bool>? inspectorShown;
+  final VoidCallback? onToggleSidebar;
+  final ValueListenable<bool>? sidebarShown;
 
   @override
   Widget build(BuildContext context) {
@@ -453,14 +490,14 @@ class _ChatHeader extends StatelessWidget {
     return SizedBox(
       height: height,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(compact ? 4 : 24, compact ? 4 : 10, compact ? 8 : 18, 4),
+        padding: EdgeInsets.fromLTRB(compact ? 4 : (onToggleSidebar != null ? 12 : 24), compact ? 4 : 10, compact ? 8 : 18, 4),
         child: LayoutBuilder(
           builder: (context, cons) {
             // 顶栏按可用宽度逐级收纳，保证圆桌名与副标题可读（标题列至少留 130px）：
             // 先省掉副标题里的分支名（侧栏顶部已有），再把成员头像筛选条收进「视图选项」菜单，
             // 最后才把「时间线 / 流程图 / 指挥台 / 待处理」的文字收成只剩图标。
             const minTitle = 140.0, branchTitle = 280.0, restWithLabel = 500.0, restNoLabel = 332.0;
-            final w = cons.maxWidth;
+            final w = cons.maxWidth - (onToggleSidebar != null ? 46 : 0);
             final filterW = 56.0 + (r.memberIds.length + 1) * 29;
             var inlineFilter = !compact;
             var showLabel = true;
@@ -520,6 +557,10 @@ class _ChatHeader extends StatelessWidget {
 
     return Row(
           children: [
+            if (onToggleSidebar != null) ...[
+              _SidebarToggle(onTap: onToggleSidebar!, shown: sidebarShown),
+              const SizedBox(width: 10),
+            ],
             if (onBack != null) ...[
               GlassButton(
                 tooltip: '返回',
@@ -597,7 +638,13 @@ class _ChatHeader extends StatelessWidget {
             ),
             SizedBox(width: compact ? 4 : 8),
             if (onToggleContext != null)
-              _Toolbar(room: room, compact: compact, showLabel: showLabel, onToggleContext: onToggleContext!),
+              _Toolbar(
+                room: room,
+                compact: compact,
+                showLabel: showLabel,
+                onToggleContext: onToggleContext!,
+                inspectorShown: inspectorShown,
+              ),
           ],
         );
   }
@@ -605,9 +652,16 @@ class _ChatHeader extends StatelessWidget {
 
 /// 右上角的玻璃工具胶囊：会议桌开关 + 待审批。
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.room, required this.compact, required this.onToggleContext, this.showLabel = true});
+  const _Toolbar({
+    required this.room,
+    required this.compact,
+    required this.onToggleContext,
+    this.showLabel = true,
+    this.inspectorShown,
+  });
   final RoomController room;
   final bool compact;
+  final ValueListenable<bool>? inspectorShown;
 
   /// 顶栏宽度够时在铃铛旁写上「待处理」。
   final bool showLabel;
@@ -618,9 +672,9 @@ class _Toolbar extends StatelessWidget {
     final app = AppScope.of(context);
     final c = context.colors;
     return ListenableBuilder(
-      listenable: Listenable.merge([app.pendingApprovals, app.pendingQuestions, app.contextOpen, room]),
+      listenable: Listenable.merge([app.pendingApprovals, app.pendingQuestions, ?inspectorShown, room]),
       builder: (context, _) {
-        final open = app.contextOpen.value;
+        final open = inspectorShown?.value ?? false;
         final waiting = app.pendingApprovals.value.where((a) => a.roomId == room.roomId).length;
         final attention = app.attentionCount;
         return LiquidGlass(
@@ -641,9 +695,12 @@ class _Toolbar extends StatelessWidget {
                   onTap: () => showAttentionSheet(context),
                 ),
               _ToolbarButton(
-                icon: compact ? Icons.dashboard_customize_outlined : Icons.view_sidebar_outlined,
-                tooltip: open ? '收起协作面板' : '打开协作面板：任务、纪要、产物、审批',
-                active: open && !compact,
+                icon: Icons.view_sidebar_outlined,
+                glyph: SidebarGlyph(right: true, shown: open, color: open ? c.accent : c.textSecondary),
+                tooltip: compact
+                    ? '打开协作面板：任务、纪要、产物、审批'
+                    : (open ? '收起协作面板（Ctrl+Alt+B）' : '打开协作面板：任务、纪要、产物、审批（Ctrl+Alt+B）'),
+                active: open,
                 onTap: onToggleContext,
               ),
             ],
@@ -663,9 +720,13 @@ class _ToolbarButton extends StatelessWidget {
     this.color,
     this.badge = 0,
     this.label,
+    this.glyph,
   });
 
   final IconData icon;
+
+  /// 代替 [icon] 的自绘图标（例如侧栏开关）。
+  final Widget? glyph;
 
   /// 图标旁的文字（宽度允许时显示），让入口一眼看懂。
   final String? label;
@@ -693,7 +754,7 @@ class _ToolbarButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 18, color: color ?? (active ? c.accent : c.textSecondary)),
+            glyph ?? Icon(icon, size: 18, color: color ?? (active ? c.accent : c.textSecondary)),
             if (label != null) ...[
               const SizedBox(width: 4),
               Text(label!, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: color ?? c.text)),
@@ -709,6 +770,37 @@ class _ToolbarButton extends StatelessWidget {
   }
 }
 
+/// 顶栏最左边的侧栏开关（macOS / iPadOS 工具栏的位置）。
+class _SidebarToggle extends StatelessWidget {
+  const _SidebarToggle({required this.onTap, this.shown});
+  final VoidCallback onTap;
+  final ValueListenable<bool>? shown;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    Widget button(bool open) => Pressable(
+          onTap: onTap,
+          tooltip: open ? '隐藏侧栏（Ctrl+B）' : '显示侧栏（Ctrl+B）',
+          pressScale: 0.9,
+          builder: (context, hi, _) => AnimatedContainer(
+            duration: Motion.fast,
+            width: 36,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: hi ? c.hover : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: SidebarGlyph(shown: open, size: 19, color: hi ? c.text : c.textSecondary),
+          ),
+        );
+    final listenable = shown;
+    if (listenable == null) return button(true);
+    return ValueListenableBuilder<bool>(valueListenable: listenable, builder: (context, open, _) => button(open));
+  }
+}
+
 class _Skeleton extends StatefulWidget {
   const _Skeleton({required this.compact});
   final bool compact;
@@ -717,7 +809,7 @@ class _Skeleton extends StatefulWidget {
   State<_Skeleton> createState() => _SkeletonState();
 }
 
-class _SkeletonState extends State<_Skeleton> with SingleTickerProviderStateMixin {
+class _SkeletonState extends State<_Skeleton> with DecorTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300))..repeat();
 
   @override

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/decor_ticker.dart';
 import '../../core/file_links.dart';
 import '../../core/format.dart';
 import '../../core/motion.dart';
@@ -19,6 +20,7 @@ import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
 import 'debate_labels.dart';
 import 'manual_seat_panel.dart';
+import 'member_call_views.dart';
 import 'process_card.dart';
 import '../process/turn_exchange.dart' show failureReason;
 import 'turn_report.dart';
@@ -198,6 +200,9 @@ class _AgentCardState extends State<_AgentCard> {
         const SizedBox(height: 10),
         TypingDots(color: style.solid),
       ],
+      // 回合里点名其他成员交流 / 质疑 / 求助：单独成块，写明对象和对方的进度。
+      for (final call in widget.room.callPostsOf(m.id))
+        MemberCallBlock(room: widget.room, post: call.value, compact: widget.compact),
       // 人工席位：等你复制整理好的输入、粘贴外部助手的回复。
       if (streaming) ManualSeatSlot(key: ValueKey('manual-seat:${m.id}'), room: widget.room, message: m),
       if (widget.room.turnReportOf(m) case final report?) ...[
@@ -358,6 +363,8 @@ class _Header extends StatelessWidget {
           ),
         ),
         RecipientArrow(to: to ?? m.to),
+        // 成员之间的往来：回应了谁的质疑 / 求助，或收到了谁的回应。
+        ?callHeaderTag(context, m),
         // 讨论协议：阶段、置信度、质询了谁、回应了哪些争点。
         if (DebateStamp.of(m.meta) case final s?) ...[
           Tag(debateCaption(s), color: c.accent, icon: debateIcon(s.phase)),
@@ -662,7 +669,7 @@ class _Shimmer extends StatefulWidget {
   State<_Shimmer> createState() => _ShimmerState();
 }
 
-class _ShimmerState extends State<_Shimmer> with SingleTickerProviderStateMixin {
+class _ShimmerState extends State<_Shimmer> with DecorTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
 
   @override

@@ -4,6 +4,7 @@ import 'collab_models.dart';
 import 'debate_models.dart';
 import 'orchestrator_models.dart';
 
+export 'call_models.dart';
 export 'collab_models.dart';
 export 'debate_models.dart';
 export 'orchestrator_models.dart';
@@ -1848,6 +1849,9 @@ class HostCapabilities {
   bool get hostHealth => has('host.health');
   bool get hostSettings => has('host.settings');
   bool get hostStorage => has('host.storage');
+
+  /// 远程浏览主机上的文件夹（手机等远程设备选择项目 / 工作目录）。
+  bool get hostDirectories => has('host.directories');
   bool get hostUsage => has('host.usage');
   bool get runtimesAcpProfiles => has('runtimes.acpProfiles');
   bool get hostAutomations => has('host.automations');
@@ -1860,6 +1864,9 @@ class HostCapabilities {
 
   /// 人工席位：宿主整理 Markdown 输入，用户粘贴外部回复（`POST …/manual-reply`）。
   bool get membersManualSeat => has('members.manualSeat');
+
+  /// 对话模式里成员可以互相点名交流、质疑、求助（send_message 的 intent，见 call_models.dart）。
+  bool get membersCalls => has('members.calls');
   bool get artifactsPreview => has('artifacts.preview') || has('files.browse');
 
   factory HostCapabilities.fromJson(Json j) => HostCapabilities(
@@ -3112,6 +3119,82 @@ class DirListing {
         path: j['path'] as String? ?? '',
         items: _maps(j['items']).map(DirEntry.fromJson).toList(),
         nextOffset: (j['nextOffset'] as num?)?.toInt(),
+      );
+}
+
+/// 主机上的一个文件夹（GET /api/v1/host/directories，能力位 host.directories）。
+@immutable
+class HostDirEntry {
+  const HostDirEntry({required this.name, required this.path, this.git = false, this.projectId});
+  final String name;
+  final String path;
+
+  /// 这个文件夹本身是 Git 仓库，可以直接打开为项目。
+  final bool git;
+
+  /// 已经登记为项目时的项目 ID。
+  final String? projectId;
+
+  factory HostDirEntry.fromJson(Json j) => HostDirEntry(
+        name: j['name'] as String? ?? '',
+        path: j['path'] as String? ?? '',
+        git: j['git'] == true,
+        projectId: j['projectId'] as String?,
+      );
+}
+
+/// 主机上的常用位置（主目录、桌面、文档、下载、默认项目目录、已打开的项目、磁盘）。
+@immutable
+class HostDirShortcut {
+  const HostDirShortcut({required this.label, required this.path, required this.kind});
+  final String label;
+  final String path;
+
+  /// home | folder | projectsHome | project | drive
+  final String kind;
+
+  factory HostDirShortcut.fromJson(Json j) => HostDirShortcut(
+        label: j['label'] as String? ?? '',
+        path: j['path'] as String? ?? '',
+        kind: j['kind'] as String? ?? 'folder',
+      );
+}
+
+/// 主机上一层文件夹的列表。[path] 为空表示“常用位置与磁盘”（看 [shortcuts]）。
+@immutable
+class HostDirListing {
+  const HostDirListing({
+    required this.path,
+    this.parent,
+    this.separator = '\\',
+    this.git = false,
+    this.projectId,
+    this.items = const [],
+    this.truncated = false,
+    this.shortcuts = const [],
+  });
+  final String path;
+
+  /// 上一级；空串表示回到常用位置与磁盘，null 表示已在最上层。
+  final String? parent;
+  final String separator;
+  final bool git;
+  final String? projectId;
+  final List<HostDirEntry> items;
+  final bool truncated;
+  final List<HostDirShortcut> shortcuts;
+
+  bool get isRoots => path.isEmpty;
+
+  factory HostDirListing.fromJson(Json j) => HostDirListing(
+        path: j['path'] as String? ?? '',
+        parent: j['parent'] as String?,
+        separator: j['separator'] as String? ?? '\\',
+        git: j['git'] == true,
+        projectId: j['projectId'] as String?,
+        items: _maps(j['items']).map(HostDirEntry.fromJson).toList(),
+        truncated: j['truncated'] == true,
+        shortcuts: _maps(j['shortcuts']).map(HostDirShortcut.fromJson).toList(),
       );
 }
 

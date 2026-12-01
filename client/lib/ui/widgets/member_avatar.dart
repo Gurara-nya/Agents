@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/decor_ticker.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
@@ -34,7 +35,7 @@ class MemberAvatar extends StatefulWidget {
   State<MemberAvatar> createState() => _MemberAvatarState();
 }
 
-class _MemberAvatarState extends State<MemberAvatar> with SingleTickerProviderStateMixin {
+class _MemberAvatarState extends State<MemberAvatar> with DecorTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1700));
 
   bool get _animated =>

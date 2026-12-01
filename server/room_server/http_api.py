@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
+from . import host_dirs
 from .autocomplete_api import AutocompleteApi
 from .board_service import BoardService
 from .collaboration_api import CollaborationAPI
@@ -456,6 +457,15 @@ class RoomHttpServer(TableRoutes):
             return self.effects.status()
         if path == ["host", "storage"] and method == "GET":
             return self.settings.storage()
+        if path == ["host", "directories"] and method == "GET":
+            # 远程设备（手机、另一台电脑）选择项目 / 工作目录：只列文件夹，不列文件。
+            return await asyncio.to_thread(
+                host_dirs.browse,
+                query.get("path"),
+                hidden=query.get("hidden") == "true",
+                projects_home=self.files.home,
+                projects=self.db.list_projects(),
+            )
         if path == ["host", "settings"] and method == "GET":
             result = self.settings.get()
             return web.json_response(result, headers={"ETag": result["etag"]})

@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/decor_ticker.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
@@ -96,7 +97,7 @@ class Sidebar extends StatelessWidget {
     );
 
     if (!framed) return content;
-    return GlassPanel(radius: Radii.panel, child: content);
+    return GlassPanel(radius: Radii.panel, wallpaperOnly: true, child: content);
   }
 }
 
@@ -457,7 +458,7 @@ class _ActivityDots extends StatefulWidget {
   State<_ActivityDots> createState() => _ActivityDotsState();
 }
 
-class _ActivityDotsState extends State<_ActivityDots> with SingleTickerProviderStateMixin {
+class _ActivityDotsState extends State<_ActivityDots> with DecorTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200));
 
   @override

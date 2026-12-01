@@ -35,6 +35,8 @@ class FlutterWindow : public Win32Window {
   void HideToTray();
   void ShowTrayContextMenu();
   void QuitApplication();
+  // Windows notification (tray balloon, shown as a toast on Windows 10/11).
+  void ShowTrayNotification(const std::wstring& title, const std::wstring& body);
 
   // The project to run.
   flutter::DartProject project_;
@@ -58,6 +60,9 @@ class FlutterWindow : public Win32Window {
   UINT show_window_msg_ = 0;
   HICON tray_icon_ = nullptr;
   std::wstring tray_tooltip_ = L"Agents \u5706\u684C\u5DE5\u4F5C\u53F0";
+  // Payload of the last notification (tag / roomId / kind / targetId), sent back
+  // to Dart when the user clicks it.
+  flutter::EncodableMap last_notification_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

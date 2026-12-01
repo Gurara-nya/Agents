@@ -9,6 +9,7 @@ import '../../data/remote_backend.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/segmented_pill.dart';
+import 'host_folder_picker.dart';
 import 'project_sheet.dart';
 import 'sheet.dart';
 
@@ -406,7 +407,12 @@ class _HostViewState extends State<_HostView> {
                   onTap: busy
                       ? null
                       : () => _work(() async {
-                            final path = await RemoteBackend.platform.invokeMethod<String>('pickDirectory');
+                            final typed = folder.text.trim();
+                            final path = await pickHostFolder(
+                              context,
+                              initialPath: typed.isEmpty ? null : typed,
+                              title: '选择要打开的项目目录',
+                            );
                             if (path != null) folder.text = path;
                           }),
                 ),

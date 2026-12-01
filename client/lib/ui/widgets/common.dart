@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/decor_ticker.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import 'glass.dart';
@@ -102,12 +103,16 @@ class GlassPanel extends StatelessWidget {
     this.color,
     this.shadow = true,
     this.elevation = 1.0,
+    this.wallpaperOnly = false,
   });
 
   final Widget child;
   final double radius;
   final EdgeInsetsGeometry? padding;
   final bool blur;
+
+  /// 见 [LiquidGlass.wallpaperOnly]。
+  final bool wallpaperOnly;
   final Color? color;
   final bool shadow;
   final double elevation;
@@ -121,6 +126,7 @@ class GlassPanel extends StatelessWidget {
           tint: color,
           shadow: shadow,
           elevation: elevation,
+          wallpaperOnly: wallpaperOnly,
           child: child,
         ),
       );
@@ -409,7 +415,7 @@ class TypingDots extends StatefulWidget {
   State<TypingDots> createState() => _TypingDotsState();
 }
 
-class _TypingDotsState extends State<TypingDots> with SingleTickerProviderStateMixin {
+class _TypingDotsState extends State<TypingDots> with DecorTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
 
   @override
@@ -473,7 +479,7 @@ class BlinkingCaret extends StatefulWidget {
   State<BlinkingCaret> createState() => _BlinkingCaretState();
 }
 
-class _BlinkingCaretState extends State<BlinkingCaret> with SingleTickerProviderStateMixin {
+class _BlinkingCaretState extends State<BlinkingCaret> with DecorTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
   late final CurvedAnimation _opacity = CurvedAnimation(parent: _c, curve: Curves.easeInOut);
 
@@ -523,7 +529,7 @@ class PulseDot extends StatefulWidget {
   State<PulseDot> createState() => _PulseDotState();
 }
 
-class _PulseDotState extends State<PulseDot> with SingleTickerProviderStateMixin {
+class _PulseDotState extends State<PulseDot> with DecorTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
 
   void _sync() {

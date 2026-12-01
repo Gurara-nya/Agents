@@ -212,7 +212,15 @@ class ManualSeatFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(preview["body"], "建议加入幂等键。")
         self.assertEqual(
             preview["handoff"],
-            {"to": ["sol"], "note": "请复核断网场景", "unknown": [], "source": "block", "deliver": True, "reason": None},
+            {
+                "to": ["sol"],
+                "note": "请复核断网场景",
+                "intent": "talk",
+                "unknown": [],
+                "source": "block",
+                "deliver": True,
+                "reason": None,
+            },
         )
         self.assertFalse(preview["accepted"])
         await self.call("POST", endpoint, {"turnKey": "other", "body": reply}, code=409)
@@ -244,6 +252,36 @@ class ManualSeatFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.s.message("r", key)["body"], "回答完毕。")
         self.assertFalse([m for m in self.s.messages("r") if m["authorId"] == "outside" and m["id"] != key])
         self.assertFalse(self.runs)
+
+    async def test_handoff_block_can_challenge_and_the_answer_comes_back(self):
+        """交付块写 intent: 质疑 时按成员点名发出；Sol 的回应交回席位，席位再等一次转交，结论交回用户。"""
+        key, _ = await self.ask("challenge-ask", "缓存方案怎么定？")
+        endpoint = "rooms/r/members/outside/manual-reply"
+        reply = "我倾向版本号校验。\n\n```handoff\nto: Sol\nintent: 质疑\n```"
+        preview = await self.call("POST", endpoint, {"turnKey": key, "body": reply, "dryRun": True})
+        self.assertEqual((preview["handoff"]["intent"], preview["handoff"]["deliver"]), ("challenge", True))
+        # 只改方式、不改收件人：沿用交付块里的收件人和说明。
+        switched = await self.call(
+            "POST", endpoint, {"turnKey": key, "body": reply, "dryRun": True, "handoff": {"to": ["sol"], "intent": "ask"}}
+        )
+        self.assertEqual((switched["handoff"]["intent"], switched["handoff"]["source"]), ("ask", "override"))
+        await self.call("POST", endpoint, {"turnKey": key, "body": reply}, code=200)
+
+        follow = await self.waiting(previous=key)
+        call = next(m for m in self.s.messages("r") if m["authorId"] == "outside" and (m.get("meta") or {}).get("call"))
+        self.assertEqual(call["meta"]["call"]["intent"], "challenge")
+        self.assertEqual((call["body"], call["to"]), ("请回应上面这条回复里对你的质疑。", ["sol"]))
+        answer = next(m for m in self.s.messages("r") if (m.get("meta") or {}).get("callReply"))
+        self.assertEqual((answer["authorId"], answer["to"], answer["body"]), ("sol", ["outside"], "已复核"))
+        brief = (await self.call("GET", f"rooms/r/turns/{follow}/context"))["text"]
+        self.assertIn("## 成员之间的往来", brief)
+        self.assertIn("Sol 回应了你的质疑", brief)
+        self.assertIn("在回复末尾再写一个交付块", brief)
+        self.assertNotIn("send_message", brief)
+        await self.call("POST", endpoint, {"turnKey": follow, "body": "接受，结论是版本号校验。"}, code=200)
+        await self.wait_for(lambda: self.s.message("r", follow)["state"] == "done")
+        done = self.s.message("r", follow)
+        self.assertEqual((done["to"], done["meta"]["callFollowUp"]["with"]), (["user"], "sol"))
 
     async def test_cancel_while_waiting(self):
         key, peer = await self.ask("ask", "会被取消")

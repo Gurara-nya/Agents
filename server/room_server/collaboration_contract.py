@@ -343,6 +343,7 @@ def types(s):
             "to note unknown deliver",
             to=IDS,
             note=S,
+            intent=enum("talk", "challenge", "ask"),
             unknown=IDS,
             source=nullable(enum("block", "line", "override")),
             deliver=B,
@@ -535,7 +536,12 @@ def routes(add, paths, schemas):
             body=S,
             dryRun=B,
             deliver=B,
-            handoff=obj("to", to=IDS, note=S),
+            handoff=obj(
+                "to",
+                to=IDS,
+                note=S,
+                intent={**enum("talk", "challenge", "ask"), "description": "交流 / 质疑 / 求助；不填时沿用回复里交付块写的方式"},
+            ),
             report=obj(
                 status=enum(*REPORT_STATUSES),
                 summary=S,

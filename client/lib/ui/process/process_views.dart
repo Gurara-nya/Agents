@@ -13,7 +13,9 @@ import '../../state/app_controller.dart';
 import '../../state/process_parse.dart';
 import '../../state/room_controller.dart';
 import '../../state/turn_process.dart';
+import '../chat/member_call_views.dart' show callIcon;
 import '../context/diff_view.dart';
+import '../widgets/bounded_scroll.dart';
 import '../widgets/common.dart';
 
 /// 工作过程的通用渲染：终端输出（ANSI 颜色）、逐文件差异、步骤图标与一行摘要、用量。
@@ -210,12 +212,12 @@ class _TerminalBlockState extends State<TerminalBlock> {
             child: !_open || !hasOutput
                 ? const SizedBox(width: double.infinity)
                 : Container(
-                    constraints: BoxConstraints(maxHeight: w.maxOutputHeight),
                     decoration: BoxDecoration(border: Border(top: BorderSide(color: c.divider))),
                     child: w.output == null || w.output!.isEmpty
                         ? Padding(padding: const EdgeInsets.all(10), child: TypingDots(color: c.textTertiary, size: 4))
-                        : SingleChildScrollView(
-                            reverse: true,
+                        : BoundedScrollArea(
+                            maxHeight: w.maxOutputHeight,
+                            tail: true,
                             padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -294,9 +296,8 @@ class _DiffFilesViewState extends State<DiffFilesView> {
               alignment: Alignment.topLeft,
               child: _open.contains(i) && files[i].patch.isNotEmpty
                   ? Container(
-                      constraints: BoxConstraints(maxHeight: widget.maxDiffHeight),
                       margin: const EdgeInsets.fromLTRB(6, 0, 6, 6),
-                      child: SingleChildScrollView(child: DiffView(diff: files[i].patch)),
+                      child: BoundedScrollArea(maxHeight: widget.maxDiffHeight, child: DiffView(diff: files[i].patch)),
                     )
                   : const SizedBox(width: double.infinity),
             ),
@@ -405,6 +406,9 @@ class FileRow extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 IconData stepIcon(ProcessStep s) {
+  if ((s.attributes['tool'] ?? s.attributes['toolName']) == 'send_message') {
+    if (CallIntentInfo.parse(s.attributes['callIntent']) case final intent?) return callIcon(intent);
+  }
   final a = actionOf(s);
   if (a != null) {
     return switch (a.kind) {
@@ -445,11 +449,19 @@ IconData stepIcon(ProcessStep s) {
   };
 }
 
-/// 步骤的一行摘要（流程卡片、详情时间线的标题行）。
-String stepHeadline(TurnProcess p, ProcessStep s) {
+/// 步骤的一行摘要（流程卡片、详情时间线的标题行）。[nameOf] 把成员 ID 换成名字（点名其他成员时用）。
+String stepHeadline(TurnProcess p, ProcessStep s, {String Function(String id)? nameOf}) {
   String firstLine(String? t) {
     final line = (t ?? '').trim().split('\n').firstWhere((l) => l.trim().isNotEmpty, orElse: () => '').trim();
     return line.replaceAll('`', '');
+  }
+
+  // 成员之间的点名：send_message 带 intent 时写“质疑 Sol”“向 Sol 求助”，而不是工具名。
+  if ((s.attributes['tool'] ?? s.attributes['toolName']) == 'send_message') {
+    if (CallIntentInfo.parse(s.attributes['callIntent']) case final intent?) {
+      final ids = [for (final id in (s.attributes['targetMemberIds'] as List?) ?? const []) if (id is String) id];
+      return intent.phrase(ids.isEmpty ? '成员' : ids.map(nameOf ?? (id) => id).join('、'));
+    }
   }
 
   if (s.kind == 'narration' || s.kind == 'summary') {

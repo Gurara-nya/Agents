@@ -256,12 +256,15 @@ class DiscussionMachine:
             and task.get("id") == row["task"]
             and task.get("status") != "stopped"
         )
+        wake = None
         with self.s.transaction():
-            destination = self.s.message(room, row["source"])["authorId"]
             if debating:
                 self.s.change(room, mid, body=answer, state="done", to=self.debate_recipients(task, row))
             elif not structured:
-                self.s.change(room, mid, body=answer, state="done", to=[destination])
+                # 成员之间的点名：回复交回发起者，质疑 / 求助时再唤醒 TA 一次（见 member_calls）。
+                to, extra, wake = self.call_route(row)
+                fields = {"meta": {**(self.s.message(room, mid).get("meta") or {}), **extra}} if extra else {}
+                self.s.change(room, mid, body=answer, state="done", to=to, **fields)
             self.trace.step(
                 room,
                 mid,
@@ -274,6 +277,9 @@ class DiscussionMachine:
             )
             self.s.delivery(room, row["source"], member, "done")
             transition(self.s, row["id"], "done")
+            if wake:
+                self.s.save("depth", room, mid, self.s.obj("depth", room, row["source"], 0) + 1)
+                self.s.enqueue(room, mid, wake)
             if debating:
                 self.debate_settled(row, "done", answer)
             scoped = getattr(self, "orchestrator", None) and self.orchestrator.linked(room, mid)
@@ -378,6 +384,8 @@ class DiscussionMachine:
         if structured:
             self.task_card(room, task, "doing" if next_member else "review", next_member or "user")
             self.effects.wake.set()
+        if wake:
+            self.kick()
 
     def control(self, room, command, task_id=None):
         task = self.s.task(room, task_id)
@@ -446,8 +454,8 @@ class DiscussionMachine:
         depth = self.s.obj("depth", room, source, 0)
         if depth >= 32 and not row["task"]:
             raise Conflict("已达到交接上限，请将结论交给用户")
-        if self.s.obj("mode", room, source) == "fanout" and any(m != "user" for m in to):
-            raise Conflict("各自作答模式请直接向用户回复")
+        # 对话模式（点名、各自作答）里成员可以自由点名彼此：交流、质疑或求助（见 member_calls）。
+        targets = [m for m in to if m != "user"]
         if row["task"]:
             task = self.s.task(room, row["task"])
             planned = (
@@ -461,9 +469,13 @@ class DiscussionMachine:
             ):
                 raise Conflict("只可在本次讨论范围内交接")
         mid = "post_" + digest(json.dumps([row["reply"], to, args], sort_keys=True, ensure_ascii=False))[:24]
+        call = None
         with self.s.transaction():
             existing = self.s.obj("posts", room, str(row["id"]), [])
-            if mid not in existing:
+            if mid in existing:
+                call = (self.s.message(room, mid).get("meta") or {}).get("call")
+            else:
+                call = self.new_call(room, member, row, targets, args) if targets and not row["task"] else None
                 self.s.post(
                     room,
                     member,
@@ -472,13 +484,22 @@ class DiscussionMachine:
                     mid=mid,
                     reply_to=args.get("replyTo") or args.get("reply_to") or source,
                     round_source=source,
-                    meta={"producerTurnKey": row["reply"]},
+                    meta={"producerTurnKey": row["reply"], **({"call": call} if call else {})},
                 )
                 self.s.save("posts", room, str(row["id"]), [*existing, mid])
                 self.s.save("depth", room, mid, depth + 1)
                 if not row["task"]:
-                    for target in to:
-                        if target != "user":
-                            self.s.enqueue(room, mid, target)
+                    for target in targets:
+                        self.s.enqueue(room, mid, target)
         self.kick()
-        return {"id": mid, "accepted": True, "to": to}
+        receipt = {"id": mid, "accepted": True, "to": to}
+        if call:
+            names = "、".join(self.s.profiles.profile(m)["name"] for m in call["targets"])
+            receipt.update(
+                intent=call["intent"],
+                expectReply=call["expectReply"],
+                next=f"已唤醒 {names}；"
+                + ("TA 的回复会交回给你，并再唤醒你一次。" if call["expectReply"] else "TA 的回复会交给你，但不会唤醒你。")
+                + "现在可以照常写完你的回复。",
+            )
+        return receipt

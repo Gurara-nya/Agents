@@ -8,6 +8,7 @@ import 'autocomplete_models.dart';
 import 'backend.dart';
 import 'events.dart';
 import 'mock_autocomplete.dart';
+import 'mock_host_folders.dart';
 import 'mock_process.dart';
 import 'mock_seed.dart';
 import 'models.dart';
@@ -131,7 +132,7 @@ class MockBackend implements RoomBackend {
     _ambient = Timer(const Duration(seconds: 24), _ambientMessage);
     return const HostInfo(
       name: '演示主机',
-      version: 'room-server 1.1.0（圆桌指挥者模拟）',
+      version: 'room-server 1.2.0（圆桌指挥者模拟）',
       runtimes: [
         'codex app-server 0.171.0-alpha.13.2',
         'agy acp 1.5.18',
@@ -212,6 +213,7 @@ class MockBackend implements RoomBackend {
           'orchestrator.checkIds',
           'members.aliases',
           'members.agentPage',
+          'members.calls',
         },
         localClient: true,
         projectsHome: r'D:\work\Agents Projects',
@@ -964,6 +966,7 @@ class MockBackend implements RoomBackend {
     bool deliver = true,
     List<String>? handoffTo,
     String? handoffNote,
+    CallIntent? handoffIntent,
     Json? report,
   }) async =>
       throw const BackendException('演示模式没有人工席位的回合，请连接宿主后使用', code: 'not_supported');
@@ -1434,8 +1437,15 @@ class MockBackend implements RoomBackend {
         return;
       case SendMode.direct:
       case SendMode.fanout:
+        final call = _demoCall(r, _name, _rooms[r.roomId]?.memberIds ?? const []);
         for (var i = 0; i < r.recipients.length; i++) {
-          final turn = _Turn(roomId: r.roomId, memberId: r.recipients[i], triggerId: userMsg.id, prompt: r.body);
+          final turn = _Turn(
+            roomId: r.roomId,
+            memberId: r.recipients[i],
+            triggerId: userMsg.id,
+            prompt: r.body,
+            call: call != null && call.$1 == r.recipients[i] ? call.$2 : null,
+          );
           unawaited(_delayedTurn(Duration(milliseconds: 180 + i * 520), turn));
         }
       case SendMode.discuss:
@@ -2796,6 +2806,86 @@ class MockBackend implements RoomBackend {
     await _enqueueTurn(t);
   }
 
+  /// 你在对话里要成员互相反驳 / 求助 / 交流时，演示成员自己点名（宿主里是成员调用 send_message）。
+  /// 谁点名谁按消息里先后提到的名字定：“Carbon 去反驳 Astra”是 Carbon 质疑 Astra，“不确定就向 Sol 求助”是
+  /// 被你问到的成员向 Sol 求助；没写名字时，各自作答由第一位点名第二位，单独提问点名桌上的下一位成员。
+  static (String, _CallPlan)? _demoCall(SendMessageRequest r, String Function(String id) name, List<String> members) {
+    if ((r.mode != SendMode.fanout && r.mode != SendMode.direct) || r.recipients.isEmpty) return null;
+    final text = r.body;
+    final intent = RegExp('反驳|质疑|辩|挑战|挑刺').hasMatch(text)
+        ? CallIntent.challenge
+        : RegExp('求助|请教|帮忙|帮帮').hasMatch(text)
+            ? CallIntent.ask
+            : RegExp('交流|互相|讨论一下|聊聊').hasMatch(text)
+                ? CallIntent.talk
+                : null;
+    if (intent == null) return null;
+    final lower = text.toLowerCase();
+    int at(String id) => lower.indexOf(name(id).toLowerCase());
+    final mentioned = [for (final id in {...r.recipients, ...members}) if (at(id) >= 0) id]
+      ..sort((a, b) => at(a).compareTo(at(b)));
+    final caller = mentioned.where(r.recipients.contains).firstOrNull ?? r.recipients.first;
+    // 单独提问时只在消息里点了另一位成员的名字才演示，免得普通的“帮忙看看”也触发点名。
+    final target = mentioned.where((id) => id != caller).firstOrNull ??
+        (r.mode == SendMode.fanout ? r.recipients.where((id) => id != caller).firstOrNull : null);
+    if (target == null) return null;
+    final who = name(target);
+    return (caller, _CallPlan(
+      target: target,
+      intent: intent,
+      body: switch (intent) {
+        CallIntent.challenge => '$who，你的方案默认单实例部署：多实例下本地缓存会各自过期，读到旧数据怎么办？'
+            '请给出一致性怎么保证，或者说明为什么可以接受。',
+        CallIntent.ask => '$who，断网重试的上限和退避间隔我拿不准，按你的经验应该定多少？',
+        CallIntent.talk => '$who，我倾向先补幂等键再谈缓存，你那边怎么排优先级？',
+      },
+    ));
+  }
+
+  /// 演示：被点名的成员回应（交回发起者）；质疑 / 求助时再唤醒发起者跟进，结论交回给你。
+  Future<void> _answerCall(String roomId, String caller, Message post, _CallPlan plan) async {
+    final callerName = _name(caller);
+    final replyId = await _enqueueTurn(_Turn(
+      roomId: roomId,
+      memberId: plan.target,
+      triggerId: post.id,
+      prompt: plan.body,
+      replyTo: [caller],
+      callBody: switch (plan.intent) {
+        CallIntent.challenge => '$callerName 说得对，多实例下确实有问题。我修正一下：缓存条目带上版本号，'
+            '写入时递增，读取发现版本落后就回源；单实例时退化成原来的做法。\n\n'
+            '但我坚持不上分布式锁——这个场景读多写少，锁的代价比偶尔回源高。',
+        CallIntent.ask => '建议上限 3 次、指数退避（0.5s → 1s → 2s），最后一次失败写入台账等人工处理。',
+        CallIntent.talk => '同意先补幂等键，缓存可以放到下一轮再看。',
+      },
+      meta: {
+        'callReply': {
+          'callId': post.id,
+          'caller': caller,
+          'intent': plan.intent.name,
+          'wakes': plan.expectReply,
+          'origin': userId,
+        },
+      },
+    ));
+    if (replyId == null || !plan.expectReply || _closed) return;
+    await _enqueueTurn(_Turn(
+      roomId: roomId,
+      memberId: caller,
+      triggerId: replyId,
+      prompt: _find(roomId, replyId)?.body ?? '',
+      replyTo: const [userId],
+      callBody: switch (plan.intent) {
+        CallIntent.challenge => '接受 ${_name(plan.target)} 的修正：版本号校验能解决多实例的一致性，'
+            '不加锁我也认可。结论：缓存带版本号，读到旧版本就回源。',
+        _ => '按 ${_name(plan.target)} 的建议定下来了：重试 3 次、指数退避，失败写入台账。',
+      },
+      meta: {
+        'callFollowUp': {'callId': post.id, 'replyId': replyId, 'with': plan.target, 'intent': plan.intent.name},
+      },
+    ));
+  }
+
   Future<String?> _enqueueTurn(_Turn t) {
     final mid = t.memberId;
     final busy = (_inflight[mid] ?? 0) > 0;
@@ -2850,6 +2940,7 @@ class MockBackend implements RoomBackend {
       createdAt: DateTime.now(),
       state: MessageState.streaming,
       processRef: ProcessRef(turnKey: msgId),
+      meta: t.meta,
     ));
     await _sleep(240);
     _process.ready(msgId);
@@ -2980,6 +3071,51 @@ class MockBackend implements RoomBackend {
       planDone.add(planItems.length - 1);
     }
 
+    // 演示：答完后点名另一位成员（send_message 带 intent），对方的回应交回并唤醒自己跟进。
+    if (t.call case final plan? when !cancelled()) {
+      _setMember(mid, (m) => m.copyWith(status: MemberStatus.tool, activity: plan.intent.progress(_name(plan.target))));
+      final stepId = newId('mcp');
+      _process.step(
+        msgId,
+        group: 'tools',
+        kind: 'tool',
+        source: stepId,
+        title: 'send_message',
+        status: StepStatus.running,
+        attributes: {
+          'toolKind': 'mcp',
+          'server': 'roundtable',
+          'tool': 'send_message',
+          'targetMemberIds': [plan.target],
+          'callIntent': plan.intent.name,
+        },
+      );
+      await _sleep(260);
+      final post = Message(
+        id: newId('post'),
+        roomId: roomId,
+        authorId: mid,
+        to: [plan.target],
+        replyToId: t.triggerId,
+        createdAt: DateTime.now(),
+        body: plan.body,
+        deliveries: {plan.target: DeliveryState.queued},
+        deliveryRecords: {plan.target: const DeliveryRecord(state: 'queued')},
+        meta: {
+          'producerTurnKey': msgId,
+          'call': {
+            'intent': plan.intent.name,
+            'expectReply': plan.expectReply,
+            'targets': [plan.target],
+            'origin': userId,
+          },
+        },
+      );
+      _addMessage(post);
+      _process.step(msgId, group: 'tools', kind: 'tool', source: stepId, status: StepStatus.done);
+      unawaited(_answerCall(roomId, mid, post, plan));
+    }
+
     final wasCancelled = cancelled();
     final answer = _find(roomId, msgId)?.body ?? '';
     if (!wasCancelled) {
@@ -3005,7 +3141,7 @@ class MockBackend implements RoomBackend {
       state: wasCancelled ? MessageState.cancelled : MessageState.done,
       processRef: ProcessRef(turnKey: msgId, summary: _process.summaryOf(msgId)),
     );
-    _patchDelivery(roomId, t.triggerId, mid, wasCancelled ? DeliveryState.failed : DeliveryState.done);
+    _patchDelivery(roomId, t.triggerId, mid, wasCancelled ? DeliveryState.failed : DeliveryState.done, replyId: msgId);
     _setMember(mid, (m) => m.copyWith(status: MemberStatus.idle, activity: null, modelVerified: true));
     _cancel[mid] = false;
     if (wasCancelled) {
@@ -3467,6 +3603,14 @@ class MockBackend implements RoomBackend {
 
   _Script _script(String mid, _Turn t) {
     final p = _firstLine(t.prompt, max: 18);
+    if (t.callBody case final body?) {
+      return _Script(
+        activity: CallReply.of(t.meta) != null ? '回应点名' : '跟进回应',
+        thought: '先看清对方说的「$p」，再决定接受、坚持还是修正。',
+        tools: const [_ToolScript('查阅原文 get_message', ToolKind.read)],
+        body: ({rejected = false, ranCommand = false}) => body,
+      );
+    }
     if (t.debateBody case final body?) {
       return _Script(
         activity: '圆桌讨论',
@@ -3647,6 +3791,12 @@ class MockBackend implements RoomBackend {
   Future<DirListing> listDirectory(String projectId, String path, {int offset = 0, int limit = 200, String? type}) async {
     await _sleep(50);
     return _roster.listDirectory(projectId, path);
+  }
+
+  @override
+  Future<HostDirListing> browseHostDirectories(String? path, {bool hidden = false}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    return demoHostFolders(path, projects: [for (final p in _projects) (id: p.id, name: p.name, path: p.path)], hidden: hidden);
   }
 
   @override
@@ -3844,6 +3994,9 @@ class _Turn {
     this.next,
     this.discussionMode = false,
     this.debateBody,
+    this.callBody,
+    this.meta = const {},
+    this.call,
   });
   final String roomId;
   final String memberId;
@@ -3855,6 +4008,25 @@ class _Turn {
 
   /// 讨论协议回合的正文（模拟成员按阶段发言）。
   final String? debateBody;
+
+  /// 成员点名往来里的回应 / 跟进正文。
+  final String? callBody;
+
+  /// 回复消息的 meta（callReply / callFollowUp）。
+  final Json meta;
+
+  /// 这一回合答完后要点名的成员（演示“Astra 反驳 Sol”）。
+  final _CallPlan? call;
+}
+
+/// 演示：成员在回合里点名另一位成员交流 / 质疑 / 求助。
+class _CallPlan {
+  const _CallPlan({required this.target, required this.intent, required this.body});
+  final String target;
+  final CallIntent intent;
+  final String body;
+
+  bool get expectReply => intent != CallIntent.talk;
 }
 
 class _ToolScript {

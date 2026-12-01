@@ -11,6 +11,7 @@ import '../members/model_tab.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
+import 'host_folder_picker.dart';
 import 'member_sheet.dart';
 import 'sheet.dart';
 
@@ -1075,6 +1076,35 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
     }
   }
 
+  /// 在主机的整个磁盘里选目录：落在已登记项目里就直接定位过去；否则把它（Git 仓库）登记为项目再选中。
+  Future<void> _pickOther() async {
+    try {
+      final picked = await pickHostFolder(context, title: '选择成员的工作目录', confirmLabel: '用这个目录');
+      if (picked == null || !mounted) return;
+      for (final p in app.projects) {
+        final rel = relativeToRoot(p.path, picked);
+        if (rel == null) continue;
+        setState(() {
+          _pid = p.id;
+          _path = '';
+          _listing = null;
+        });
+        await _open(rel);
+        return;
+      }
+      final project = await app.registerHostFolder(picked);
+      if (!mounted) return;
+      setState(() {
+        _pid = project.id;
+        _path = '';
+        _listing = null;
+      });
+      await _open('');
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = describeMemberError(e));
+    }
+  }
+
   void _selectProject(String id) {
     if (id == _pid) return;
     setState(() {
@@ -1147,6 +1177,12 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
                         ),
                       ),
                     ),
+                  if (app.projects.isNotEmpty) const Divider(height: 9),
+                  MenuItemButton(
+                    onPressed: _pickOther,
+                    leadingIcon: const Icon(Icons.travel_explore_rounded, size: 15),
+                    child: const Text('在主机上选择其他目录…'),
+                  ),
                 ],
                 builder: (context, menu, _) => Pressable(
                   onTap: () => menu.isOpen ? menu.close() : menu.open(),

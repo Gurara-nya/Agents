@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/adaptive.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../state/app_controller.dart';
@@ -14,8 +17,16 @@ import '../sheets/search_sheet.dart';
 import '../sidebar/sidebar.dart';
 import '../widgets/common.dart';
 import 'approval_toast.dart';
+import 'page_stack.dart';
 
-/// 断点：≥1180 三栏；720–1180 两栏 + 右侧抽屉；<720 单栏页面栈（手机）。
+/// 断点（逻辑像素）：
+/// * <720：手机，单栏页面栈（圆桌列表 → 聊天 → 协作面板），支持安卓预测式返回；
+/// * 720–1180：平板、折叠屏内屏：左侧栏 + 聊天，协作面板从右侧浮出（iPad 的 Slide Over）；
+/// * ≥1180：左侧栏 + 聊天 + 协作面板三栏并排。
+///
+/// 宽屏时左右两侧都能从工具栏收起（Ctrl+B / Ctrl+Alt+B），状态会记住；
+/// 折叠屏半开成书本形态时按折痕分成左右两半，内容不压在折痕上。
+/// 所有面板都让开状态栏（通知栏）、导航条 / 任务栏（Dock）和刘海，壁纸照常铺满全屏。
 abstract final class Breakpoints {
   static const double expanded = 1180;
   static const double medium = 720;
@@ -30,12 +41,31 @@ class WorkspaceShell extends StatefulWidget {
   State<WorkspaceShell> createState() => _WorkspaceShellState();
 }
 
-class _WorkspaceShellState extends State<WorkspaceShell> {
+class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   _Page _page = _Page.rooms;
-  bool _forward = true;
-  bool _drawer = false;
-  double _width = 1280;
+  bool? _wasCompact;
   AppController? _app;
+
+  /// 浮出的协作面板（720–1180，或书本形态的左半屏）：0 收起、1 展开。
+  /// 由弹簧驱动；拖动面板、安卓预测式返回手势也直接推动它，松手后从当前位置和速度接着走。
+  late final AnimationController _overlay = AnimationController.unbounded(vsync: this);
+  bool _overlayWanted = false;
+  bool _overlayMode = false;
+  bool _gesture = false;
+  double _gestureBase = 1;
+  bool _inline = true;
+  bool _book = false;
+
+  /// 工具栏上协作面板按钮的状态：并排时跟随 contextOpen，浮出时跟随浮层。
+  final _inspectorShown = ValueNotifier<bool>(false);
+
+  static const double _overlayWidth = 380;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void didChangeDependencies() {
@@ -43,32 +73,147 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     final app = AppScope.read(context);
     if (!identical(app, _app)) {
       _app?.contextReveal.removeListener(_onReveal);
+      _app?.contextOpen.removeListener(_syncInspectorShown);
       _app = app;
       app.contextReveal.addListener(_onReveal);
+      app.contextOpen.addListener(_syncInspectorShown);
+      _syncInspectorShown();
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _app?.contextReveal.removeListener(_onReveal);
+    _app?.contextOpen.removeListener(_syncInspectorShown);
+    _overlay.dispose();
+    _inspectorShown.dispose();
     super.dispose();
   }
 
+  bool get _compactMode => _wasCompact ?? false;
+
+  void _syncInspectorShown() {
+    final app = _app;
+    if (app == null) return;
+    _inspectorShown.value = _overlayMode ? _overlayWanted : (_inline && app.contextOpen.value);
+  }
+
   void _onReveal() {
-    if (_width < Breakpoints.medium) {
+    if (_compactMode) {
       if (_page != _Page.context) _go(_Page.context);
-    } else if (_width < Breakpoints.expanded) {
-      setState(() => _drawer = true);
+    } else if (_overlayMode) {
+      _setOverlay(true);
     }
+    // 并排时 showContext 已经把 contextOpen 设为 true。
   }
 
   void _go(_Page p) {
     if (p == _page) return;
-    setState(() {
-      _forward = p.index > _page.index;
-      _page = p;
-    });
+    setState(() => _page = p);
   }
+
+  void _setOverlay(bool open, {double velocity = 0}) {
+    _overlayWanted = open;
+    _gesture = false;
+    _syncInspectorShown();
+    final target = open ? 1.0 : 0.0;
+    if (VisualPrefs.reduced(context)) {
+      _overlay.value = target;
+    } else {
+      _overlay.animateWith(SpringSimulation(AppSprings.smooth, _overlay.value, target, velocity));
+    }
+    setState(() {});
+  }
+
+  void _toggleInspector(AppController app) {
+    if (app.roomController == null) return;
+    if (_compactMode) {
+      _go(_page == _Page.context ? _Page.chat : _Page.context);
+    } else if (_overlayMode) {
+      _setOverlay(!_overlayWanted);
+    } else {
+      app.contextOpen.value = !app.contextOpen.value;
+    }
+  }
+
+  void _toggleSidebar(AppController app) {
+    if (_compactMode || _book) return;
+    app.sidebarOpen.value = !app.sidebarOpen.value;
+  }
+
+  /// 窗口在手机 / 宽屏之间切换（折叠屏折起、展开，分屏拖动）时，接着显示刚才在看的东西。
+  void _enterMode({required bool compact, required bool overlay, required bool book, required AppController app}) {
+    final was = _wasCompact;
+    if (was != null && was != compact) {
+      if (compact) {
+        final showingInspector = _overlayMode && _overlayWanted;
+        _page = app.roomController == null ? _Page.rooms : (showingInspector ? _Page.context : _Page.chat);
+        _overlayWanted = false;
+        _overlay.value = 0;
+      } else if (_page == _Page.context) {
+        if (overlay) {
+          _overlayWanted = true;
+          _overlay.value = 1;
+        } else {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) app.contextOpen.value = true;
+          });
+        }
+      }
+    } else if (!compact && _overlayMode && !overlay) {
+      // 窗口变宽到可以并排：浮层收起，协作面板按“并排”的偏好显示。
+      _overlayWanted = false;
+      _overlay.value = 0;
+    }
+    final changed = _overlayMode != (!compact && overlay) || _inline != (!compact && !overlay) || _book != book;
+    _wasCompact = compact;
+    _overlayMode = !compact && overlay;
+    _inline = !compact && !overlay;
+    _book = book;
+    if (changed || was != compact) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncInspectorShown();
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 安卓预测式返回：浮出的协作面板跟着返回手势往外退，松手确认后收起，取消则弹回。
+  // （手机页面栈的返回在 PageStack 里处理。）
+  // -------------------------------------------------------------------------
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
+    if (backEvent.isButtonEvent || _compactMode || !_overlayMode || !_overlayWanted) return false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    if (VisualPrefs.reduced(context)) return false;
+    _gesture = true;
+    _overlay.stop();
+    _gestureBase = _overlay.value;
+    return true;
+  }
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
+    if (!_gesture) return;
+    _overlay.value = _gestureBase * (1 - 0.4 * backEvent.progress);
+  }
+
+  @override
+  void handleCancelBackGesture() {
+    if (!_gesture) return;
+    _setOverlay(true);
+  }
+
+  @override
+  void handleCommitBackGesture() {
+    if (!_gesture) return;
+    _setOverlay(false, velocity: -1.5);
+  }
+
+  // -------------------------------------------------------------------------
 
   void _selectRoomIndex(AppController app, int index) {
     final project = app.project;
@@ -105,6 +250,12 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       const SingleActivator(LogicalKeyboardKey.keyA, control: true, shift: true): () {
         unawaited(showAttentionSheet(context));
       },
+      // 与 VS Code 相同：Ctrl+B 左侧栏，Ctrl+Alt+B 右侧协作面板。
+      const SingleActivator(LogicalKeyboardKey.keyB, control: true): () => _toggleSidebar(app),
+      const SingleActivator(LogicalKeyboardKey.keyB, control: true, alt: true): () => _toggleInspector(app),
+      const SingleActivator(LogicalKeyboardKey.escape): () {
+        if (_overlayMode && _overlayWanted) _setOverlay(false);
+      },
       const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () => _cycleAuthorFilter(app, room, 1),
       const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => _cycleAuthorFilter(app, room, -1),
       for (var i = 0; i < 9; i++)
@@ -120,10 +271,29 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         body: ApprovalToastHost(
           child: LayoutBuilder(
             builder: (context, cons) {
-              _width = cons.maxWidth;
-              if (_width >= Breakpoints.expanded) return _expanded(app, room);
-              if (_width >= Breakpoints.medium) return _medium(app, room);
-              return _compact(app, room);
+              final w = cons.maxWidth;
+              final compact = w < Breakpoints.medium;
+              final fold = compact ? null : FoldInfo.of(context);
+              // 书本形态只在折痕两侧都放得下时才分屏（分屏 / 自由窗口跨在折痕上时，一侧可能很窄）。
+              final book = fold != null &&
+                  fold.vertical &&
+                  fold.separating &&
+                  fold.bounds.left >= 300 &&
+                  w - fold.bounds.right >= 320;
+              final overlay = !compact && (book || w < Breakpoints.expanded);
+              _enterMode(compact: compact, overlay: overlay, book: book, app: app);
+              if (compact) return _compact(app, room);
+              final insets = floatingInsets(context);
+              final Widget body = book
+                  ? _bookLayout(app, room, fold, insets, cons.biggest)
+                  : _regular(app, room, insets, wide: w >= Breakpoints.expanded);
+              return PopScope(
+                canPop: !(_overlayMode && _overlayWanted),
+                onPopInvokedWithResult: (didPop, _) {
+                  if (!didPop) _setOverlay(false);
+                },
+                child: body,
+              );
             },
           ),
         ),
@@ -132,156 +302,249 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   }
 
   /// 中栏按圆桌重建；转场由 ChatView 内部的消息列表完成（玻璃输入框不参与淡入淡出，避免模糊层闪烁）。
-  Widget _chatSwitcher(RoomController? room, {required bool compact, VoidCallback? onBack, VoidCallback? onToggleContext}) {
+  Widget _chatSwitcher(AppController app, RoomController? room, {required bool compact, VoidCallback? onBack}) {
     if (room == null) return const SizedBox.shrink();
+    final sidebarToggle = !compact && !_book;
     return KeyedSubtree(
       key: ValueKey(room.roomId),
-      child: ChatView(room: room, compact: compact, onBack: onBack, onToggleContext: onToggleContext),
-    );
-  }
-
-  Widget _expanded(AppController app, RoomController? room) {
-    return Padding(
-      padding: const EdgeInsets.all(10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SizedBox(width: 264, child: Sidebar()),
-          const SizedBox(width: 4),
-          Expanded(
-            child: _chatSwitcher(room, compact: false, onToggleContext: () => app.contextOpen.value = !app.contextOpen.value),
-          ),
-          ValueListenableBuilder<bool>(
-            valueListenable: app.contextOpen,
-            builder: (context, open, _) => _SlideReveal(
-              open: open && room != null,
-              width: 394,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 10),
-                child: room == null
-                    ? const SizedBox.shrink()
-                    : ContextPanel(room: room, onClose: () => app.contextOpen.value = false),
-              ),
-            ),
-          ),
-        ],
+      child: ChatView(
+        room: room,
+        compact: compact,
+        onBack: onBack,
+        onToggleContext: () => _toggleInspector(app),
+        inspectorShown: compact ? null : _inspectorShown,
+        onToggleSidebar: sidebarToggle ? () => _toggleSidebar(app) : null,
+        sidebarShown: sidebarToggle ? app.sidebarOpen : null,
       ),
     );
   }
 
-  Widget _medium(AppController app, RoomController? room) {
-    void close() => setState(() => _drawer = false);
-    return Stack(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(width: 248, child: Sidebar()),
-              const SizedBox(width: 4),
-              Expanded(child: _chatSwitcher(room, compact: false, onToggleContext: () => setState(() => _drawer = !_drawer))),
-            ],
-          ),
-        ),
-        Positioned.fill(
-          child: IgnorePointer(
-            ignoring: !_drawer,
-            child: AnimatedOpacity(
-              opacity: _drawer ? 1 : 0,
-              duration: Motion.medium,
-              child: GestureDetector(onTap: close, child: ColoredBox(color: Colors.black.withValues(alpha: 0.32))),
+  /// 宽屏：左侧栏（可收起）+ 聊天 + 协作面板（≥1180 并排，否则从右侧浮出）。
+  Widget _regular(AppController app, RoomController? room, EdgeInsets insets, {required bool wide}) {
+    final sidebarW = wide ? 264.0 : 248.0;
+    final row = Padding(
+      padding: insets,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ValueListenableBuilder<bool>(
+            valueListenable: app.sidebarOpen,
+            builder: (context, open, child) => _SideReveal(open: open, width: sidebarW + 4, leading: true, child: child!),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [SizedBox(width: sidebarW, child: const Sidebar()), const SizedBox(width: 4)],
             ),
           ),
-        ),
-        AnimatedPositioned(
-          duration: Motion.slow,
-          curve: Motion.emphasized,
-          top: 12,
-          bottom: 12,
-          right: _drawer ? 12 : -420,
-          width: 380,
-          child: room == null ? const SizedBox.shrink() : ContextPanel(room: room, onClose: close),
+          Expanded(child: _chatSwitcher(app, room, compact: false)),
+          if (_inline)
+            ValueListenableBuilder<bool>(
+              valueListenable: app.contextOpen,
+              builder: (context, open, _) => _SideReveal(
+                open: open && room != null,
+                width: 394,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 10),
+                  child: room == null
+                      ? const SizedBox.shrink()
+                      : ContextPanel(room: room, onClose: () => app.contextOpen.value = false),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!_overlayMode || room == null) return row;
+    return Stack(
+      children: [
+        Positioned.fill(child: row),
+        Positioned.fill(child: _scrim()),
+        Positioned(
+          top: insets.top + 2,
+          bottom: insets.bottom + 2,
+          right: insets.right + 2,
+          width: _overlayWidth,
+          child: _slideOver(
+            distance: _overlayWidth + insets.right + 24,
+            child: ContextPanel(room: room, overContent: true, onClose: () => _setOverlay(false)),
+          ),
         ),
       ],
     );
   }
 
-  Widget _compact(AppController app, RoomController? room) {
-    final page = room == null ? _Page.rooms : _page;
-    final c = context.colors;
-    final Widget child = switch (page) {
-      _Page.rooms => Sidebar(framed: false, onRoomOpened: () => _go(_Page.chat)),
-      _Page.chat => _chatSwitcher(
-          room,
-          compact: true,
-          onBack: () => _go(_Page.rooms),
-          onToggleContext: () => _go(_Page.context),
-        ),
-      _Page.context => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 6, 8, 0),
-              child: Row(
-                children: [
-                  IconAction(icon: Icons.arrow_back_rounded, tooltip: '返回聊天', size: 38, iconSize: 20, onTap: () => _go(_Page.chat)),
-                  const SizedBox(width: 4),
-                  Text(app.room?.name ?? '', style: TextStyle(fontSize: 13, color: c.textSecondary)),
-                ],
-              ),
+  /// 书本形态（折叠屏半开、竖向折痕）：左半屏是圆桌列表，右半屏是聊天；协作面板在左半屏从折痕一侧滑出，盖住列表。
+  Widget _bookLayout(AppController app, RoomController? room, FoldInfo fold, EdgeInsets insets, Size size) {
+    const gutter = 6.0;
+    final leftW = math.max(0.0, fold.bounds.left - insets.left - gutter);
+    final rightLeft = fold.bounds.right + gutter;
+    return Stack(
+      children: [
+        Positioned(
+          left: insets.left,
+          top: insets.top,
+          bottom: insets.bottom,
+          width: leftW,
+          child: ClipRect(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                AnimatedBuilder(
+                  animation: _overlay,
+                  builder: (context, child) {
+                    final v = _overlay.value.clamp(0.0, 1.0);
+                    return Transform.translate(offset: Offset(-0.12 * leftW * v, 0), child: child);
+                  },
+                  child: const Sidebar(),
+                ),
+                if (room != null)
+                  _slideOver(
+                    distance: leftW + 24,
+                    child: ContextPanel(room: room, overContent: true, onClose: () => _setOverlay(false)),
+                  ),
+              ],
             ),
-            Expanded(
-              child: ContextPanel(
-                room: room!,
-                framed: false,
-                onJump: (id) {
-                  _go(_Page.chat);
-                  Future<void>.delayed(const Duration(milliseconds: 480), () {
-                    if (!mounted || app.roomController != room) return;
-                    room.jumpTo(id);
-                  });
-                },
+          ),
+        ),
+        Positioned(
+          left: rightLeft,
+          top: insets.top,
+          bottom: insets.bottom,
+          right: insets.right,
+          child: _chatSwitcher(app, room, compact: rightLeft > 0 && size.width - rightLeft - insets.right < 560),
+        ),
+      ],
+    );
+  }
+
+  /// 浮层背后的压暗：点一下收起。
+  Widget _scrim() => IgnorePointer(
+        ignoring: !_overlayWanted,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _setOverlay(false),
+          child: AnimatedBuilder(
+            animation: _overlay,
+            builder: (context, _) => ColoredBox(
+              color: Colors.black.withValues(alpha: 0.3 * _overlay.value.clamp(0.0, 1.0)),
+            ),
+          ),
+        ),
+      );
+
+  /// iPad 式浮出面板：弹簧滑入；可以向右拖走（速度快或拖过一半就收起）；完全收起时不绘制但保留状态。
+  Widget _slideOver({required double distance, required Widget child}) {
+    return AnimatedBuilder(
+      animation: _overlay,
+      builder: (context, child) {
+        final v = _overlay.value;
+        return Visibility(
+          visible: v > 0.002 || _overlayWanted,
+          maintainState: true,
+          child: Transform.translate(offset: Offset((1 - v) * distance, 0), child: child),
+        );
+      },
+      child: GestureDetector(
+        onHorizontalDragStart: (_) => _overlay.stop(),
+        onHorizontalDragUpdate: (d) {
+          _overlay.value = (_overlay.value - d.delta.dx / distance).clamp(0.0, 1.0);
+        },
+        onHorizontalDragEnd: (d) {
+          final vx = d.velocity.pixelsPerSecond.dx;
+          final close = vx > 350 || (vx > -350 && _overlay.value < 0.6);
+          _setOverlay(!close, velocity: -vx / distance);
+        },
+        child: Stack(
+          children: [
+            Positioned.fill(child: child),
+            // 顶部的小抓手（iPad Slide Over）：提示这块面板可以拖走。
+            Positioned(
+              top: 5,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: context.colors.textTertiary.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
               ),
             ),
           ],
         ),
-    };
-    return PopScope(
-      canPop: page == _Page.rooms,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _go(page == _Page.context ? _Page.chat : _Page.rooms);
-      },
-      child: SafeArea(
-        child: AnimatedSwitcher(
-          duration: Motion.page,
-          switchInCurve: Motion.emphasizedDecel,
-          switchOutCurve: Curves.easeInCubic,
-          layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
-          transitionBuilder: (child, a) {
-            // 整页推入推出（macOS 风格），不淡入淡出：页面里的玻璃层在半透明图层中会失去模糊。
-            final incoming = child.key == ValueKey(page);
-            final dx = _forward ? 1.0 : -1.0;
-            return ClipRect(
-              child: SlideTransition(
-                position: Tween(begin: Offset(incoming ? dx : -dx * 0.3, 0), end: Offset.zero).animate(a),
-                child: child,
-              ),
-            );
-          },
-          child: KeyedSubtree(key: ValueKey(page), child: child),
-        ),
       ),
+    );
+  }
+
+  /// 手机：圆桌列表 → 聊天 → 协作面板，整页推入推出，支持预测式返回。
+  Widget _compact(AppController app, RoomController? room) {
+    final page = room == null ? _Page.rooms : _page;
+    final pages = <Object>[_Page.rooms, if (page != _Page.rooms) _Page.chat, if (page == _Page.context) _Page.context];
+    return SafeArea(
+      child: PageStack(
+        pages: pages,
+        onPop: () => _go(page == _Page.context ? _Page.chat : _Page.rooms),
+        builder: (context, p) => switch (p as _Page) {
+          _Page.rooms => Sidebar(framed: false, onRoomOpened: () => _go(_Page.chat)),
+          _Page.chat => _chatSwitcher(app, room, compact: true, onBack: () => _go(_Page.rooms)),
+          _Page.context => room == null ? const SizedBox.shrink() : _contextPage(app, room),
+        },
+      ),
+    );
+  }
+
+  Widget _contextPage(AppController app, RoomController room) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 6, 8, 0),
+          child: Row(
+            children: [
+              IconAction(icon: Icons.arrow_back_rounded, tooltip: '返回聊天', size: 38, iconSize: 20, onTap: () => _go(_Page.chat)),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  app.room?.name ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, color: c.textSecondary),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ContextPanel(
+            room: room,
+            framed: false,
+            onJump: (id) {
+              _go(_Page.chat);
+              Future<void>.delayed(const Duration(milliseconds: 480), () {
+                if (!mounted || app.roomController != room) return;
+                room.jumpTo(id);
+              });
+            },
+          ),
+        ),
+      ],
     );
   }
 }
 
-/// 右栏展开 / 收起：外框随弹簧从右侧滑入，内容保持原宽度不重排。
+/// 侧栏展开 / 收起（macOS / iPadOS 的方式）：外框随弹簧滑入滑出，内容保持原宽度不重排。
+/// [leading] 为左侧栏：收起时向左滑出；否则是右侧栏：向右滑出。
 /// 不用透明度过渡：玻璃（背景模糊）放在半透明图层里会暂时失去模糊。
-class _SlideReveal extends StatelessWidget {
-  const _SlideReveal({required this.open, required this.width, required this.child});
+class _SideReveal extends StatelessWidget {
+  const _SideReveal({required this.open, required this.width, required this.child, this.leading = false});
   final bool open;
   final double width;
+  final bool leading;
   final Widget child;
 
   @override
@@ -289,13 +552,16 @@ class _SlideReveal extends StatelessWidget {
     return SpringBuilder(
       value: open ? 1 : 0,
       spring: AppSprings.smooth,
-      builder: (context, t, child) => ClipRect(
-        child: Align(
-          alignment: Alignment.centerLeft,
-          widthFactor: t.clamp(0.0, 1.0),
-          child: child,
-        ),
-      ),
+      builder: (context, t, child) {
+        final f = t.clamp(0.0, 1.0);
+        return ClipRect(
+          child: Align(
+            alignment: leading ? Alignment.centerRight : Alignment.centerLeft,
+            widthFactor: f,
+            child: Visibility(visible: f > 0.001, maintainState: true, child: child!),
+          ),
+        );
+      },
       child: SizedBox(width: width, child: child),
     );
   }

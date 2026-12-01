@@ -752,6 +752,15 @@ class RemoteBackend implements RoomBackend {
       (await _send('POST', 'api/v1/projects/${_e(projectId)}/files/directories', {'path': path}))['path'] as String? ?? path;
 
   @override
+  Future<HostDirListing> browseHostDirectories(String? path, {bool hidden = false}) async {
+    final q = Uri(queryParameters: {
+      if (path != null && path.isNotEmpty) 'path': path,
+      if (hidden) 'hidden': 'true',
+    }).query;
+    return HostDirListing.fromJson(await _send('GET', q.isEmpty ? 'api/v1/host/directories' : 'api/v1/host/directories?$q'));
+  }
+
+  @override
   Future<AgentSettings> agentSettings(String roomId, String memberId) async =>
       AgentSettings.fromJson(await _send('GET', '${_seat(roomId, memberId)}/settings'));
 
@@ -848,6 +857,7 @@ class RemoteBackend implements RoomBackend {
     bool deliver = true,
     List<String>? handoffTo,
     String? handoffNote,
+    CallIntent? handoffIntent,
     Json? report,
   }) async =>
       ManualReply.fromJson(
@@ -856,7 +866,7 @@ class RemoteBackend implements RoomBackend {
           'body': body,
           if (dryRun) 'dryRun': true,
           if (!deliver) 'deliver': false,
-          if (handoffTo != null) 'handoff': {'to': handoffTo, 'note': ?handoffNote},
+          if (handoffTo != null) 'handoff': {'to': handoffTo, 'note': ?handoffNote, 'intent': ?handoffIntent?.name},
           'report': ?report,
         }),
       );

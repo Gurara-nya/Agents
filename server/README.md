@@ -2,7 +2,7 @@
 
 ## 安装与部署
 
-**给普通用户发 MSI 即可。** 双击 `agents-host-1.1.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
+**给普通用户发 MSI 即可。** 双击 `agents-host-1.2.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
 
 | 日常操作 | 入口 |
 | --- | --- |
@@ -21,11 +21,11 @@
 ```powershell
 .\Install-AgentsHost.ps1 -Quiet -Port 18820 -StartAtLogon On
 # 多个 MSI 共存时，用 -Package 指定文件
-.\Install-AgentsHost.ps1 -Package '.\agents-host-1.1.0-windows-x64.msi' -Quiet -StartAtLogon Off
+.\Install-AgentsHost.ps1 -Package '.\agents-host-1.2.0-windows-x64.msi' -Quiet -StartAtLogon Off
 & "$env:LOCALAPPDATA\Programs\AgentsHost\AgentsHost.exe" start --port 18820
 ```
 
-在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-1.1.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
+在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-1.2.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
 
 后端监听本机回环地址。使用者在自己的电脑上安装、运行和配对。需要连接同一个集中宿主的团队应另行配置远程访问。
 
@@ -41,6 +41,10 @@ python server/build_backend.py --installer-only
 GitHub Actions 中手动运行 **Release Windows backend** 可下载安装产物。推送与后端版本相符的 `host-vX.Y.Z` 标签后，工作流在 Windows 上构建、验证并发布安装包。
 
 ## 版本记录
+
+1.2.0 新增 `GET /api/v1/host/directories`（能力位 `host.directories`）：手机、另一台电脑等远程设备可以浏览主机上的文件夹，选择要打开的项目、新项目放在哪里，或成员的工作目录。只列文件夹、不列文件；隐藏和系统文件夹默认不显示；不浏览网络共享路径；空路径返回主目录、桌面、文档、下载、默认项目目录、已打开的项目和磁盘。
+
+1.2.0 还新增成员之间的点名往来（能力位 `members.calls`，见 [MEMBER_CALLS.md](handoff/MEMBER_CALLS.md)）：对话模式（点名、各自作答）里成员可以用 `send_message` 的 `intent`（`talk` 交流 / `challenge` 质疑 / `ask` 求助）点名其他成员，被点名者的回复交回发起者，质疑和求助时再唤醒发起者跟进一次，结论交回最初的提问人；各自作答不再限制只能回复用户；每轮成员之间最多点名 32 次。消息 `meta` 新增 `call`、`callReply`、`callFollowUp`，流程图投递边新增可选的 `call`；人工席位的交付块支持 `intent:` 一行。
 
 1.1.0 讨论和接力不再限轮数、不再限回合时长：讨论在分歧处理完、各方表示可以收敛或一轮没有新进展时由主持人裁决（只留 10 轮防死循环保护），某阶段全员失败先自动重来一次，仍失败可「重试本阶段」（`POST /rooms/{id}/relay` 的 `retry`）。圆桌自带工具不再弹原生审批；「完全访问」改为不限目录且不再逐项询问；agy 报网络中断时自动重试，不再把报错当成发言；讨论回合的卡片不再显示交给 system。
 

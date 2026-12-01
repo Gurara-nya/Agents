@@ -35,8 +35,6 @@ class PromptBuilder:
             return "这是指挥者派的任务，结果交给指挥者，由它安排下一步"
         if row["task"]:
             return "本轮属于接力或讨论任务，宿主会按任务顺序交给下一位"
-        if self.s.obj("mode", room, row["source"]) == "fanout":
-            return "各自作答模式只回复用户，不能交给其他成员"
         if self.s.obj("depth", room, row["source"], 0) >= 8:
             return "已达到交接上限，请把结论交回给用户"
         return None
@@ -89,11 +87,19 @@ class PromptBuilder:
                     else "按席位职责参与圆桌。你的最终回复就是你本轮的公开发言，宿主会发布到圆桌（接力 / 讨论时同时交给下一位）；"
                     "不要再用 send_message 重复发布同样的内容，send_message 只用于回合中途另外点名、唤醒其他成员。"
                     "用 get_message 查原话，attachment_preview 查附件，互评用 discussion_signal 提交结论。"
+                    if row["task"]
+                    else "按席位职责参与圆桌。你的最终回复就是你本轮的公开发言，宿主会发布到圆桌；"
+                    "不要再用 send_message 重复发布同样的内容。"
+                    "需要和其他成员交流、质疑（反驳）或求助时，调用 send_message 点名对方，intent 写 talk（交流）、"
+                    "challenge（质疑）或 ask（求助）：对方会被唤醒并回复你，质疑和求助的回复会交回给你、再唤醒你一次。"
+                    "用 get_message 查原话，attachment_preview 查附件。"
                 ),
             )
         add("request", question["body"], [question["id"]], budget // 3)
         if debating:
             add("debate", self.debate_brief(room, member, task, row), [src["id"]], budget // 4)
+        elif call := self.call_brief(room, member, src, row, manual=manual):
+            add("call", call, [src["id"]], budget // 8)
         if manual or previous.get("signature") != signature:
             add("roleInstructions", role, quota=budget // 8)
             add("roster", json.dumps(roster, ensure_ascii=False), quota=budget // 16)
@@ -275,6 +281,7 @@ class PromptBuilder:
                 "attachments": "附件引用",
                 "quote": "引用原文",
                 "handoff": "交接结论",
+                "call": "成员往来",
                 "debate": "讨论简报",
                 "workItem": "工作项",
                 "approvedPlan": "已批准计划",

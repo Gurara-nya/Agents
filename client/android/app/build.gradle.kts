@@ -30,6 +30,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "Agents"
     }
 
     signingConfigs {
@@ -44,6 +45,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 调试版（flutter run / VS Code F5）用单独的包名，能和正式签名的 APK 同时装在手机上，互不覆盖。
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Agents 调试版"
+        }
         release {
             signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
         }

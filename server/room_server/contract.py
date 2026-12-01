@@ -358,6 +358,30 @@ def specification():
             relay=obj(handoffLimit=I, doneWhen=S),
         ),
         InitProject=obj(name=S, path=S, initialBranch=S, allowNonEmpty=B),
+        HostDirectory=obj(
+            "name path git projectId",
+            name=S,
+            path=S,
+            git={**B, "description": "这个文件夹本身是 Git 仓库（可以直接打开为项目）"},
+            projectId={**NS, "description": "已经登记为项目时的项目 ID"},
+        ),
+        HostDirectoryShortcut=obj(
+            "label path kind",
+            label=S,
+            path=S,
+            kind=enum("home", "folder", "projectsHome", "project", "drive"),
+        ),
+        HostDirectories=obj(
+            "path parent separator git projectId items truncated shortcuts",
+            path={**S, "description": "当前目录的绝对路径；空字符串表示“常用位置与磁盘”"},
+            parent={**NS, "description": "上一级目录；空字符串表示回到常用位置与磁盘，null 表示已在最上层"},
+            separator=S,
+            git=B,
+            projectId=NS,
+            items=rs("HostDirectory"),
+            truncated={**B, "description": "子文件夹超过 1000 个时只返回前 1000 个"},
+            shortcuts=rs("HostDirectoryShortcut"),
+        ),
         FileEvent=obj(
             "projectId operation paths",
             projectId=S,
@@ -672,6 +696,14 @@ def specification():
         q=(param("roomId"), param("includeArchived", B)),
     )
     add("GET", "host/runtimes", "listRuntimes", "运行时与受管实例", obj("runtimes", runtimes=rs("Runtime")))
+    add(
+        "GET",
+        "host/directories",
+        "browseHostDirectories",
+        "浏览主机上的文件夹（只列文件夹），供远程设备选择项目或工作目录；path 为空时返回常用位置与磁盘",
+        r("HostDirectories"),
+        q=(param("path", description="主机上的绝对路径；为空时返回常用位置与磁盘"), param("hidden", B)),
+    )
     add(
         "GET",
         "host/sessions",
