@@ -100,7 +100,7 @@ abstract interface class RoomBackend {
   Future<AttachmentMeta> uploadAttachment(String roomId, String filename, Uint8List bytes);
   Future<AttachmentMeta> getAttachment(String roomId, String attachmentId);
   Future<void> deleteAttachment(String roomId, String attachmentId);
-  Future<FilePreviewData> previewAttachment(String roomId, String attachmentId, {int page = 0, int offset = 0, int limit = 40});
+  Future<FilePreviewData> previewAttachment(String roomId, String attachmentId, {int page = 0, int offset = 0, int limit = 40, int? line});
   Future<Uint8List> renderAttachment(String roomId, String attachmentId, {int page = 0, int edge = 1024});
   Future<(Uint8List bytes, String filename)> downloadAttachment(String roomId, String attachmentId);
 
@@ -159,7 +159,7 @@ abstract interface class RoomBackend {
   /// 兼容旧主机接口（现代主机默认并行可写）。
   Future<GitState> setGitWriteLock(String projectId, String? memberId);
 
-  Future<void> sendMessage(SendMessageRequest request);
+  Future<SendReceipt> sendMessage(SendMessageRequest request);
 
   /// 回合执行过程：折叠卡概览（含本设备折叠偏好）。
   Future<ProcessPanel> processPanel(String roomId, String turnKey);
@@ -229,8 +229,8 @@ abstract interface class RoomBackend {
   // 常见文件预览、下载与本机定位（本机连接才支持 reveal）
   // ---------------------------------------------------------------------------
 
-  Future<FilePreviewData> previewProjectFile(String projectId, String path, {int page = 0, int offset = 0, int limit = 40});
-  Future<FilePreviewData> previewArtifact(String roomId, String artifactId, {int page = 0, int offset = 0, int limit = 40});
+  Future<FilePreviewData> previewProjectFile(String projectId, String path, {int page = 0, int offset = 0, int limit = 40, int? line});
+  Future<FilePreviewData> previewArtifact(String roomId, String artifactId, {int page = 0, int offset = 0, int limit = 40, int? line});
   Future<Uint8List> renderProjectFile(String projectId, String path, {int page = 0, int edge = 1024});
   Future<Uint8List> renderArtifact(String roomId, String artifactId, {int page = 0, int edge = 1024});
   Future<(Uint8List bytes, String filename)> downloadProjectFile(String projectId, String path);
@@ -319,7 +319,7 @@ abstract interface class RoomBackend {
   Future<AgentSettings> updateAgentSettings(String roomId, String memberId, Json patch, {required String etag});
 
   /// 某个模型支持的思考强度、权限、审批策略与 Agy 模式。
-  Future<AgentOptions> agentOptions(Vendor vendor, String model, {bool refresh = false});
+  Future<AgentOptions> agentOptions(Vendor vendor, String model, {bool refresh = false, String? vendorId});
 
   // ---------------------------------------------------------------------------
   // Tab 输入补全（服务端托管模型调用、上下文抽取、缓存与统计；前端纯展示）

@@ -6,7 +6,9 @@ import os
 import shutil
 import subprocess
 import tempfile
+import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 from aiohttp import ClientSession, web
 from room_server.http_api import create_default_server
@@ -15,17 +17,32 @@ from room_server.patches import codex_patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
+class SettingsPeer:
+    def __init__(self, vendor, cwd, url, token):
+        self.proc = SimpleNamespace(returncode=None, pid=42)
+
+    async def start(self):
+        pass
+
+    async def setup(self, sid, model, writable):
+        self.model = model
+        self.sid = sid or "settings-contract-thread"
+        self.applied = dict(self.settings)
+        return self.sid
+
+    async def close(self):
+        self.proc.returncode = 0
+
 
 async def run():
     with tempfile.TemporaryDirectory(prefix="AgentsDartContract-") as t:
         root = Path(t).resolve()
         assert root.parent == Path(tempfile.gettempdir()).resolve()
         client = root / "client"
-        shutil.copytree(
-            ROOT / "client",
-            client,
-            ignore=shutil.ignore_patterns(".dart_tool", "build", "ephemeral", ".plugin_symlinks", ".idea"),
-        )
+        (client / "test").mkdir(parents=True)
+        shutil.copytree(ROOT / "client/lib", client / "lib")
+        for name in ("pubspec.yaml", "pubspec.lock"):
+            shutil.copyfile(ROOT / "client" / name, client / name)
         fixture = client / "test/host_contract_test.dart"
         shutil.copyfile(Path(__file__).with_name("fixtures") / "flow_client_http_test.dart", fixture)
         provider = web.Application()
@@ -52,6 +69,17 @@ async def run():
                 }
             )
 
+        async def relay(req):
+            tail = req.raw_path.removeprefix("/relay")
+            async with ClientSession() as session:
+                async with session.request(req.method, url + tail, data=await req.read(),
+                                           headers={k: v for k, v in req.headers.items() if k.lower() in
+                                                    {"authorization", "range", "content-type"}}) as res:
+                    return web.Response(status=res.status, body=await res.read(),
+                                        headers={k: v for k, v in res.headers.items() if k.lower() in
+                                                 {"content-type", "content-range", "accept-ranges", "etag"}})
+
+        provider.router.add_route("*", "/relay/api/v1/{tail:.*}", relay)
         provider.router.add_get("/v1/models", models)
         provider.router.add_post("/v1/chat/completions", completion)
         runner = web.AppRunner(provider, access_log=None)
@@ -63,6 +91,21 @@ async def run():
             port = await host.start()
             await host.q.recovery
             host.q.recovering = True
+            def record_wakeup(room_id, run_id):
+                engine = host.orchestrator.e
+                with host.s.transaction():
+                    engine.log(engine.get(room_id, run_id), "wakeup", "契约测试唤醒")
+
+            host.orchestrator.e.conductor.schedule = record_wakeup
+            if os.environ.get("AGENTS_QA_NATIVE_SETTINGS") != "1":
+                host.f.factory = SettingsPeer
+            with host.s.transaction():
+                current = host.s.profiles.profile("sol")["model"]
+                models_for_settings = [current, "qa/provider-model"]
+                host.s.save("catalog", "", "openai", {
+                    "models": models_for_settings,
+                    "details": {m: {"reasoningEfforts": ["low", "high"]} for m in models_for_settings},
+                })
             url = f"http://127.0.0.1:{port}"
             async with ClientSession() as sess:
 
@@ -75,6 +118,12 @@ async def run():
                 token = (await api("pair", {"code": host.pair_code}))["deviceToken"]
                 sess.headers["Authorization"] = "Bearer " + token
                 p = (await api("projects/init", {"path": str(root / "repo")}))["project"]
+                (root / "repo/quoted source.py").write_text("before\ncited\nafter", encoding="utf8")
+                with wave.open(str(root / "repo/clip.wav"), "wb") as wav:
+                    wav.setparams((1, 1, 8000, 0, "NONE", "not compressed"))
+                    wav.writeframes(bytes([128]) * 800)
+                settings_room = (await api("projects/" + p["id"] + "/rooms",
+                                           {"name": "settings QA", "memberIds": ["sol"]}))["id"]
                 rid = (
                     await api(
                         "projects/" + p["id"] + "/rooms",
@@ -144,6 +193,9 @@ async def run():
                         "url": url,
                         "room": rid,
                         "turn": turn,
+                        "project": p["id"],
+                        "settingsRoom": settings_room,
+                        "relay": f"http://127.0.0.1:{runner.addresses[0][1]}/relay/",
                         "token": token,
                         "provider": f"http://127.0.0.1:{runner.addresses[0][1]}/v1",
                     }
@@ -178,7 +230,7 @@ async def run():
                 "complete": 2,
             }, (receipt, calls)
             print(
-                "PASS current Dart client, authenticated HTTP, flow graph, file patch and all nine autocomplete operations"
+                "PASS Dart/host contract: authenticated HTTP and WebSocket, referenced lines, proxy media ranges, model settings, dispatch, flow, files and autocomplete"
             )
         finally:
             await host.stop()

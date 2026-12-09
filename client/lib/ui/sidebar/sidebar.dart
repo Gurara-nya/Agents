@@ -53,7 +53,7 @@ class Sidebar extends StatelessWidget {
                 trailing: _HeaderAction(
                   icon: Icons.add_rounded,
                   tooltip: '新建专题圆桌（共用当前项目的 Git）',
-                  onTap: () => _showCreateRoomDialog(context, app, onRoomOpened),
+                  onTap: () => showCreateRoomDialog(context, app, onRoomOpened: onRoomOpened),
                 ),
               ),
               _RoomList(rowHeight: rowHeight, onRoomOpened: onRoomOpened),
@@ -867,8 +867,9 @@ class _Footer extends StatelessWidget {
 // 新建圆桌
 // ---------------------------------------------------------------------------
 
-Future<void> _showCreateRoomDialog(BuildContext context, AppController app, VoidCallback? onRoomOpened) async {
-  final project = app.project;
+Future<void> showCreateRoomDialog(BuildContext context, AppController app, {VoidCallback? onRoomOpened}) async {
+  final project = app.project ?? await showProjectSheet(context);
+  if (!context.mounted) return;
   if (project == null) return;
   await showAdaptiveSheet<void>(
     context,

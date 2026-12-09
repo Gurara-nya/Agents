@@ -201,6 +201,8 @@ class Conductor:
             "answers": r.get("_answers", {}),
         }
         text = template + "\n" + dump(context)
+        if vendor == "deepseek":
+            text += "\n指挥工具来自 roundtable MCP，在 DS 中以 mcp__roundtable__ 开头。"
         if vendor == "openai":
             peer.turn_overrides = {
                 "model": model,
@@ -274,7 +276,7 @@ class Conductor:
                     "SELECT 1 FROM host_bindings WHERE vendor=? AND native=?", (vendor, sid)
                 ).fetchone():
                     raise ApiError(409, "session_already_bound", "会话属于普通席位")
-                actual_effort = peer.applied.get("reasoningEffort") if vendor.startswith("acp:") else effort
+                actual_effort = peer.applied.get("reasoningEffort") if vendor == "deepseek" or vendor.startswith("acp:") else effort
                 e.sql.execute(
                     "UPDATE orchestrator_sessions SET native_thread=?,model=?,effort=?,active_tier=? WHERE run_id=?",
                     (sid, model, actual_effort, tier, rid),

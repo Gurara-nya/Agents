@@ -68,6 +68,7 @@ def types(s):
         reasoningEffort=NS,
         accessMode=enum("inherit", "read-only", "workspace-write", "danger-full-access"),
         approvalPolicy=nullable(enum("untrusted", "on-request", "never")),
+        dshApprovalPolicy=enum("ask", "never"),
         approvalsReviewer=nullable(enum("user", "auto_review")),
         agyMode=NS,
         agyTurbo={**B, "description": "Google 成员请求或实际使用的 Turbo 状态。"},

@@ -46,6 +46,10 @@ class ReplyParsing(unittest.TestCase):
         self.assertEqual(mentions("建议 @Sol 看第 2 节，`@carbon` 不算吗？\n```\n@carbon\n```", ROSTER), ["sol", "carbon"])
         self.assertEqual(resolve(["Sol", "nobody", "SOL"], ROSTER), (["sol"], ["nobody"]))
 
+    def test_ambiguous_seats_require_an_explicit_routing_id(self):
+        seats = [{"id": "astra", "name": "Luna"}, {"id": "review", "name": "Luna"}]
+        self.assertEqual(resolve(["Luna", "astra", "review"], seats), (["astra", "review"], ["Luna"]))
+
     def test_render_is_complete_markdown_without_tool_instructions(self):
         md = render(
             "重试设计",
@@ -62,7 +66,7 @@ class ReplyParsing(unittest.TestCase):
         )
         self.assertTrue(md.startswith("# 重试设计 · 交给「外部顾问」\n"))
         for part in ("## 你的角色\n\n- 名称：外部顾问\n- 职责：第二意见", "## 本次交给你的内容\n\n请评估重试方案",
-                     "- 模式：接力", "**Sol**：先查回执", "```handoff\nto:", "- Sol（sol）：测试与复核；也叫 小索",
+                     "- 模式：接力", "**Sol**：先查回执", "```handoff\nto:", "- Sol：测试与复核；也叫 小索",
                      "- 用户（user）"):
             self.assertIn(part, md)
         self.assertLess(md.index("## 你的角色"), md.index("## 本次交给你的内容"))
@@ -200,7 +204,7 @@ class ManualSeatFlow(unittest.IsolatedAsyncioTestCase):
         key, _ = await self.ask("ask", "请评估重试方案")
         md = (await self.call("GET", f"rooms/r/turns/{key}/context"))["text"]
         self.assertTrue(md.startswith("# room · 交给「外部顾问」"))
-        for part in ("## 本次交给你的内容\n\n请评估重试方案", "- 职责：第二意见", "```handoff", "- Sol（sol）"):
+        for part in ("## 本次交给你的内容\n\n请评估重试方案", "- 职责：第二意见", "```handoff", "- Sol"):
             self.assertIn(part, md)
         self.assertNotIn("send_message", md)
         member = next(m for m in (await self.call("GET", "rooms/r"))["members"] if m["id"] == "outside")
@@ -262,9 +266,14 @@ class ManualSeatFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((preview["handoff"]["intent"], preview["handoff"]["deliver"]), ("challenge", True))
         # 只改方式、不改收件人：沿用交付块里的收件人和说明。
         switched = await self.call(
-            "POST", endpoint, {"turnKey": key, "body": reply, "dryRun": True, "handoff": {"to": ["sol"], "intent": "ask"}}
+            "POST", endpoint, {"turnKey": key, "body": reply, "dryRun": True, "handoff": {"intent": "ask"}}
         )
         self.assertEqual((switched["handoff"]["intent"], switched["handoff"]["source"]), ("ask", "override"))
+        self.assertEqual(switched["handoff"]["to"], ["sol"])
+        cancelled = await self.call(
+            "POST", endpoint, {"turnKey": key, "body": reply, "dryRun": True, "handoff": {"to": [], "intent": "ask"}}
+        )
+        self.assertEqual(cancelled["handoff"]["to"], [])
         await self.call("POST", endpoint, {"turnKey": key, "body": reply}, code=200)
 
         follow = await self.waiting(previous=key)

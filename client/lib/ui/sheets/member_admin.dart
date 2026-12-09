@@ -622,14 +622,13 @@ class ProfileDraftController extends ChangeNotifier {
 /// 档案外观：档案颜色优先，其次内置配色。
 MemberStyle memberStyleFromProfile(MemberProfile p) {
   final base = parseHexColor(p.color);
-  if (base != null) return memberStyleFromColor(base, _glyph(p.id, p.name));
+  if (base != null) return memberStyleFromColor(base, _glyph(p.name));
   return memberStyle(p.id, name: p.name);
 }
 
-String _glyph(String id, String name) {
-  const fixed = {'astra': 'A', 'sol': 'S', 'carbon': 'C'};
+String _glyph(String name) {
   final t = name.trim();
-  return fixed[id] ?? (t.isEmpty ? '?' : String.fromCharCode(t.runes.first).toUpperCase());
+  return t.isEmpty ? '?' : String.fromCharCode(t.runes.first).toUpperCase();
 }
 
 /// 新建 / 编辑角色的表单：名称、运行时、默认模型、职责说明、每轮指令、颜色。
@@ -673,12 +672,10 @@ class _ProfileFormState extends State<ProfileForm> {
       builder: (context, _) {
         final previewName = d.name.text.trim().isEmpty ? '新角色' : d.name.text.trim();
         final base = parseHexColor(d.color);
-        final previewId = widget.profileId ?? (d.id.text.trim().isEmpty ? 'new-member' : d.id.text.trim());
-        final style = base != null
-            ? memberStyleFromColor(base, _glyph(previewId, previewName))
-            : (widget.profileId != null
-                ? memberStyle(widget.profileId!, name: previewName)
-                : MemberStyle(memberStyle('preview:$previewName').gradient, _glyph(previewId, previewName)));
+        final previewId = widget.profileId ?? 'preview:$previewName';
+        final original = memberStyle(previewId);
+        final style = base != null ? memberStyleFromColor(base, _glyph(previewName)) :
+            MemberStyle(original.gradient, _glyph(previewName), lightInk: original.ink(false));
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -725,24 +722,21 @@ class _ProfileFormState extends State<ProfileForm> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SegmentedPill<Vendor>(
-                      values: [
-                        Vendor.openai,
-                        Vendor.google,
-                        if (AppScope.of(context).capabilities.membersManualSeat || d.vendor == Vendor.manual)
-                          Vendor.manual,
-                      ],
-                      selected: d.vendor,
-                      label: (v) => switch (v) {
-                        Vendor.openai => 'Codex（OpenAI）',
-                        Vendor.google => 'Agy（Google）',
-                        Vendor.manual => '人工席位',
-                      },
-                      onChanged: (v) {
-                        d.setCustomVendor(null);
-                        d.setVendor(v);
-                      },
-                    ),
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      for (final v in [
+                        Vendor.openai, Vendor.google,
+                        if (AppScope.of(context).capabilities.deepseekHarness || d.vendor == Vendor.deepseek) Vendor.deepseek,
+                        if (AppScope.of(context).capabilities.membersManualSeat || d.vendor == Vendor.manual) Vendor.manual,
+                      ])
+                        ChoiceChip(
+                          label: Text(switch (v) {
+                            Vendor.openai => 'Codex（OpenAI）', Vendor.google => 'Agy（Google）',
+                            Vendor.deepseek => 'DeepSeek Harness', Vendor.manual => '人工席位',
+                          }),
+                          selected: d.customVendorId == null && d.vendor == v,
+                          onSelected: (_) { d.setCustomVendor(null); d.setVendor(v); },
+                        ),
+                    ]),
                     if (widget.creating && _acpProfiles.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       Wrap(
@@ -1056,19 +1050,24 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
     super.dispose();
   }
 
-  Future<void> _open(String path) async {
+  Future<void> _open(String path, {int offset = 0}) async {
     final pid = _pid;
-    if (pid == null) return;
+    if (pid == null || (offset > 0 && (_loading || offset != _listing?.nextOffset))) return;
     final seq = ++_seq;
     setState(() { _loading = true; _error = null; });
     try {
-      final l = await app.listDirectory(pid, path, type: 'directory');
+      final l = await app.listDirectory(pid, path, offset: offset, type: 'directory');
       if (!mounted || seq != _seq || pid != _pid) return;
       setState(() {
-        _listing = l;
+        if (offset == 0) {
+          _listing = l;
+        } else {
+          final items = {for (final entry in [...?_listing?.items, ...l.items]) entry.path: entry};
+          _listing = DirListing(path: l.path, items: items.values.toList(), nextOffset: l.nextOffset);
+        }
         _path = l.path;
       });
-      widget.onChanged(pid, l.path);
+      if (offset == 0) widget.onChanged(pid, l.path);
     } on Object catch (e) {
       if (mounted && seq == _seq) setState(() => _error = describeMemberError(e));
     } finally {
@@ -1159,7 +1158,7 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
           // 项目 + 面包屑
           Row(
             children: [
-              MenuAnchor(
+              Flexible(child: MenuAnchor(
                 alignmentOffset: const Offset(0, 4),
                 menuChildren: [
                   for (final p in app.projects)
@@ -1200,13 +1199,16 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
                       children: [
                         Icon(Icons.inventory_2_outlined, size: 15, color: c.textSecondary),
                         const SizedBox(width: 6),
-                        Text(project?.name ?? '选择项目', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text)),
+                        Flexible(
+                          child: Text(project?.name ?? '选择项目', maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text)),
+                        ),
                         Icon(Icons.expand_more_rounded, size: 16, color: c.textTertiary),
                       ],
                     ),
                   ),
                 ),
-              ),
+              )),
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, box) => SingleChildScrollView(
@@ -1268,7 +1270,12 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
                           onTap: () => _open(segments.take(segments.length - 1).join('/')),
                         ),
                       for (final e in dirs) _DirRow(icon: Icons.folder_rounded, label: e.name, onTap: () => _open(e.path)),
-                      if (dirs.isEmpty && !_loading)
+                      if (_listing?.nextOffset case final offset?)
+                        TextButton(
+                          onPressed: _loading ? null : () => _open(_path, offset: offset),
+                          child: Text(_loading ? '正在读取…' : '加载更多文件夹'),
+                        ),
+                      if (dirs.isEmpty && !_loading && _error == null && _listing?.nextOffset == null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
                           child: Text('没有子目录', style: TextStyle(fontSize: 12, color: c.textTertiary)),

@@ -744,12 +744,13 @@ extension MockBackendCollab on MockBackend {
     return HostDiagnostics(
       generatedAt: DateTime.now(),
       hostName: '演示主机',
-      hostVersion: 'room-server 1.2.0（演示）',
+      hostVersion: 'room-server $kClientVersion（演示）',
       pythonVersion: '3.12.7',
       platform: 'Windows-11-x64',
       runtimes: const [
         {'vendor': 'openai', 'binary': 'codex', 'version': '0.171.0-alpha.13.2', 'status': 'ready', 'recentStderr': []},
         {'vendor': 'google', 'binary': 'agy', 'version': '1.5.18', 'status': 'ready', 'recentStderr': []},
+        {'vendor': 'deepseek', 'binary': 'dsh', 'version': '0.2.2-rc.5', 'status': 'ready', 'recentStderr': []},
       ],
       recentErrors: const [],
       dbBytes: 2457600,

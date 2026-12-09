@@ -223,10 +223,9 @@ const _extra = [
   MemberStyle([Color(0xFF7FD3FF), Color(0xFF6C63FF)], ''),
 ];
 
-/// 宿主档案登记的外观：自定义成员用名称首字和档案颜色；内置成员只在档案指定颜色时覆盖。
+/// 宿主档案提供成员名称和可选颜色，内置配色沿用成员身份。
 final _looks = <String, MemberStyle>{};
 
-const _builtinGlyphs = {'astra': 'A', 'sol': 'S', 'carbon': 'C'};
 
 Color? parseHexColor(String? v) {
   if (v == null || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(v)) return null;
@@ -253,15 +252,12 @@ MemberStyle memberStyleFromColor(Color base, String glyph) {
 /// 登记（或更新）成员外观。AppController 在读到成员或档案时调用。
 void registerMemberLook(String id, {required String name, String? color, bool builtin = false}) {
   final base = parseHexColor(color);
-  final fixed = _builtinGlyphs[id];
-  if (base == null && (fixed != null || builtin)) {
-    _looks.remove(id);
-    return;
-  }
-  final glyph = fixed ?? _glyphOf(name);
+  _looks.remove(id);
+  final fallback = memberStyle(id);
+  final glyph = _glyphOf(name);
   _looks[id] = base != null
       ? memberStyleFromColor(base, glyph)
-      : MemberStyle(_extra[id.hashCode.abs() % _extra.length].gradient, glyph);
+      : MemberStyle(fallback.gradient, glyph, lightInk: fallback.ink(false));
 }
 
 MemberStyle memberStyle(String id, {String? name}) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:agents_client/app.dart';
+import 'package:agents_client/core/theme.dart';
 import 'package:agents_client/data/backend.dart';
 import 'package:agents_client/data/events.dart';
 import 'package:agents_client/data/mock_backend.dart';
@@ -12,8 +13,18 @@ import 'package:agents_client/ui/shell/workspace_shell.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'workspace_test_support.dart';
+
 /// 成员档案、圆桌名单与工作目录：演示后端的语义（对齐 AgentsHost 0.5.0）和界面流程。
 void main() {
+  test('内置席位改名后头像随名称更新并保留席位配色', () {
+    final gradient = memberStyle('astra').gradient;
+    addTearDown(() => registerMemberLook('astra', name: 'Astra', builtin: true));
+    registerMemberLook('astra', name: 'Luna', builtin: true);
+    expect(memberStyle('astra').glyph, 'L');
+    expect(memberStyle('astra').gradient, gradient);
+  });
+
   Matcher throwsCode(String code) =>
       throwsA(isA<BackendException>().having((e) => e.code, 'code', code));
 
@@ -31,6 +42,22 @@ void main() {
     tearDown(() async {
       await sub.cancel();
       await b.close();
+    });
+
+    test('DS 席位使用原生模型目录、思考强度与审批档位', () async {
+      final catalog = await b.modelCatalog(Vendor.deepseek);
+      final model = catalog.models.first;
+      final opts = await b.agentOptions(Vendor.deepseek, model);
+      expect(opts.reasoningEfforts, contains('off'));
+      final member = await b.inviteMember('r-resume',
+          profile: ProfileDraft(id: 'ds-seat', name: 'Luna', vendor: Vendor.deepseek, model: model));
+      final prior = await b.agentSettings('r-resume', member.id);
+      final saved = await b.updateAgentSettings('r-resume', member.id,
+          {'permissionPreset': 'handsOff', 'reasoningEffort': 'off'}, etag: prior.etag);
+      expect(saved.effective['accessMode'], 'workspace-write');
+      expect(saved.applied?['dshApprovalPolicy'], 'never');
+      expect(saved.applied?['reasoningEffort'], 'off');
+      expect(saved.inferPermissionPreset(), 'handsOff');
     });
 
     test('邀请已有角色：加入名单、广播花名册，工作目录默认是圆桌项目根目录', () async {
@@ -161,7 +188,7 @@ void main() {
     await tester.pumpWidget(const AgentsApp());
     await pumpFor(const Duration(milliseconds: 600));
     await tester.tap(find.text('进入演示模式'));
-    await pumpFor(const Duration(seconds: 3));
+    await waitForWorkspace(tester);
     await tester.tap(find.byTooltip('稍后处理'));
     await pumpFor(const Duration(milliseconds: 600));
     final ctx = tester.element(find.byType(WorkspaceShell));

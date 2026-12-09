@@ -117,8 +117,12 @@ class TestHost(unittest.IsolatedAsyncioTestCase):
         ws = await self.client.ws_connect(self.base + "stream?cursor=" + str(bootstrap["cursor"]))
         try:
             for _ in range(2):
-                code, _ = await self.post("a", "parallel", "fanout", ["astra", "carbon"])
+                code, receipt = await self.post("a", "parallel", "fanout", ["astra", "carbon"])
                 self.assertEqual(code, 202)
+                self.assertEqual(receipt["id"], "parallel")
+                self.assertEqual(receipt["message"]["id"], receipt["id"])
+                self.assertEqual(receipt["message"]["roomId"], "a")
+                self.assertEqual(receipt["message"]["to"], ["astra", "carbon"])
             s = await self.eventually(
                 "a", lambda s: len([m for m in s["messages"] if m["state"] == "done"]) == 3
             )

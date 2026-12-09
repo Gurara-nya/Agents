@@ -103,6 +103,8 @@ class Orchestration(IsolatedAsyncioTestCase):
             },
             code=202,
         )
+        self.assertEqual(result["message"]["id"], mid)
+        self.assertEqual(result["message"]["roomId"], result["run"]["roomId"])
         return self.e.get("r", result["run"]["id"])
 
     async def draft(self, mid="new", plan=None, **options):

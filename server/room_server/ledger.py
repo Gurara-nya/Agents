@@ -228,27 +228,48 @@ class Ledger:
         row = self.db.get_room(room)
         if not row:
             raise NotFound("圆桌不存在")
-        data = row.to_json()
-        data["sessions"] = {
-            r["member"]: r["native"]
-            for r in self.sql.execute(
-                "SELECT member,native FROM host_bindings WHERE room=? AND native IS NOT NULL AND member!='scribe'",
-                (room,),
-            )
-            if r["member"] in row.member_ids
-        }
-        last = self.sql.execute(
-            "SELECT payload FROM host_messages WHERE room=? ORDER BY seq DESC LIMIT 1", (room,)
-        ).fetchone()
-        if last:
-            msg = self.streams.present(json.loads(last[0]))
-            data.update(lastPreview=msg["body"][:120], lastAt=msg["createdAt"])
-        data["unread"] = self.sql.execute(
-            """SELECT count(*) FROM host_messages WHERE room=? AND
-            seq > coalesce((SELECT seq FROM host_read WHERE device=? AND room=?),0)""",
-            (room, device, room),
-        ).fetchone()[0]
-        return data
+        return self.room_summaries([row], device, only_room=room)[0]
+
+    def room_summaries(self, records, device, *, only_room=None):
+        rooms = {row.id: {**row.to_json(), "sessions": {}} for row in records}
+        if not rooms:
+            return []
+        args = (only_room,) if only_room is not None else ()
+        bindings = "SELECT room,member,native FROM host_bindings WHERE native IS NOT NULL AND member!='scribe'"
+        if only_room is not None:
+            bindings += " AND room=?"
+        for rid, member, native in self.sql.execute(bindings, args):
+            data = rooms.get(rid)
+            if data is not None and member in data["memberIds"]:
+                data["sessions"][member] = native
+        # One indexed latest-message lookup per room inside a single SQLite statement.
+        query = """
+            SELECT r.id, m.id, substr(json_extract(m.payload,'$.body'),1,120),
+                   json_extract(m.payload,'$.createdAt'),
+                   (SELECT count(*) FROM host_messages u WHERE u.room=r.id AND u.seq>coalesce(h.seq,0))
+              FROM rooms r
+              LEFT JOIN host_read h ON h.room=r.id AND h.device=?
+              LEFT JOIN host_messages m ON m.seq=(
+                  SELECT last.seq FROM host_messages last WHERE last.room=r.id ORDER BY last.seq DESC LIMIT 1
+              )
+        """
+        if only_room is not None:
+            query += " WHERE r.id=?"
+        for rid, mid, preview, at, unread in self.sql.execute(query, (device, *args)):
+            data = rooms.get(rid)
+            if data is None:
+                continue
+            data["unread"] = unread
+            if mid is not None:
+                draft = self.streams.drafts.get((rid, mid))
+                if draft:
+                    preview = draft.base[:120]
+                    for chunk in draft.published:
+                        if len(preview) >= 120:
+                            break
+                        preview += chunk[:120 - len(preview)]
+                data.update(lastPreview=preview, lastAt=at)
+        return list(rooms.values())
 
     def message(self, room, mid):
         return self.streams.present(self.raw_message(room, mid))

@@ -38,18 +38,19 @@ def digest(run):
     }
 
 
-def assignment(template, r, t, spec, cwd, source):
+def assignment(template, r, t, spec, cwd, source, names=None):
     if "discussion" in t:
         return "圆桌交流 · " + r["title"] + "\n请根据本次消息作答，必要时使用 ask_conductor。"
     template = template.split("```text\n", 1)[1].split("\n```", 1)[0]
     inputs = []
+    names = names or {}
     for prior in r["tasks"]:
         report = prior.get("report")
         routed = any(
             x["fromTask"] == prior["taskId"] and x["to"] == t["ownerId"] for x in r["plan"]["reports"]
         )
         if report and (prior["taskId"] in spec["dependsOn"] or routed):
-            inputs.append(f"- {prior['ownerId']} · {report['summary'][:1200]} ({prior['turnKey']})")
+            inputs.append(f"- {names.get(prior['ownerId'], prior['ownerId'])} · {report['summary'][:1200]} ({prior['turnKey']})")
     channels = [c for c in r["channels"] if t["ownerId"] in c["members"]]
     values = {
         "runTitle": r["title"],
@@ -63,7 +64,7 @@ def assignment(template, r, t, spec, cwd, source):
         "doneCriteria": "；".join(c["text"] for c in r["plan"]["doneWhen"]),
         "access": spec["access"],
         "workspace": cwd,
-        "peers": "、".join(sorted({m for c in channels for m in c["members"] if m != t["ownerId"]})),
+        "peers": "、".join(sorted({names.get(m, m) for c in channels for m in c["members"] if m != t["ownerId"]})),
         "roundsLeft": "、".join(
             f"{c['id']} {max(0, c['effectiveLimit'] - c['usedRounds'])}" for c in channels
         ),

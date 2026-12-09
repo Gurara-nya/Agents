@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/decor_ticker.dart';
 import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
@@ -22,6 +21,8 @@ import '../sheets/memory_sheet.dart';
 import '../sheets/search_sheet.dart';
 import '../sheets/settings_sheet.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
+import '../widgets/page_reveal.dart';
 import '../widgets/glass.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/orbit_logo.dart';
@@ -70,16 +71,9 @@ class _ChatViewState extends State<ChatView> {
   final _bottomInset = ValueNotifier<double>(150);
   final _composerIntent = ValueNotifier<ComposerIntent?>(null);
   bool _showJump = false;
-
-  /// 入场动画只给刚打开圆桌时第一屏的轮次：往回翻历史时轮次被懒加载重建，不再一条条淡入
-  /// （每条淡入都要开一个离屏图层，快速滚动时会成片掉帧）。
-  final Set<String> _introduced = {};
-  DateTime _openedAt = DateTime.now();
+  bool _composerMeasured = false;
 
   double get _headerHeight => widget.compact ? 58 : 68;
-
-  bool _shouldIntro(String roundId) =>
-      DateTime.now().difference(_openedAt) < const Duration(milliseconds: 900) && _introduced.add(roundId);
 
   @override
   void initState() {
@@ -95,8 +89,6 @@ class _ChatViewState extends State<ChatView> {
       oldWidget.room.highlight.removeListener(_onHighlight);
       widget.room.highlight.addListener(_onHighlight);
       _keys.clear();
-      _introduced.clear();
-      _openedAt = DateTime.now();
     }
   }
 
@@ -217,52 +209,33 @@ class _ChatViewState extends State<ChatView> {
         final isOrchestrator = layout == ChatLayout.orchestrator;
         return Stack(
           children: [
-            if (isOrchestrator)
-              Positioned.fill(
-                child: ValueListenableBuilder<double>(
-                  valueListenable: _bottomInset,
-                  builder: (context, bottom, _) => OrchestratorConsole(
-                    room: widget.room,
-                    compact: compact,
-                    topInset: header,
-                    bottomInset: bottom,
-                    onPrefillComposer: (text) => _composerIntent.value = ComposerIntent(prefillText: text),
-                    onRequestNewRun: () => _composerIntent.value = const ComposerIntent(startNewRun: true),
-                    onTapOrchestrator: () => showAgentPage(context, orchestratorId),
-                  ),
-                ),
-              )
-            else
-              // 消息：铺满整个中栏，顶部在标题栏下方淡出。
-              Positioned.fill(
-                child: LayoutBuilder(
-                  builder: (context, cons) {
-                    final fadeTo = (header / math.max(cons.maxHeight, 1)).clamp(0.0, 0.4);
-                    return ShaderMask(
-                      blendMode: BlendMode.dstIn,
-                      shaderCallback: (rect) => LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: const [Colors.transparent, Colors.black],
-                        stops: [fadeTo * 0.88, fadeTo * 1.5],
-                      ).createShader(rect),
-                      child: ValueListenableBuilder<double>(
-                        valueListenable: _bottomInset,
-                        builder: (context, bottom, _) => ListenableBuilder(
-                          listenable: Listenable.merge([
-                            widget.room,
-                            widget.room.authorFilter,
-                            widget.room.showEvents,
-                            widget.room.foldTick,
-                          ]),
-                          builder: (context, _) => _buildList(context, hPad, header + 4, bottom + 14, flow: flow),
-                        ),
-                      ),
+            Positioned.fill(
+              key: const ValueKey('chat-content'),
+              top: isOrchestrator ? 0 : header,
+              child: PageReveal(scene: layout, child: ValueListenableBuilder<double>(
+                valueListenable: _bottomInset,
+                builder: (context, bottom, _) {
+                  if (isOrchestrator) {
+                    return OrchestratorConsole(
+                      room: widget.room, compact: compact, topInset: header, bottomInset: bottom,
+                      onPrefillComposer: (text) => _composerIntent.value = ComposerIntent(prefillText: text),
+                      onRequestNewRun: () => _composerIntent.value = const ComposerIntent(startNewRun: true),
+                      onTapOrchestrator: () => showAgentPage(context, orchestratorId),
                     );
-                  },
-                ),
-              ),
+                  }
+                  return ListenableBuilder(
+                    listenable: Listenable.merge([
+                      widget.room, widget.room.authorFilter, widget.room.showEvents, widget.room.foldTick,
+                    ]),
+                    builder: (context, _) => _buildList(context, hPad, 4, bottom + 14, flow: flow),
+                  );
+                },
+              )),
+            ),
+            if (!isOrchestrator)
+              Positioned(key: const ValueKey('chat-edge'), top: header, left: 0, right: 0, child: const ScrollEdgeScrim(height: 12)),
             Positioned(
+              key: const ValueKey('chat-header'),
               top: 0,
               left: 0,
               right: 0,
@@ -279,12 +252,14 @@ class _ChatViewState extends State<ChatView> {
             ),
             // 全应用唯一的底部 Composer（时间线 / 回合流程 / 指挥台三视图统一复用）。
             Positioned(
+              key: const ValueKey('chat-composer'),
               left: compact ? 8 : hPad - 6,
               right: compact ? 8 : hPad - 6,
               bottom: compact ? 8 : 14,
               child: SizeReporter(
                 onSize: (s) {
                   if ((s.height - _bottomInset.value).abs() > 0.5) _bottomInset.value = s.height;
+                  if (!_composerMeasured && mounted) setState(() => _composerMeasured = true);
                 },
                 child: Composer(
                   room: widget.room,
@@ -317,6 +292,18 @@ class _ChatViewState extends State<ChatView> {
                 ),
               ),
             ),
+            Positioned(top: header + 5, left: 10, right: 10, child: ListenableBuilder(
+              listenable: widget.room,
+              builder: (context, _) {
+                final room = widget.room;
+                if (!room.hasSnapshot || (!room.loading && room.error == null)) return const SizedBox.shrink();
+                return Center(child: Material(color: context.colors.paneSolid, borderRadius: BorderRadius.circular(12),
+                  child: room.loading
+                      ? const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: FlowLoading('正在同步圆桌'))
+                      : TextButton.icon(onPressed: room.load, icon: const Icon(Icons.refresh_rounded), label: const Text('同步失败，重试')),
+                ));
+              },
+            )),
             // 窄屏显示独立「回到最新」按钮；宽屏由右侧导航条底部内置「回到最新」承担，避免遮挡内容。
             if (compact && !isOrchestrator)
               ValueListenableBuilder<double>(
@@ -359,7 +346,7 @@ class _ChatViewState extends State<ChatView> {
                       listenable: Listenable.merge([widget.room, widget.room.authorFilter, widget.room.foldTick]),
                       builder: (context, _) {
                         final rounds = [for (final r in widget.room.rounds) if (_roundVisible(widget.room, r)) r];
-                        if (rounds.isEmpty || widget.room.loading) return const SizedBox.shrink();
+                        if (!_composerMeasured || rounds.isEmpty || widget.room.loading) return const SizedBox.shrink();
                         return ChatNavRail(
                           room: widget.room,
                           rounds: rounds,
@@ -383,8 +370,9 @@ class _ChatViewState extends State<ChatView> {
   Widget _buildList(BuildContext context, double hPad, double top, double bottom, {bool flow = false}) {
     final room = widget.room;
     Widget centered(Widget child) => Padding(padding: EdgeInsets.only(top: top, bottom: bottom), child: child);
-    if (room.loading) return centered(_Skeleton(compact: widget.compact));
-    if (room.error != null) return centered(_ErrorState(error: room.error!, onRetry: room.load));
+    if (room.loading && !room.hasSnapshot) return centered(const FlowLoading('正在读取圆桌'));
+    if (room.error != null && !room.hasSnapshot) return centered(_ErrorState(error: room.error!, onRetry: room.load));
+    if (!_composerMeasured) return centered(const FlowLoading('正在排版消息'));
     if (room.count == 0) return centered(const _EmptyState());
     final rounds = [for (final r in room.rounds) if (_roundVisible(room, r)) r];
     if (rounds.isEmpty) return centered(_FilterEmpty(room: room));
@@ -396,7 +384,7 @@ class _ChatViewState extends State<ChatView> {
     return ListView.builder(
       controller: _scroll,
       reverse: true,
-      scrollCacheExtent: const ScrollCacheExtent.pixels(2400),
+      scrollCacheExtent: const ScrollCacheExtent.viewport(0.65),
       padding: EdgeInsets.fromLTRB(hPad, top, rightPad, bottom),
       itemCount: totalItems,
       findChildIndexCallback: (key) {
@@ -431,18 +419,12 @@ class _ChatViewState extends State<ChatView> {
                 compact: widget.compact,
                 keyFor: (id) => _keys.putIfAbsent(id, GlobalKey.new),
               );
-        final fresh = r.root != null && room.fresh.contains(r.root!.value.id);
         return KeyedSubtree(
           key: ValueKey<String>('round:${r.id}'),
           child: Center(
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxWidth),
-              child: FadeSlideIn(
-                enabled: !fresh && _shouldIntro(r.id),
-                delay: Duration(milliseconds: math.min(i, 5) * 45),
-                offset: const Offset(0, 10),
-                child: block,
-              ),
+              child: block,
             ),
           ),
         );
@@ -798,64 +780,6 @@ class _SidebarToggle extends StatelessWidget {
     final listenable = shown;
     if (listenable == null) return button(true);
     return ValueListenableBuilder<bool>(valueListenable: listenable, builder: (context, open, _) => button(open));
-  }
-}
-
-class _Skeleton extends StatefulWidget {
-  const _Skeleton({required this.compact});
-  final bool compact;
-
-  @override
-  State<_Skeleton> createState() => _SkeletonState();
-}
-
-class _SkeletonState extends State<_Skeleton> with DecorTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300))..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    Widget bar(double w, double h) => Container(
-          width: w,
-          height: h,
-          margin: const EdgeInsets.only(bottom: 8),
-          decoration: BoxDecoration(color: c.hover, borderRadius: BorderRadius.circular(6)),
-        );
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (context, _) => Opacity(
-        opacity: 0.5 + 0.5 * math.sin(_c.value * math.pi * 2).abs(),
-        child: ListView(
-          reverse: true,
-          padding: EdgeInsets.all(widget.compact ? 12 : 28),
-          children: [
-            for (var i = 0; i < 4; i++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 24),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(width: 30, height: 30, decoration: BoxDecoration(color: c.hover, shape: BoxShape.circle)),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [bar(110, 11), bar(double.infinity, 11), bar(200.0 + i * 40, 11)],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
   }
 }
 

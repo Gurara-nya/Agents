@@ -62,7 +62,6 @@ _INTENT = re.compile(r"^\s*(?:intent|意图|类型|方式)\s*[:：]\s*(.*)$", re
 _NOTE = re.compile(r"^\s*(?:note|说明|备注|任务|内容)\s*[:：]\s*(.*)$", re.I)
 _NOTE_SPLIT = re.compile(r"\s*(?:[，,;；]\s*)?(?:说明|备注|note)\s*[:：]\s*", re.I)
 _MENTION = re.compile(r"(?<![\w@])@([\w一-鿿][\w.\-一-鿿]{0,47})")
-_USER = {"user", "用户", "我"}
 
 
 class _Seat:
@@ -307,7 +306,7 @@ def render(room_name, member, sections, roster, *, debating=False, phase=None, h
                 )
                 if v
             )
-            out.append(f"- {m['name']}（{m['id']}）" + (f"：{extra}" if extra else ""))
+            out.append(f"- {m['name']}" + (f"：{extra}" if extra else ""))
     if handoff is None and not debating:
         out.append("- 用户（user）：把结论交回给用户")
     return "\n".join(out) + "\n"
@@ -635,25 +634,10 @@ def parse_reply(text, roster=None):
     return body.strip(), None
 
 
-def _fold(value):
-    return re.sub(r"[\s@]", "", str(value)).casefold()
-
-
 def resolve(names, roster):
-    """Map free-form names to member ids. Returns (ids, unknown names); "user" stays "user"."""
-    lookup = {}
-    for m in roster:
-        for key in (m["id"], m["name"], *(m.get("aliases") or [])):
-            lookup.setdefault(_fold(key), m["id"])
-    ids, unknown = [], []
-    for name in names:
-        folded = _fold(name)
-        mid = "user" if folded in _USER else lookup.get(folded)
-        if mid is None:
-            unknown.append(name)
-        elif mid not in ids:
-            ids.append(mid)
-    return ids, unknown
+    from .member_names import MemberNames
+
+    return MemberNames(roster).many(names)
 
 
 def mentions(body, roster):

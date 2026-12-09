@@ -124,6 +124,7 @@ class Platform(unittest.IsolatedAsyncioTestCase):
         tickets = [
             {"id": f"i{i}", "title": str(i), "dependsOn": [] if i < 3 else [f"i{i - 3}"]} for i in range(6)
         ]
+        tickets[0]["ownerId"] = "carbon"
         await self.call(
             "POST",
             "rooms/r/messages",
@@ -137,6 +138,7 @@ class Platform(unittest.IsolatedAsyncioTestCase):
             code=202,
         )
         w = self.host.work_items
+        self.assertEqual(w.get("r", "i0")["claimedBy"], "carbon")
         for i in range(6):
             item = w.get("r", f"i{i}")
             self.assertEqual(item["status"], "doing", item)

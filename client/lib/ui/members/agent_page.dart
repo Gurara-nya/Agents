@@ -12,6 +12,7 @@ import '../../state/app_controller.dart';
 import '../sheets/member_admin.dart';
 import '../sheets/sheet.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
 import 'model_tab.dart';
@@ -27,12 +28,14 @@ Future<void> showAgentPage(
   String memberId, {
   String? roomId,
   AgentPageTab initialTab = AgentPageTab.overview,
-}) =>
-    showAdaptiveSheet<void>(
+}) {
+  final targetRoom = roomId ?? AppScope.read(context).roomId;
+  return showAdaptiveSheet<void>(
       context,
       maxWidth: 740,
-      builder: (_) => _AgentPageBody(memberId: memberId, roomId: roomId, initialTab: initialTab),
+      builder: (_) => _AgentPageBody(memberId: memberId, roomId: targetRoom, initialTab: initialTab),
     );
+}
 
 class _PendingChange {
   const _PendingChange({
@@ -82,7 +85,9 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
   MemberProfile? _baseProfile;
   AgentSettings? _baseSettings;
   ModelCatalog? _catalog;
-  AgentOptions? _options;
+  final _modelOptions = <(Vendor, String), AgentOptions>{};
+  String? _optionsError;
+  int _catalogSeq = 0;
   bool _refreshingCatalog = false;
   bool _loadingOptions = false;
   int _optionsSeq = 0;
@@ -116,7 +121,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
 
   AppController get app => AppScope.read(context);
   String get id => widget.memberId;
-  String? get _roomId => widget.roomId ?? app.roomId;
+  String? get _roomId => widget.roomId;
   Room? get _room => _roomId == null ? null : app.roomById(_roomId!);
   bool get _isSystemSeat => id == scribeId || id == orchestratorId;
   bool get _inRoom => !_isSystemSeat && (_room?.memberIds.contains(id) ?? false);
@@ -176,14 +181,19 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
     try {
       final profileFuture = a.fetchProfile(id);
       Future<AgentSettings?> settingsFuture = Future.value(null);
+      Object? settingsError;
       if (inRoom) {
-        settingsFuture = a.loadAgentSettings(id, rid).then<AgentSettings?>((s) => s, onError: (_) => null);
+        settingsFuture = a.loadAgentSettings(id, rid).then<AgentSettings?>((s) => s, onError: (Object e) {
+          settingsError = e;
+          return null;
+        });
         unawaited(a.refreshWorkspace(id, rid).then((_) {}, onError: (_) {}));
         unawaited(_loadRules());
       }
       final profile = await profileFuture;
       final settings = await settingsFuture;
       if (!mounted) return;
+      if (settingsError != null && _supportsAgentPage) throw settingsError!;
       _baseProfile = profile;
       _baseSettings = settings;
       _syncDraftFromBase(profile: profile, settings: settings);
@@ -196,6 +206,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
         if (optModel.isNotEmpty) unawaited(_loadOptions(profile.vendor, optModel));
       } else if (profile.isCustomAcp && (a.capabilities.runtimesAcpProfiles || a.isDemo)) {
         unawaited(_loadAcpCatalog(profile));
+        unawaited(_loadOptions(profile.vendor, inRoom ? _activeDraftSeatModel() : _draftProfileModel));
       }
     } on Object catch (e) {
       if (mounted) {
@@ -247,32 +258,34 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
 
   Future<void> _loadCatalog(Vendor vendor, {required bool refresh}) async {
     if (!mounted || !_isKnownVendor) return;
+    final seq = ++_catalogSeq;
     setState(() => _refreshingCatalog = true);
     try {
       final cat = await app.modelCatalog(vendor, refresh: refresh);
-      if (mounted) setState(() => _catalog = cat);
+      if (mounted && seq == _catalogSeq) setState(() => _catalog = cat);
     } on Object {
       // 忽略目录加载失败，用户仍可手动填写模型 ID。
     } finally {
-      if (mounted) setState(() => _refreshingCatalog = false);
+      if (mounted && seq == _catalogSeq) setState(() => _refreshingCatalog = false);
     }
   }
 
-  Future<void> _loadOptions(Vendor vendor, String model) async {
-    if (!mounted || !_isKnownVendor || model.isEmpty) return;
+  Future<void> _loadOptions(Vendor vendor, String model, {bool refresh = false}) async {
+    if (!mounted || model.isEmpty) return;
     final seq = ++_optionsSeq;
-    setState(() => _loadingOptions = true);
+    setState(() { _loadingOptions = true; _optionsError = null; });
     try {
-      final opt = await app.agentOptions(vendor, model);
+      final opt = await app.agentOptions(vendor, model, refresh: refresh, vendorId: _baseProfile?.vendorId);
       if (!mounted || seq != _optionsSeq) return;
       setState(() {
-        _options = opt;
-        if (_draftEffort != null && opt.reasoningEfforts.isNotEmpty && !opt.reasoningEfforts.contains(_draftEffort)) {
+        _modelOptions[(vendor, model)] = opt;
+        if (model == _activeDraftSeatModel() && model != _baseSettings?.model &&
+            _draftEffort != null && !opt.reasoningEfforts.contains(_draftEffort)) {
           _draftEffort = null;
         }
       });
-    } on Object {
-      // 容错：旧主机或离线目录仍使用 fallback 档位。
+    } on Object catch (e) {
+      if (mounted && seq == _optionsSeq) setState(() => _optionsError = describeMemberError(e));
     } finally {
       if (mounted && seq == _optionsSeq) setState(() => _loadingOptions = false);
     }
@@ -1077,7 +1090,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
                 child: _loading
                     ? const Padding(
                         padding: EdgeInsets.symmetric(vertical: 64),
-                        child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
+                        child: FlowLoading('正在读取成员配置'),
                       )
                     : SingleChildScrollView(
                         padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
@@ -1139,10 +1152,8 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
                                   scope: _inRoom ? _modelScope : ModelEditScope.profile,
                                   onScopeChanged: (sc) {
                                     setState(() => _modelScope = sc);
-                                    if (isKnownVendor) {
-                                      final targetM = sc == ModelEditScope.seat ? _activeDraftSeatModel() : _draftProfileModel;
-                                      unawaited(_loadOptions(vendor, targetM));
-                                    }
+                                    final targetM = sc == ModelEditScope.seat ? _activeDraftSeatModel() : _draftProfileModel;
+                                    unawaited(_loadOptions(vendor, targetM));
                                   },
                                   supportsAgentPage: _supportsAgentPage,
                                   profileDefaultModel: _draftProfileModel,
@@ -1151,7 +1162,8 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
                                   verified: liveSettings?.modelVerified ?? m?.modelVerified ?? false,
                                   selectedEffort: _draftEffort,
                                   catalog: _catalog,
-                                  options: _options,
+                                  options: _modelOptions[(vendor, _inRoom && _modelScope == ModelEditScope.seat ? _activeDraftSeatModel() : _draftProfileModel)],
+                                  optionsError: _optionsError,
                                   refreshingCatalog: _refreshingCatalog,
                                   loadingOptions: _loadingOptions,
                                   onSelectModel: (picked) {
@@ -1164,24 +1176,27 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
                                         _draftSeatModel = picked;
                                       }
                                     });
-                                    if (isKnownVendor) unawaited(_loadOptions(vendor, picked));
+                                    unawaited(_loadOptions(vendor, picked));
                                   },
                                   onRestoreFollowDefault: () {
                                     setState(() {
                                       _draftFollowDefault = true;
                                       _draftSeatModel = _draftProfileModel;
                                     });
-                                    if (isKnownVendor) unawaited(_loadOptions(vendor, _draftProfileModel));
+                                    unawaited(_loadOptions(vendor, _draftProfileModel));
                                   },
                                   onEffortChanged: (eff) => setState(() => _draftEffort = eff),
-                                  onRefreshCatalog: isKnownVendor ? () => unawaited(_loadCatalog(vendor, refresh: true)) : null,
+                                  onRefreshCatalog: isKnownVendor ? () async {
+                                    await _loadCatalog(vendor, refresh: true);
+                                    if (mounted) await _loadOptions(vendor, _inRoom && _modelScope == ModelEditScope.seat ? _activeDraftSeatModel() : _draftProfileModel, refresh: true);
+                                  } : null,
                                 ),
                               AgentPageTab.permission => PermissionTab(
                                   vendor: vendor,
                                   isCustomAcp: !isKnownVendor,
                                   model: _activeDraftSeatModel(),
                                   settings: liveSettings,
-                                  options: _options,
+                                  options: _modelOptions[(vendor, _activeDraftSeatModel())],
                                   supportsAgentPage: _supportsAgentPage,
                                   selectedPreset: _draftPreset,
                                   planGate: _draftPlanGate,

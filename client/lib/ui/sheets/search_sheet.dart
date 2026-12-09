@@ -10,6 +10,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
 import '../windows/app_windows.dart';
@@ -278,7 +279,9 @@ class _RoomSearchBodyState extends State<_RoomSearchBody> {
                             ],
                           ),
                         )
-                      : _result.items.isEmpty && !_loading
+                      : _result.items.isEmpty && _loading
+                          ? const FlowLoading('正在搜索圆桌')
+                          : _result.items.isEmpty
                           ? Padding(
                               padding: const EdgeInsets.symmetric(vertical: 38, horizontal: 20),
                               child: Center(

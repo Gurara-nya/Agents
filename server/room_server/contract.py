@@ -113,7 +113,7 @@ def specification():
             "id name vendor model status",
             id=S,
             name=S,
-            vendor=enum("openai", "google", "manual"),
+            vendor=enum("openai", "google", "deepseek", "manual"),
             model=S,
             status=S,
             roomId=S,
@@ -433,6 +433,8 @@ def specification():
             "kind name size mime etag links " + " ".join(fields), kind={"const": kind}, **common, **fields
         )
         schemas["Preview"]["oneOf"].append(r(key))
+        if kind in ("text", "code", "markdown", "diff"):
+            schemas[key]["properties"]["startLine"] = {**I, "minimum": 1}
         schemas["Preview"]["discriminator"]["mapping"][kind] = "#/components/schemas/" + key
     from . import (
         autocomplete_contract,
@@ -654,7 +656,7 @@ def specification():
     page = (param("offset", I), param("limit", I))
     filep = param("path", required=True)
     before = (param("before"), param("limit", I))
-    previewq = (param("page", I), param("offset", I), param("limit", I), param("encoding"))
+    previewq = (param("page", I), param("offset", I), param("limit", I), param("encoding"), param("line", {**I, "minimum": 1, "maximum": 5000000}))
     match = param("If-Match", where="header", required=True, description="原样传回当前双引号 ETag")
     pre = (
         param("If-Match", where="header"),
@@ -710,7 +712,7 @@ def specification():
         "listSessions",
         "原生会话目录",
         obj("sessions nextCursor", sessions=rs("NativeSession"), nextCursor=NS),
-        q=(param("vendor", enum("openai", "google")), param("q"), param("cursor"), param("archived", B)),
+        q=(param("vendor", enum("openai", "google", "deepseek")), param("q"), param("cursor"), param("archived", B)),
     )
     add("GET", "projects", "listProjects", "所有项目", obj("projects", projects=rs("Project")))
     add(
@@ -967,7 +969,7 @@ def specification():
         room + "/messages",
         "postMessage",
         "发布消息并调度指定角色",
-        obj("id", id=S),
+        obj("id", id=S, message=r("Message")),
         body=r("SendRequest"),
         codes=(202,),
     )
@@ -1221,7 +1223,7 @@ def specification():
             "403": ["local_only", "host_forbidden", "origin_forbidden", "protected_path", "workspace_project_mismatch"],
             "404": ["approval_not_found", "question_not_found", "plan_not_found", "review_not_found", "review_target_not_found", "worktree_not_found", "profile_not_found", "automation_not_found", "minute_not_found", "proposal_not_found", "suggestion_not_found", "item_not_found", "turn_file_not_found", "round_not_found", "message_not_found", "past_session_not_found", "not_found", "route_not_found", "project_not_found", "project_offline", "room_not_found", "file_not_found", "directory_not_found", "parent_not_found", "attachment_not_found", "artifact_not_found", "member_not_found", "step_not_found", "trash_not_found", "view_link_expired"],
             "405": ["method_not_allowed"],
-            "409": ["ambiguous_run", "alias_conflict", "run_limit", "stale_task_attempt", "blocking_attention_item", "invalid_run_state", "tool_limit", "approval_closed", "question_closed", "board_version_conflict", "plan_closed", "plan_changed", "plan_scope_changed", "dependency_conflict", "turn_not_active", "readonly_unsupported", "profile_disabled", "profile_in_use", "worktree_in_use", "worktree_mismatch", "item_not_claimable", "observe_first", "no_local_file", "turn_file_changed", "step_text_changed", "session_already_bound", "unsupported_model", "native_workspace_mismatch", "conflict", "attachment_in_use", "bare_repository", "destination_exists", "detached_head", "directory_not_empty", "member_busy", "member_exists", "member_in_use", "member_unavailable", "session_rebind_required", "system_member", "workspace_not_registered", "workspace_project_mismatch", "workspace_unavailable", "file_busy", "file_changed", "filesystem_error", "git_busy", "git_commit_failed", "git_conflict", "invalid_destination", "invalid_repository", "nested_repository", "not_stageable", "not_staged", "nothing_staged", "storage_conflict", "unversioned_artifact", "wrong_entry_type"],
+            "409": ["history_unavailable", "ambiguous_run", "alias_conflict", "run_limit", "stale_task_attempt", "blocking_attention_item", "invalid_run_state", "tool_limit", "approval_closed", "question_closed", "board_version_conflict", "plan_closed", "plan_changed", "plan_scope_changed", "dependency_conflict", "turn_not_active", "readonly_unsupported", "profile_disabled", "profile_in_use", "worktree_in_use", "worktree_mismatch", "item_not_claimable", "observe_first", "no_local_file", "turn_file_changed", "step_text_changed", "session_already_bound", "native_session_unavailable", "unsupported_model", "native_workspace_mismatch", "conflict", "attachment_in_use", "bare_repository", "destination_exists", "detached_head", "directory_not_empty", "member_busy", "member_exists", "member_in_use", "member_unavailable", "session_rebind_required", "system_member", "workspace_not_registered", "workspace_project_mismatch", "workspace_unavailable", "file_busy", "file_changed", "filesystem_error", "git_busy", "git_commit_failed", "git_conflict", "invalid_destination", "invalid_repository", "nested_repository", "not_stageable", "not_staged", "nothing_staged", "storage_conflict", "unversioned_artifact", "wrong_entry_type"],
             "412": ["git_state_changed", "revision_conflict"],
             "413": ["copy_limit", "preview_limit", "request_too_large", "tree_limit", "upload_limit"],
             "415": ["no_raster_preview", "not_text", "unsupported_git_entry"],

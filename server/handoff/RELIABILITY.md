@@ -4,6 +4,7 @@
 
 | 能力 | 请求或事件示例 |
 |---|---|
+| `snapshot.timeline` | 1.3.1 起可请求 `GET rooms/r?shape=v2&include=timeline`。响应的 `timeline.view` 是本设备的视图偏好，`timeline.rounds` 是倒序的首批 30 个轮次及 `nextBefore`。两者和消息共用外层快照游标。未提供相应字段时，客户端分别使用原有的 `/view` 和 `/rounds` 接口 |
 | `messages.deltaOffset` | `message.delta {"roomId":"r","messageId":"m","offset":20,"text":"继续","revision":4}`，offset 按 Unicode 码点计数。客户端丢弃重复前缀，发现缺口时读取单条消息。补丁中的集合仍然整表替换，工具摘要最多保留 400 字，全部输出走过程步骤接口 |
 | `snapshot.v2` | `GET rooms/r?shape=v2` 返回最近 50 条纪要、50 个产物元数据、待处理审批页和最近 20 条已处理审批。通过 minutesCursor、artifactsNextOffset、pendingApprovalsCursor、resolvedApprovalsCursor 续页。审批的 compact 表示可通过详情读取变更 |
 | `snapshot.v2` | `GET rooms/r/minutes?limit=50&before=min_id` → `{roomId,entries,nextBefore}`；`GET rooms/r/approvals?state=pending&limit=40` → `{roomId,items,nextBefore}`。单个审批为 `GET rooms/r/approvals/{id}` |

@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/motion.dart';
-import '../../core/platform.dart';
 import '../../core/theme.dart';
 
 /// 饱和度矩阵：玻璃后面的颜色在模糊后会变灰，提一点饱和度让它保持“通透有色”。
@@ -49,7 +48,7 @@ class LiquidGlass extends StatefulWidget {
   final double radius;
 
   /// 这块玻璃后面只有窗口壁纸（侧栏、并排的协作面板），没有会滚动的内容。
-  /// 壁纸本身就是柔和的渐变，模糊它几乎看不出区别：触屏设备上省掉这次大面积模糊
+  /// 壁纸本身就是柔和的渐变，模糊它几乎看不出区别：省掉这次大面积模糊
   /// （Impeller 每帧都要重新模糊），保留半透明底色、高光边和投影，观感不变。
   final bool wallpaperOnly;
   final EdgeInsetsGeometry? padding;
@@ -84,7 +83,7 @@ class _LiquidGlassState extends State<LiquidGlass> with SingleTickerProviderStat
   Widget build(BuildContext context) {
     final c = context.colors;
     final glassOn = widget.enabled && VisualPrefs.glassOf(context);
-    final useBlur = glassOn && !(widget.wallpaperOnly && touchFirst);
+    final useBlur = glassOn && !widget.wallpaperOnly;
     final br = BorderRadius.circular(widget.radius);
     final fill = widget.tint ?? (glassOn ? c.pane : c.paneSolid);
 

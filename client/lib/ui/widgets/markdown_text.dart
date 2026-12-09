@@ -9,13 +9,22 @@ import '../../core/file_links.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../state/app_controller.dart';
+import '../../state/room_controller.dart';
 import '../sheets/file_preview_sheet.dart';
 import 'common.dart';
 
 /// 轻量 Markdown：段落、标题、列表、勾选项、引用、行内代码、加粗、文件/网页链接胶囊和带高亮的代码块。
 /// 流式输出时传入 [caretColor]，在文字末尾显示闪烁光标。
 class MarkdownText extends StatefulWidget {
-  const MarkdownText(this.source, {super.key, this.caretColor, this.color, this.fontSize = 14});
+  const MarkdownText(this.source, {super.key, this.caretColor, this.color, this.fontSize = 14,
+    this.room, this.memberId, this.projectId, this.cwd, this.turnKey, this.scrollable = false, this.footer});
+  final bool scrollable;
+  final Widget? footer;
+  final RoomController? room;
+  final String? memberId;
+  final String? projectId;
+  final String? cwd;
+  final String? turnKey;
 
   final String source;
   final Color? caretColor;
@@ -35,21 +44,34 @@ class _MarkdownTextState extends State<MarkdownText> {
   @override
   Widget build(BuildContext context) {
     final w = widget;
-    final key = (w.source, w.caretColor, w.color, w.fontSize, context.colors);
-    final cached = _body;
-    if (cached != null && key == _key) return cached;
-    _key = key;
-    return _body = _MarkdownBody(w.source, caretColor: w.caretColor, color: w.color, fontSize: w.fontSize);
+    final key = (w.source, w.caretColor, w.color, w.fontSize, w.scrollable, w.footer, context.colors);
+    if (_body == null || key != _key) {
+      _key = key;
+      _body = _MarkdownBody(w.source, caretColor: w.caretColor, color: w.color, fontSize: w.fontSize,
+          scrollable: w.scrollable, footer: w.footer);
+    }
+    return _FileSource(source: w, child: _body!);
   }
 }
 
+class _FileSource extends InheritedWidget {
+  const _FileSource({required this.source, required super.child});
+  final MarkdownText source;
+  @override
+  bool updateShouldNotify(_FileSource old) => source.room != old.source.room ||
+      source.memberId != old.source.memberId || source.projectId != old.source.projectId ||
+      source.cwd != old.source.cwd || source.turnKey != old.source.turnKey;
+}
+
 class _MarkdownBody extends StatelessWidget {
-  const _MarkdownBody(this.source, {this.caretColor, this.color, this.fontSize = 14});
+  const _MarkdownBody(this.source, {this.caretColor, this.color, this.fontSize = 14, required this.scrollable, this.footer});
 
   final String source;
   final Color? caretColor;
   final Color? color;
   final double fontSize;
+  final bool scrollable;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -62,6 +84,20 @@ class _MarkdownBody extends StatelessWidget {
       color: color ?? c.text,
     );
     final blocks = _parse(source);
+    if (scrollable) {
+      return ListView.builder(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        itemCount: blocks.length + (footer == null ? 0 : 1),
+        itemBuilder: (context, i) {
+          if (i == blocks.length) return footer!;
+          final tight = i > 0 && blocks[i] is _ListItem && blocks[i - 1] is _ListItem;
+          return Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : (tight ? 3 : 9)),
+            child: _buildBlock(context, blocks[i], base, null),
+          );
+        },
+      );
+    }
     final children = <Widget>[];
     for (var i = 0; i < blocks.length; i++) {
       final b = blocks[i];
@@ -192,30 +228,54 @@ class _MarkdownBody extends StatelessWidget {
     final spans = <InlineSpan>[];
     // 支持：行内代码、加粗、Markdown 链接 [label](<path with spaces>) 或 [label](url/path)、
     // 以及 Codex / 运行时文件引用指令 :codex-file-citation{path="..." purpose="output"}。
-    final re = RegExp(
-      r'(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[([^\]\n]+)\]\((?:<([^>\n]+)>|([^\s)\n]+(?:\([^\s)\n]*\)[^\s)\n]*)*))\))|(:[\w-]*file-citation\{([^}\n]+)\})',
+    final re = _inlineTokens;
+    final host = context.getInheritedWidgetOfExactType<AppScope>()?.notifier?.remote?.base;
+    WidgetSpan file(String path, {String label = '', String? line, String? purpose}) => WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: MarkdownFileChip(label: label, destination: path, purpose: purpose,
+          lineHint: line ?? fileReferenceLine(path)?.toString()),
     );
+    void plain(String value) {
+      var offset = 0;
+      for (final match in _plainPaths.allMatches(value)) {
+        final token = match.group(0)!;
+        final path = match.group(1) ?? token.replaceFirst(RegExp(r'[.:]+$'), '');
+        if (!looksLikeFileReference(path, delimited: match.group(1) != null) && hostFileLink(path, base: host) == null) continue;
+        if (match.start > offset) spans.add(TextSpan(text: value.substring(offset, match.start)));
+        spans.add(file(path));
+        offset = match.group(1) != null ? match.end : match.start + path.length;
+      }
+      if (offset < value.length) spans.add(TextSpan(text: value.substring(offset)));
+    }
     var last = 0;
     for (final m in re.allMatches(text)) {
-      if (m.start > last) spans.add(TextSpan(text: text.substring(last, m.start)));
+      if (m.start > last) plain(text.substring(last, m.start));
       final s = m.group(0)!;
       if (m.group(1) != null) {
-        spans.add(TextSpan(
+        final code = s.substring(1, s.length - 1);
+        if (looksLikeFileReference(code, delimited: true) && !RegExp(
+            r'^(?:git|python3?|dart|flutter|cd|cat|pytest|npm|node|curl|rg)\s|\s(?:--?|\|)|[;=]',
+            caseSensitive: false).hasMatch(code)) {
+          spans.add(file(code));
+        } else {
+          spans.add(TextSpan(
           text: ' ${s.substring(1, s.length - 1)} ',
           style: monoStyle(context, size: base.fontSize! - 1.5, color: c.isDark ? const Color(0xFFE6C9FF) : const Color(0xFF6D28D9))
               .copyWith(backgroundColor: c.isDark ? const Color(0x22B09BFF) : const Color(0x146D28D9), height: base.height),
-        ));
+          ));
+        }
       } else if (m.group(2) != null) {
-        spans.add(TextSpan(text: s.substring(2, s.length - 2), style: const TextStyle(fontWeight: FontWeight.w600)));
+        spans.add(TextSpan(children: _inline(context, s.substring(2, s.length - 2), base),
+            style: const TextStyle(fontWeight: FontWeight.w600)));
       } else if (m.group(3) != null) {
         final label = m.group(4)!.trim();
-        final dest = (m.group(5) ?? m.group(6) ?? '').trim();
-        if (isFileLinkDestination(dest)) {
+        final dest = (m.group(5) ?? (m.group(6) ?? '').replaceFirst(_linkTitle, '')).trim();
+        if (isFileLinkDestination(dest) || hostFileLink(dest, base: host) != null) {
           spans.add(WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-              child: MarkdownFileChip(label: label, destination: dest),
+              child: MarkdownFileChip(label: label, destination: dest, lineHint: fileReferenceLine(dest)?.toString()),
             ),
           ));
         } else if (isWebUrlDestination(dest)) {
@@ -223,7 +283,7 @@ class _MarkdownBody extends StatelessWidget {
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-              child: _WebLinkChip(label: label, url: cleanRawFileDestination(dest)),
+              child: _WebLinkChip(label: label, url: dest),
             ),
           ));
         } else {
@@ -238,7 +298,7 @@ class _MarkdownBody extends StatelessWidget {
         if (path.isNotEmpty) {
           final label = attrs['label'] ?? attrs['title'] ?? '';
           final purpose = attrs['purpose'];
-          final line = attrs['line'] ?? attrs['lines'];
+          final line = attrs['line'] ?? attrs['lines'] ?? attrs['line_start'] ?? attrs['start_line'] ?? attrs['start'];
           spans.add(WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
@@ -249,13 +309,25 @@ class _MarkdownBody extends StatelessWidget {
         } else {
           spans.add(TextSpan(text: s));
         }
+      } else if (m.group(9) != null) {
+        spans.add(file(m.group(9)!, line: m.group(10)));
       }
       last = m.end;
     }
-    if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
+    if (last < text.length) plain(text.substring(last));
     return spans;
   }
 }
+
+final _inlineTokens = RegExp(
+  r'(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(!?\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\n]|\([^()\n]*\))+))\))|(:[\w-]*file-citation\{([^}\n]+)\})|【F:([^†】\n]+)(?:†L(\d+(?:-L?\d+)?))?】',
+);
+final _linkTitle = RegExp(r'''[\t ]+["'][^"'\n]*["']$''');
+final _plainPaths = RegExp(
+  r'''[A-Za-z][A-Za-z\d+.-]*://[^\s<>、，。；）】]+|["“'‘]([^"'”’\n]+)["”'’]|'''
+  r'''(?:[A-Za-z]:[/\\]|[/\\]{2}|/|\.\.?[/\\])[^<>"'‘’“”【】、，。；！？\n\t|]*?\.[A-Za-z][A-Za-z0-9]{0,8}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?(?=$|[\s"'’”\])>,;.!?、，。；）】])|'''
+  r'''[^\s<>"'‘’“”【】（）、，。；！？(){}\[\]*,;!?：]+''',
+);
 
 Map<String, String> _parseFileCitationAttrs(String raw) {
   final out = <String, String>{};
@@ -300,40 +372,62 @@ class MarkdownFileChip extends StatefulWidget {
 class _MarkdownFileChipState extends State<MarkdownFileChip> {
   bool _hover = false;
 
-  ResolvedFileRef _resolve(BuildContext context) {
-    final app = context.dependOnInheritedWidgetOfExactType<AppScope>()?.notifier;
-    if (app == null) {
-      final cleaned = cleanRawFileDestination(widget.destination);
-      final name = cleaned.split(RegExp(r'[\\/]')).where((e) => e.isNotEmpty).lastOrNull ?? cleaned;
-      return ResolvedFileRef(
-        rawPath: cleaned,
-        fileName: name,
-        label: widget.label.isEmpty ? name : widget.label,
-        localAbsolutePath: isAbsoluteFilePath(cleaned) ? cleaned : null,
-      );
-    }
-    return resolveFileRef(app, rawPath: widget.destination, label: widget.label, room: app.roomController);
-  }
-
-  void _openPreview(BuildContext context) {
-    final app = context.dependOnInheritedWidgetOfExactType<AppScope>()?.notifier;
-    final ref = _resolve(context);
+  Future<void> _open(BuildContext context, {Offset? menuAt}) async {
+    final app = context.getInheritedWidgetOfExactType<AppScope>()?.notifier;
     if (app == null) return;
-    final target = PreviewTarget.fromResolved(ref);
+    final source = context.getInheritedWidgetOfExactType<_FileSource>()?.source;
+    final room = source?.room ?? app.roomController;
+    final member = source?.memberId;
+    final destination = widget.destination;
+    final label = widget.label;
+    final connection = app.connectionKey;
+    String? cwd = source?.cwd;
+    var project = source?.projectId;
+    final relative = !isAbsoluteFilePath(cleanRawFileDestination(destination)) && hostFileLink(destination, base: app.remote?.base) == null;
+    final key = source?.turnKey;
+    if (relative && cwd == null && key != null && room != null) {
+      final process = room.process(key);
+      await process.ensurePanel();
+      final recorded = process.panel?.run.workspace;
+      cwd = (recorded?['processCwd'] ?? recorded?['configuredCwd']) as String?;
+      project = recorded?['projectId'] as String? ?? project;
+    }
+    if (relative && cwd == null && member != null && room != null && app.roomById(room.roomId)?.memberIds.contains(member) == true) {
+      var workspace = app.workspaceOf(room.roomId, member);
+      if (workspace == null && (app.capabilities.workspacesBatchVerify || app.isDemo)) {
+        try {
+          workspace = await room.backend.memberWorkspace(room.roomId, member);
+        } on Object {
+          // Earlier hosts can still resolve references under the room project.
+        }
+      }
+      project = workspace?.projectId ?? project;
+      cwd = workspace?.configuredCwd;
+    }
+    if (!context.mounted || connection != app.connectionKey || widget.destination != destination) return;
+    final ref = resolveFileRef(app, rawPath: destination, label: label, room: room, preferredProjectId: project, cwd: cwd);
+    final line = int.tryParse(RegExp(r'\d+').firstMatch(widget.lineHint ?? '')?.group(0) ?? '');
+    final page = fileReferencePage(destination);
+    final target = PreviewTarget.fromResolved(ref, line: line ?? fileReferenceLine(destination),
+        initialPage: page != null && page > 0 ? page - 1 : 0);
+    if (menuAt != null) {
+      await showFileContextMenu(context, menuAt, ref: ref, target: target);
+      return;
+    }
     if (target != null) {
-      unawaited(showFilePreviewSheet(context, target));
+      PreviewTarget? fallback;
+      if (relative && cwd != null && target.isProjectFile) {
+        final rootRef = resolveFileRef(app, rawPath: destination, label: label, room: room, preferredProjectId: target.projectId);
+        if (rootRef.hasProjectFile && rootRef.relativePath != target.path) {
+          fallback = PreviewTarget.fromResolved(rootRef, line: target.line, initialPage: target.initialPage);
+        }
+      }
+      unawaited(showFilePreviewSheet(context, target, fallback: fallback));
     } else {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text('无法解析文件预览路径：${ref.rawPath}')),
       );
     }
-  }
-
-  void _openMenu(BuildContext context, TapDownDetails details) {
-    final app = context.dependOnInheritedWidgetOfExactType<AppScope>()?.notifier;
-    if (app == null) return;
-    final ref = _resolve(context);
-    unawaited(showFileContextMenu(context, details.globalPosition, ref: ref));
   }
 
   @override
@@ -344,13 +438,13 @@ class _MarkdownFileChipState extends State<MarkdownFileChip> {
     final tint = visual.color(c.isDark);
     final baseName = cleaned.split(RegExp(r'[\\/]')).where((e) => e.isNotEmpty).lastOrNull ?? cleaned;
     final baseTitle = widget.label.isNotEmpty ? widget.label : baseName;
-    final displayTitle = (widget.lineHint != null && widget.lineHint!.isNotEmpty)
+    final displayTitle = (widget.lineHint != null && widget.lineHint!.isNotEmpty && fileReferenceLine(baseTitle) == null)
         ? '$baseTitle:${widget.lineHint}'
         : baseTitle;
     final purposeText = _purposeLabel(widget.purpose);
     final tipLines = [
       if (purposeText != null) '[$purposeText] $cleaned' else cleaned,
-      '左键预览 · 右键更多操作',
+      '点击预览 · 长按或右键查看更多操作',
     ].join('\n');
 
     return Tooltip(
@@ -362,8 +456,9 @@ class _MarkdownFileChipState extends State<MarkdownFileChip> {
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => _openPreview(context),
-          onSecondaryTapDown: (d) => _openMenu(context, d),
+          onTap: () => _open(context),
+          onSecondaryTapDown: (d) => _open(context, menuAt: d.globalPosition),
+          onLongPressStart: (d) => _open(context, menuAt: d.globalPosition),
           child: AnimatedContainer(
             duration: Motion.fast,
             constraints: const BoxConstraints(maxWidth: 380),

@@ -99,7 +99,7 @@ class MemberCallBlock extends StatelessWidget {
             ClampedContent(
               maxHeight: 180,
               enabled: !room.fresh.contains(post.id),
-              child: SelectionArea(child: MarkdownText(post.body, fontSize: 13)),
+              child: SelectionArea(child: MarkdownText(post.body, room: room, memberId: post.authorId, fontSize: 13)),
             ),
           ],
         ],

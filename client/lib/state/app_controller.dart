@@ -16,7 +16,7 @@ import 'autocomplete_controller.dart';
 import 'room_controller.dart';
 import 'settings.dart';
 
-enum ConnectionPhase { disconnected, connecting, connected }
+enum ConnectionPhase { disconnected, connecting, preparing, connected }
 
 /// 右栏「协作面板」的 4 个页签：任务、纪要、产物、审批。
 enum ContextTab { board, minutes, artifacts, approvals }
@@ -52,6 +52,7 @@ class AppController extends ChangeNotifier {
   final AutocompleteController autocomplete = AutocompleteController();
 
   RoomBackend? _backend;
+  RoomBackend? _openingBackend;
   StreamSubscription<BackendEvent>? _sub;
   Timer? _pingTimer;
   Timer? _cleanupTimer;
@@ -59,10 +60,12 @@ class AppController extends ChangeNotifier {
   bool _disposed = false;
 
   bool trySavedDeviceAtStartup = true;
+  bool startDemoAtStartup = false;
   ConnectionPhase phase = ConnectionPhase.disconnected;
   HostInfo? host;
   HostCapabilities capabilities = const HostCapabilities();
   int _connSeq = 0;
+  int _connectAttempt = 0;
   List<Project> projects = const [];
   String? projectId;
   String? roomId;
@@ -157,6 +160,9 @@ class AppController extends ChangeNotifier {
   void _remember(String rid, Member member, int seq) {
     final key = '$rid/${member.id}';
     if ((_presence[key]?.$1 ?? -1) > seq) return;
+    final profile = profiles.value.where((p) => p.id == member.id).firstOrNull;
+    final incoming = int.tryParse(RegExp(r'^"profile-(\d+)"$').firstMatch(member.profileEtag ?? '')?.group(1) ?? '');
+    if (profile != null && incoming != null && profile.revision > incoming) member = member.withProfile(profile);
     _presence[key] = (seq, member);
     final ws = member.workspace;
     if (ws != null && ws.roomId.isNotEmpty) _putWorkspace(ws);
@@ -205,6 +211,8 @@ class AppController extends ChangeNotifier {
   /// 档案变化后更新成员的显示信息（名称、说明、颜色、默认模型）与档案列表。
   void _applyProfile(MemberProfile p) {
     registerMemberLook(p.id, name: p.name, color: p.color, builtin: p.builtin);
+    _presence.updateAll((_, cached) =>
+        cached.$2.id == p.id ? (cached.$1, cached.$2.withProfile(p)) : cached);
     final n = _members[p.id];
     if (n != null) {
       n.value = n.value.withProfile(p);
@@ -428,12 +436,12 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<AgentOptions> agentOptions(Vendor vendor, String model, {bool refresh = false}) =>
-      backend.agentOptions(vendor, model, refresh: refresh);
+  Future<AgentOptions> agentOptions(Vendor vendor, String model, {bool refresh = false, String? vendorId}) =>
+      backend.agentOptions(vendor, model, refresh: refresh, vendorId: vendorId);
 
   /// 项目内目录（目录选择器；F7 支持传 `type: 'directory'` 只列子目录）。
-  Future<DirListing> listDirectory(String projectId, String path, {String? type}) =>
-      backend.listDirectory(projectId, path, type: type);
+  Future<DirListing> listDirectory(String projectId, String path, {int offset = 0, String? type}) =>
+      backend.listDirectory(projectId, path, offset: offset, type: type);
   Future<String> makeDirectory(String projectId, String path) => backend.makeDirectory(projectId, path);
 
   /// 能在这台设备上浏览主机的文件夹（手机、远程电脑选择项目 / 工作目录）。
@@ -520,7 +528,6 @@ class AppController extends ChangeNotifier {
     if (_roomLayouts[rid] == layout) return;
     _roomLayouts[rid] = layout;
     layoutTick.value++;
-    notifyListeners();
   }
 
   /// 按圆桌在内存中记住上次发言方式（首次默认“对话” SendMode.direct）。
@@ -535,9 +542,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> refreshHostOrchestratorLimit() async {
     if (_disposed || _backend == null || (!capabilities.hostSettings && !isDemo)) return;
+    final source = backend;
     try {
-      final hs = await backend.hostSettings();
-      if (!_disposed) hostMaxActiveRunsPerRoom.value = hs.orchestrator?.maxActiveRunsPerRoom ?? 1;
+      final hs = await source.hostSettings();
+      if (!_disposed && identical(_backend, source)) hostMaxActiveRunsPerRoom.value = hs.orchestrator?.maxActiveRunsPerRoom ?? 1;
     } on Object catch (e) {
       DiagLog.record('host.orchLimit', e);
     }
@@ -558,7 +566,6 @@ class AppController extends ChangeNotifier {
     if (runId != null) {
       unawaited(roomController?.selectRun(runId));
     }
-    notifyListeners();
   }
 
   int unreadElsewhere() {
@@ -572,11 +579,26 @@ class AppController extends ChangeNotifier {
     return n;
   }
 
-  Future<void> connect(RoomBackend backend, {void Function(ConnectStep step)? onStep}) async {
+  Future<void> connect(RoomBackend backend, {
+    void Function(ConnectStep step)? onStep,
+    Future<void> Function()? beforeEnteringWorkspace,
+  }) async {
+    final cleanup = _backend == null && _openingBackend == null ? null : disconnect();
+    final attempt = ++_connectAttempt;
+    if (cleanup != null) await cleanup;
+    if (_disposed || attempt != _connectAttempt) {
+      await backend.close();
+      return;
+    }
+    var adopted = false;
+    _openingBackend = backend;
     phase = ConnectionPhase.connecting;
     notifyListeners();
     try {
-      final info = await backend.connect(onStep: onStep);
+      final info = await backend.connect(onStep: (step) {
+        if (!_disposed && attempt == _connectAttempt) onStep?.call(step);
+      });
+      if (_disposed || attempt != _connectAttempt) return;
       HostCapabilities caps = const HostCapabilities();
       try {
         caps = await backend.capabilities();
@@ -584,10 +606,14 @@ class AppController extends ChangeNotifier {
         DiagLog.record('connect.capabilities', e);
         caps = const HostCapabilities();
       }
+      if (_disposed || attempt != _connectAttempt) return;
       final ms = await backend.listMembers();
       final ps = await backend.listProjects();
+      if (_disposed || attempt != _connectAttempt) return;
       _connSeq++;
       _backend = backend;
+      _openingBackend = null;
+      adopted = true;
       host = info;
       capabilities = caps;
       for (final n in _members.values) {
@@ -619,21 +645,38 @@ class AppController extends ChangeNotifier {
         _syncAttention();
         backend.startEvents();
       }
-      phase = ConnectionPhase.connected;
-      autocomplete.attach(backend);
       projectId = ps.firstOrNull?.id;
       final first = project?.rooms.firstOrNull;
-      if (first != null) selectRoom(first.id);
+      if (beforeEnteringWorkspace == null) phase = ConnectionPhase.connected;
+      final ready = first == null ? null : selectRoom(first.id);
+      autocomplete.attach(backend);
       if (caps.attention) unawaited(refreshAttention());
       if (caps.hostHealth) unawaited(refreshHostHealth());
       if (caps.hostSettings || backend.isDemo) unawaited(refreshHostOrchestratorLimit());
+      if (beforeEnteringWorkspace != null) {
+        if (ready != null) await ready;
+        if (_disposed || attempt != _connectAttempt) return;
+        final error = roomController?.error;
+        if (error is BackendException && error.status == 401) throw error;
+        phase = ConnectionPhase.preparing;
+        notifyListeners();
+        await beforeEnteringWorkspace();
+        if (_disposed || attempt != _connectAttempt) return;
+      }
+      phase = ConnectionPhase.connected;
       _startPing();
       _recomputeMood();
       DiagLog.info('connect', 'connected to ${info.name} (${info.version}), features=${caps.features.length}');
       notifyListeners();
     } on Object catch (e) {
       DiagLog.record('connect', e);
+      if (_disposed || attempt != _connectAttempt) return;
+      if (adopted) {
+        await disconnect();
+        rethrow;
+      }
       phase = ConnectionPhase.disconnected;
+      _openingBackend = null;
       _backend = null;
       notifyListeners();
       unawaited(backend.close());
@@ -656,16 +699,21 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    _connectAttempt++;
     AppWindows.instance.closeForConnection(connectionKey);
     _pingTimer?.cancel();
     _pingTimer = null;
     final sub = _sub;
     _sub = null;
-    final b = _backend;
+    final b = _backend ?? _openingBackend;
+    _openingBackend = null;
     _backend = null;
     capabilities = const HostCapabilities();
     autocomplete.detach();
     final old = List.of(_controllers.values);
+    for (final room in old) {
+      room.invalidateLoad();
+    }
     _controllers.clear();
     _roomLru.clear();
     _pendingCleanup.addAll(old);
@@ -727,7 +775,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void selectRoom(String id, {bool syncProject = false}) {
+  Future<void> selectRoom(String id, {bool syncProject = false}) {
     if (syncProject) {
       final owner = projects.where((p) => p.rooms.any((r) => r.id == id)).firstOrNull;
       if (owner != null) projectId = owner.id;
@@ -744,12 +792,12 @@ class AppController extends ChangeNotifier {
     }
     _roomLru.remove(id);
     _roomLru.add(id);
-    _controllers.putIfAbsent(id, () {
+    final controller = _controllers.putIfAbsent(id, () {
       final c = RoomController(roomId: id, backend: backend, onSnapshot: _presenceSnapshot, capabilities: capabilities);
       c.addListener(_syncAttention);
-      unawaited(c.load());
       return c;
     });
+    final ready = controller.open();
     _evictOldRooms();
     final r = _rooms[id];
     if (r != null && r.unread > 0) {
@@ -758,6 +806,7 @@ class AppController extends ChangeNotifier {
     }
     unawaited(backend.markRead(id).then((_) {}, onError: (Object err) => DiagLog.record('room.markRead', err)));
     if (changed) notifyListeners();
+    return ready;
   }
 
   /// F8：保留当前活跃房间 + 最近 2 个房间控制器，超出上限按 LRU 释放，控制内存占用。
@@ -850,9 +899,11 @@ class AppController extends ChangeNotifier {
   /// F9 / B29：刷新 0.8 全局注意力收件箱。
   Future<AttentionFeed?> refreshAttention({String? roomId}) async {
     if (_disposed || _backend == null || (!capabilities.attention && !isDemo)) return null;
+    final source = backend;
     try {
-      final feed = await backend.getAttention(roomId: roomId);
-      if (!_disposed && roomId == null) serverAttention.value = feed;
+      final feed = await source.getAttention(roomId: roomId);
+      if (_disposed || !identical(_backend, source)) return null;
+      if (roomId == null) serverAttention.value = feed;
       return feed;
     } on Object catch (e) {
       DiagLog.record('host.attention', e);
@@ -868,9 +919,11 @@ class AppController extends ChangeNotifier {
   /// B12：刷新宿主健康与后台副作用状态。
   Future<HostHealth?> refreshHostHealth() async {
     if (_disposed || _backend == null || (!capabilities.hostHealth && !isDemo)) return null;
+    final source = backend;
     try {
-      final h = await backend.hostHealth();
-      if (!_disposed) hostHealth.value = h;
+      final h = await source.hostHealth();
+      if (_disposed || !identical(_backend, source)) return null;
+      hostHealth.value = h;
       return h;
     } on Object catch (e) {
       DiagLog.record('host.health', e);
@@ -1218,7 +1271,7 @@ class AppController extends ChangeNotifier {
     layoutTick.dispose();
     hostMaxActiveRunsPerRoom.dispose();
     unawaited(_sub?.cancel());
-    unawaited(_backend?.close());
+    unawaited((_backend ?? _openingBackend)?.close());
     autocomplete.dispose();
     settings.removeListener(notifyListeners);
     super.dispose();

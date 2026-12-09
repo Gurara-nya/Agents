@@ -42,6 +42,7 @@ from .previews import (
     classify,
     preview,
     read_text,
+    text_window,
 )
 from .projects import initialize
 from .version import HOST_VERSION
@@ -217,12 +218,15 @@ class FileApi:
                     "members.aliases",
                     "members.agentPage",
                     "members.manualSeat",
+                    "members.partialHandoff",
                     "members.calls",
                     "runtimes.acpProfiles",
+                    "runtimes.deepseek",
                     "host.automations",
                     "messages.deltaOffset",
                     "host.diagnostics",
                     "snapshot.v2",
+                    "snapshot.timeline",
                     "search.background",
                     "discussion.signal",
                     "discussion.debate",
@@ -423,15 +427,11 @@ class FileApi:
         else:
             size = len(asset.data)
             value = asset.data.decode()
-            off = number(q.get("offset"), 0, 0, 5000000, "offset")
-            segment = value[off : off + 65536]
             data = {
+                **text_window(value, q),
                 "kind": asset.declared_kind,
                 "mime": "text/plain",
-                "text": segment,
                 "encoding": "utf-8",
-                "offset": off,
-                "nextOffset": off + len(segment) if off + len(segment) < len(value) else None,
                 "truncated": False,
             }
         if asset.path and tag != self.revision(asset):

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 from room_server.approval_rules import inspect_request
 from room_server.base_tables import BINDINGS, PROFILE
-from room_server.native import Codex, adapter
+from room_server.native import Codex, RpcRejected, adapter
 from room_server.schema import model_inheritance
 
 if __package__:
@@ -90,6 +90,31 @@ class AgentPage(IsolatedAsyncioTestCase):
                 self.proc.returncode = 0
 
         self.host.f.factory = Peer
+
+    async def test_reconfigure_empty_codex_session_without_replacing_used_history(self):
+        peer_type = self.host.f.factory
+        original = peer_type.setup
+        started = []
+
+        async def setup(peer, sid, model, writable):
+            if sid:
+                raise RpcRejected({"message": "no rollout found for thread id " + sid})
+            await original(peer, sid, model, writable)
+            peer.sid = f"empty-{len(started)}"
+            started.append(peer.sid)
+            return peer.sid
+
+        path = "rooms/r/members/sol/settings"
+        with patch.object(peer_type, "setup", setup):
+            seat = await self.call("GET", path)
+            seat = await self.call("PATCH", path, {"model": "next"}, tag=seat["etag"])
+            seat = await self.call("PATCH", path, {"model": None}, tag=seat["etag"])
+            self.assertEqual(started, ["empty-0", "empty-1"])
+            self.host.f.peers["r", "sol"][0].before_first_turn()
+            error = await self.call("PATCH", path, {"model": "next"}, tag=seat["etag"], code=409)
+            self.assertEqual(error["code"], "native_session_unavailable")
+            self.assertEqual(self.s.binding("r", "sol")["native"], "empty-1")
+            self.assertEqual((await self.call("GET", path))["model"], seat["model"])
 
     async def test_model_inheritance_pin_same_model_and_follow(self):
         path = "rooms/r/members/sol/settings"

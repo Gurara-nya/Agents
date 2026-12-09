@@ -80,8 +80,6 @@ class Engine(Communication, Operations, Store):
             opts = {**opts, "autoStart": True}
         if not 1 <= len(mid) <= 180 or b.get("recipients") or not (text.strip() or b.get("attachmentIds")):
             raise ApiError(400, "invalid_request", "请提供有效的消息和运行参数")
-        for aid in b.get("attachmentIds", []):
-            self.h.files.attachments.get(room, aid)
         signature = digest(json.dumps([room, b], sort_keys=True, ensure_ascii=False))
         with self.s.transaction():
             old = self.sql.execute("SELECT request_hash FROM host_messages WHERE id=?", (mid,)).fetchone()
@@ -91,6 +89,8 @@ class Engine(Communication, Operations, Store):
                     "SELECT run_id FROM orchestrator_messages WHERE message=?", (mid,)
                 ).fetchone()
                 return {"id": mid, "run": summary(self.get(room, link[0]))}
+            for aid in b.get("attachmentIds", []):
+                self.h.files.attachments.get(room, aid)
             rid = opts.get("runId")
             scheduled = self.s.obj("scheduledRound", room, mid)
             if not rid and not scheduled and "@指挥者" in text:

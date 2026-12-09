@@ -99,7 +99,7 @@ TOOLS_CATALOG: list[dict[str, Any]] = [
                 "to": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Member ids from the table roster; \"user\" addresses the user without waking anyone.",
+                    "description": "Seat names from the table roster, aliases or member IDs. Use user to address the user.",
                 },
                 "body": {"type": "string", "description": "What you say to them: the point, the objection or the question."},
                 "intent": {
@@ -233,7 +233,7 @@ DEBATE_TOOLS = (
             "required": ["objection"],
             "anyOf": [{"required": ["target", "claim"]}, {"required": ["issueId"]}],
             "properties": {
-                "target": {**_TEXT, "description": "Member id of the participant being challenged."},
+                "target": {**_TEXT, "description": "Seat name, alias or member ID of the participant being challenged."},
                 "claim": {**_TEXT, "description": "The claim being challenged, quoted or restated precisely."},
                 "objection": _TEXT,
                 "evidence": _TEXT,

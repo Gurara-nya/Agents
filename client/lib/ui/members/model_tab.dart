@@ -12,7 +12,7 @@ enum ModelEditScope { seat, profile }
 
 String reasoningEffortLabel(String? effort) => switch (effort) {
       null || '' => '跟随默认',
-      'none' => '关闭',
+      'none' || 'off' => '关闭',
       'minimal' => '极简',
       'low' => '低',
       'medium' => '中',
@@ -35,6 +35,7 @@ class ModelEffortPicker extends StatefulWidget {
     this.selectedEffort,
     this.onEffortChanged,
     this.showEffort = true,
+    this.optionsError,
     this.refreshingCatalog = false,
     this.loadingOptions = false,
     this.onRefreshCatalog,
@@ -49,6 +50,7 @@ class ModelEffortPicker extends StatefulWidget {
   final String? selectedEffort;
   final ValueChanged<String?>? onEffortChanged;
   final bool showEffort;
+  final String? optionsError;
   final bool refreshingCatalog;
   final bool loadingOptions;
   final VoidCallback? onRefreshCatalog;
@@ -165,6 +167,8 @@ class _ModelEffortPickerState extends State<ModelEffortPicker> {
           const SizedBox(height: 8),
           if (opt == null && widget.loadingOptions)
             Text('正在读取该模型支持的思考强度…', style: TextStyle(fontSize: 12, color: c.textTertiary))
+          else if (widget.optionsError != null)
+            Text('模型选项读取失败：${widget.optionsError}。可用「刷新目录」重试。', style: TextStyle(fontSize: 12, color: c.warning))
           else if (opt == null || opt.reasoningEfforts.isEmpty)
             Text('当前模型无额外思考强度档位。', style: TextStyle(fontSize: 12, color: c.textTertiary))
           else
@@ -254,6 +258,7 @@ class ModelTab extends StatelessWidget {
     required this.onSelectModel,
     required this.onRestoreFollowDefault,
     required this.onEffortChanged,
+    this.optionsError,
     this.onRefreshCatalog,
   });
 
@@ -277,6 +282,7 @@ class ModelTab extends StatelessWidget {
   final ValueChanged<String> onSelectModel;
   final VoidCallback onRestoreFollowDefault;
   final ValueChanged<String?> onEffortChanged;
+  final String? optionsError;
   final VoidCallback? onRefreshCatalog;
 
   @override
@@ -421,6 +427,7 @@ class ModelTab extends StatelessWidget {
           catalog: catalog,
           options: options,
           selectedEffort: selectedEffort,
+          optionsError: optionsError,
           showEffort: editingSeat && !isCustomAcp,
           refreshingCatalog: refreshingCatalog,
           loadingOptions: loadingOptions,

@@ -7,12 +7,12 @@ import 'core/motion.dart';
 import 'core/system_bridge.dart';
 import 'core/theme.dart';
 import 'core/version.dart';
-import 'data/mock_backend.dart';
 import 'data/models.dart';
 import 'state/app_controller.dart';
 import 'state/notification_center.dart';
 import 'state/settings.dart';
 import 'ui/connect/connect_screen.dart';
+import 'ui/widgets/page_reveal.dart';
 import 'ui/shell/pip_view.dart';
 import 'ui/shell/workspace_shell.dart';
 import 'ui/widgets/ambient_background.dart';
@@ -61,17 +61,16 @@ class _AgentsAppState extends State<AgentsApp> {
     _settings.chatLayout = widget.layout;
     if (widget.demo) {
       _app.trySavedDeviceAtStartup = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _startDemo());
+      _app.startDemoAtStartup = true;
     }
   }
 
-  Future<void> _startDemo() async {
-    await _app.connect(MockBackend());
-    if (!widget.autoplay) return;
-    for (var i = 0; i < 40 && (_app.roomController?.loading ?? true); i++) {
+  Future<void> _playDemo() async {
+    for (var i = 0; mounted && i < 40 && (_app.roomController?.loading ?? true); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     await Future<void>.delayed(const Duration(seconds: 2));
+    if (!mounted || !_app.isDemo) return;
     await _app.roomController?.send(
       body: '断网恢复后再复核一遍：Carbon 跑一次断网模拟，Sol 补上连续超时的测试。',
       mode: SendMode.relay,
@@ -111,7 +110,7 @@ class _AgentsAppState extends State<AgentsApp> {
               child: _WindowChrome(child: PipSwitch(child: child ?? const SizedBox.shrink())),
             ),
           ),
-          home: const _Root(),
+          home: _Root(onDemoConnected: widget.autoplay ? _playDemo : null),
         ),
       ),
     );
@@ -120,7 +119,8 @@ class _AgentsAppState extends State<AgentsApp> {
 
 /// 根：常驻的环境流场 + 连接页 / 工作区之间的转场。
 class _Root extends StatelessWidget {
-  const _Root();
+  const _Root({this.onDemoConnected});
+  final Future<void> Function()? onDemoConnected;
 
   @override
   Widget build(BuildContext context) {
@@ -129,17 +129,17 @@ class _Root extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         AmbientBackground(mood: app.mood, intensity: app.connected ? 1.0 : 1.7),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 650),
-          switchInCurve: Motion.emphasizedDecel,
-          switchOutCurve: Curves.easeInCubic,
-          layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
-          transitionBuilder: (child, a) => FadeTransition(
-            opacity: a,
-            child: ScaleTransition(scale: Tween(begin: 1.035, end: 1.0).animate(a), child: child),
+        if (app.connected || app.phase == ConnectionPhase.preparing)
+          Offstage(
+            key: const ValueKey('workspace'),
+            offstage: !app.connected,
+            child: ExcludeFocus(excluding: !app.connected, child: TickerMode(
+              enabled: app.connected,
+              child: PageReveal(ready: app.connected, child: app.connected ? const WorkspaceShell() : const WorkspaceShell(preparing: true)),
+            )),
           ),
-          child: app.connected ? const WorkspaceShell(key: ValueKey('workspace')) : const ConnectScreen(key: ValueKey('connect')),
-        ),
+        if (!app.connected)
+          ConnectScreen(key: const ValueKey('connect'), onDemoConnected: onDemoConnected),
       ],
     );
   }

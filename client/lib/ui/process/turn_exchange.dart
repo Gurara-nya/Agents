@@ -393,7 +393,7 @@ class _TurnExchangeState extends State<TurnExchange> {
           Text(m.isStreaming ? '还在思考，回复写出来后会显示在这里。' : '（没有正文）',
               style: TextStyle(fontSize: 13, color: c.textTertiary))
         else
-          MarkdownText(body, fontSize: 13.5, caretColor: m.isStreaming ? c.accent : null),
+          MarkdownText(body, room: widget.room, memberId: m.authorId, turnKey: m.processRef?.turnKey, fontSize: 13.5, caretColor: m.isStreaming ? c.accent : null),
       ],
     );
   }

@@ -2,13 +2,13 @@
 
 让多个 AI 坐到同一张“圆桌”上，一起讨论、分工、接力、互相审阅和修改代码。你只需说出目标，**指挥者**会拟好分工请你确认，再派单、跟进并核对证据。每位成员都在自己的工作目录和权限内工作，危险操作交给你审批，权限边界由本机的**主机**（AgentsHost）把守。
 
-当前版本：主机 **AgentsHost 1.2.0**（Windows x64，API v1）· 客户端 **1.2.0**（Windows x64、Ubuntu x64、Android）。[下载发行版](https://github.com/Gurara-nya/Agents/releases)
+当前版本为 **Agents 1.5.0**。Windows 一体包同时包含桌面客户端和主机，完整解压后双击 `Start Agents.cmd`。Ubuntu 和 Android 客户端可远程连接 Windows 主机。[客户端下载](https://github.com/Gurara-nya/Agents/releases/tag/client-v1.5.0) · [主机安装包](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.5.0)
 
 ## 能做什么
 
 | | |
 | --- | --- |
-| **圆桌成员** | OpenAI Codex（`codex app-server`）、Google Antigravity（`agy acp`）、手动登记的其他 ACP 运行时，以及没有模型的**人工席位**。同一个模型可以扮演多个角色，每个角色有自己的职责、每轮指令、工作目录和权限 |
+| **圆桌成员** | OpenAI Codex（`codex app-server`）、Google Antigravity（`agy acp`）、DeepSeek Harness（`dsh --profile acp`）、手动登记的其他 ACP 运行时，以及没有模型的**人工席位**。同一个模型可以扮演多个角色，每个角色有自己的职责、每轮指令、工作目录和权限 |
 | **对话** | 点成员头像选择请谁回答：选一位是单独提问，选几位是各自作答，一位不选就只发到群里。成员需要时会自己点名其他成员**交流、质疑（反驳）或求助**，你也可以直接安排，例如选中 Astra 和 Sol 写“Astra 去反驳 Sol”；质疑和求助的回应会交回发起者再跟进一次，往来在时间线和流程图里单独标出。可以引用消息、附加文件和截图 |
 | **指挥** | 说出目标，指挥者把它编成分工安排请你确认，再按依赖派单、跟进、催办，核对测试和改动证据，关键决定交给你 |
 | **讨论** | 立论（可盲答）→ 质询 → 答辩 → 主持人裁决。分歧记进争点台账，是否收敛看全体表态，而不是最后一个发言的人；不限轮数，分歧处理完或一轮没有新进展时由主持人裁决 |
@@ -22,18 +22,20 @@
 
 Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/releases)，有两种装法：
 
-- **一体包（最省事）**：下载客户端发行版 `client-v1.2.0` 中的 `agents-1.2.0-windows-x64.zip`。它包含客户端 1.2.0 和主机 1.2.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
-- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.2.0` 中的 `agents-host-1.2.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
+- **一体包（最省事）**：下载客户端发行版 `client-v1.5.0` 中的 `agents-1.5.0-windows-x64.zip`。它包含客户端 1.5.0 和主机 1.5.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
+- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.5.0` 中的 `agents-host-1.5.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
 
 **配对**：右键任务栏右下角的 AgentsHost 图标，选「获取配对码」，然后把主机地址（默认 `http://127.0.0.1:18820`）和 6 位配对码填进客户端。配对过的客户端再次打开时会自动连接。
 
 **Ubuntu x64**：客户端发行版里有 `.deb` 和 `.tar.gz`，安装后运行 `agents --demo` 可以先体验演示模式。主机只有 Windows 版，而且默认只接受本机连接。
 
-**Android 手机**：下载客户端发行版里的 `agents-1.2.0-android.apk` 安装（Android 7.0 及以上），也可以自己构建（见下方「客户端」一节）。主机只监听电脑的本机地址，手机有两种连法：
+**Android 手机**：下载客户端发行版里的 `agents-1.5.0-android.apk` 安装（Android 7.0 及以上），也可以自己构建（见下方「客户端」一节）。主机只监听电脑的本机地址，手机有两种连法：
 - **数据线**：手机打开 USB 调试并连上电脑，在电脑上运行 `adb reverse tcp:18820 tcp:18820`，手机里的主机地址保持默认 `http://127.0.0.1:18820`。
 - **远程**：用你自己的 HTTPS 隧道或反向代理（例如 Tailscale、Cloudflare Tunnel）把电脑上的 `127.0.0.1:18820` 发布成 HTTPS 地址，手机里填这个 `https://` 地址。如果代理转发时保留了原来的域名，主机需要设置环境变量 `AGENTS_HOST_NAMES=你的域名`。手机只接受 HTTPS，配对码和圆桌内容不会以明文经过网络。
 
 配对方法和电脑上一样：右键托盘图标「获取配对码」。手机上的设备令牌用 Android Keystore 加密保存，不随系统备份迁移。
+
+连接页会依次显示地址解析、握手、配对和同步。网络请求与动画同时进行，成功动画至少约 3.8 秒。首桌准备好后进入工作区。网络慢时页面持续显示进度，也可以取消。打开圆桌、文件和回合详情时，流线表示内容正在读取。开启减弱动效后，流线会静止。
 
 折叠屏和平板也能用：折起时是手机的单栏页面，展开后是左侧栏 + 聊天，协作面板从右侧浮出；半开成书本形态时按折痕分成左右两半。支持安卓的预测式返回手势，界面会让开状态栏、手势条和任务栏（Dock）。
 
@@ -43,7 +45,7 @@ Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/r
 
 ## 第一次使用
 
-1. **让 AI 成员能回答**：用同一个 Windows 用户安装并登录要用的官方工具。Codex 成员需要 [Codex CLI](https://developers.openai.com/codex/cli/)，Antigravity 成员需要桌面版和 agy CLI（[入门指南](https://antigravity.google/docs/cli/tutorial/)）。成员不回答时，打开开始菜单的 **AgentsHost → 环境诊断** 查看原因。只用人工席位时，不需要安装任何工具。
+1. **让 AI 成员能回答**：用同一个 Windows 用户安装并登录要用的官方工具。Codex 成员需要 [Codex CLI](https://developers.openai.com/codex/cli/)，Antigravity 成员需要桌面版和 agy CLI（[入门指南](https://antigravity.google/docs/cli/tutorial/)）。使用 DeepSeek 时，在本机 Harness 配好提供方，邀请成员时选择「DeepSeek Harness」和实际列出的模型。成员不回答时，打开开始菜单的 **AgentsHost → 环境诊断** 查看原因。只用人工席位时，不需要安装任何工具。
 2. **建一张圆桌**：选一个项目目录，用默认成员，或在「邀请成员」里新建角色。想接入别的助手，选「人工席位」页签，一步即可加入。
 3. **发第一条消息**：在输入框上方选「对话 / 指挥 / 讨论」，点头像选择请谁回答，按 Enter 发送。
 4. **处理待办**：需要你决定的事都会出现在顶栏的「待处理」里。轮到人工席位时，它的成员卡上会出现转交面板。
@@ -51,6 +53,8 @@ Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/r
 没有装主机也可以先看看：运行 `agents_client.exe --demo` 进入演示模式，加 `--autoplay` 会自动演示一次接力。
 
 窗口宽时，左侧栏和右侧协作面板都可以从顶栏两端的按钮收起，也可以按 Ctrl+B / Ctrl+Alt+B；收起状态会记住。
+
+手机上点回复里的文件引用可全屏预览。源码引用支持 `src/main.py:42`、`#L42` 和运行时引用标记。PDF 可以捏合缩放，点页码跳页。复制、下载和切换视图在右上角的文件操作菜单里。远程读取使用配对主机上的项目、附件或产物。
 
 ## 使用须知
 
@@ -63,6 +67,7 @@ Agents 本身只负责调度，不附带任何模型或账号。各家模型由�
 | 产品核心：指挥者怎样编排、自治边界与崩溃恢复 | [ORCHESTRATOR_DESIGN.md](ORCHESTRATOR_DESIGN.md)（第三版定稿） |
 | 指挥者的前后端冻结契约 | [orchestrator/CONTRACT.md](orchestrator/CONTRACT.md) · [规格与参考实现](orchestrator/README.md) |
 | 圆桌讨论协议：阶段、争点台账与收敛规则 | [DISCUSSION_DESIGN.md](DISCUSSION_DESIGN.md) |
+| DeepSeek Harness 配置、模型、权限与会话恢复 | [DEEPSEEK_HARNESS.md](server/handoff/DEEPSEEK_HARNESS.md) |
 | 人工席位：整理好的输入、回复里的块与接口 | [server/handoff/MANUAL_SEAT.md](server/handoff/MANUAL_SEAT.md) |
 | 桌面客户端的设计、各版本界面改动和代码结构 | [CLIENT_DESIGN.md](CLIENT_DESIGN.md) |
 | 主机的安装、运行架构、源码运行与验收 | [server/README.md](server/README.md) |
@@ -164,15 +169,15 @@ agents --demo
 2. 提交并推送后，为两边各打一个标签并推送：
 
    ```bash
-   git tag host-v1.2.0
-   git tag client-v1.2.0
-   git push origin host-v1.2.0 client-v1.2.0
+   git tag host-v1.5.0
+   git tag client-v1.5.0
+   git push origin host-v1.5.0 client-v1.5.0
    ```
 
 3. 工作流先跑完测试再发布。主机标签必须和 `server/pyproject.toml` 里的版本一致。
    - 主机发行版包含 MSI、`.sha256` 和 `Install-AgentsHost.ps1`。
    - 客户端发行版包含 Windows 一体包和 Ubuntu 的 `.deb`、`.tar.gz`。
-   - Android APK 用发布签名在本地构建（签名文件不进仓库），再上传到客户端发行版：`gh release upload client-v1.2.0 agents-1.2.0-android.apk`。
+   - Android APK 用发布签名在本地构建（签名文件不进仓库），再上传到客户端发行版：`gh release upload client-v1.5.0 agents-1.5.0-android.apk`。
 
    发布完成后，可以在 GitHub 上补充发行说明。
 

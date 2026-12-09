@@ -602,7 +602,8 @@ class Operations:
         elif name == "ask_conductor":
             self.wake(r, t["ownerId"] + "：" + a["question"])
         else:
-            recipients = list(dict.fromkeys(a["to"]))
+            recipients, unknown = self.s.profiles.names(r["roomId"]).many(a["to"])
+            require(not unknown, "交流收件人未找到或有重名")
             require(bool(recipients) and t["ownerId"] not in recipients, "交流收件人无效")
             for m in recipients:
                 ch = next(
@@ -675,8 +676,8 @@ class Operations:
                 )
                 r["_lastReport"] = time.time()
         elif name in ("message", "request_report"):
-            targets = a.get("to") or [a.get("member")]
-            require(all(m in self.s.db.get_room(room).member_ids for m in targets), "成员不在本桌")
+            targets, unknown = self.s.profiles.names(room).many(a.get("to") or [a.get("member")])
+            require(not unknown and "user" not in targets, "成员不在本桌或有重名")
             text = a.get("text") or a.get("about") or "请报告进展"
             for m in targets:
                 require(
@@ -704,7 +705,8 @@ class Operations:
                 else:
                     self.notify_member(r, m, text, wake=a.get("wake", False) or name == "request_report")
         elif name == "open_discussion":
-            people = list(dict.fromkeys(a["members"]))
+            people, unknown = self.s.profiles.names(room).many(a["members"])
+            require(not unknown, "讨论成员未找到或有重名")
             participants = {p["owner"] for p in r["plan"]["tasks"]} | {
                 p["member"] for p in r["plan"]["roles"]
             }

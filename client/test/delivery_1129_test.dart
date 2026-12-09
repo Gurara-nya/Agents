@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:agents_client/core/theme.dart';
@@ -19,7 +20,9 @@ import 'package:agents_client/ui/members/model_tab.dart';
 import 'package:agents_client/ui/orchestrator/orchestrator_console.dart';
 import 'package:agents_client/ui/orchestrator/plan_card.dart';
 import 'package:agents_client/ui/sheets/settings_sheet.dart';
+import 'package:agents_client/ui/sheets/member_admin.dart';
 import 'package:agents_client/ui/sidebar/sidebar.dart';
+import 'package:agents_client/ui/shell/workspace_shell.dart';
 import 'package:agents_client/ui/widgets/question_card.dart';
 import 'package:agents_client/ui/widgets/user_action_card.dart';
 
@@ -30,6 +33,7 @@ class _SpyMockBackend extends MockBackend {
   final Set<String> dropCapabilities;
   List<String>? lastConfirmedCheckIds;
   SendMessageRequest? lastSendRequest;
+  Completer<SendReceipt>? delayedSend;
   Json? lastSeatSettingsPatch;
   bool forceNextSettingsConflict = false;
 
@@ -68,8 +72,9 @@ class _SpyMockBackend extends MockBackend {
   }
 
   @override
-  Future<void> sendMessage(SendMessageRequest request) async {
+  Future<SendReceipt> sendMessage(SendMessageRequest request) async {
     lastSendRequest = request;
+    if (delayedSend case final pending?) return pending.future;
     return super.sendMessage(request);
   }
 
@@ -133,7 +138,134 @@ Widget _wrapApp(AppController app, Widget body, {AppColors? colors}) => AppScope
       ),
     );
 
+class _PagedFolders extends MockBackend {
+  final offsets = <int>[];
+
+  @override
+  Future<DirListing> listDirectory(String projectId, String path, {int offset = 0, int limit = 200, String? type}) async {
+    expect(type, 'directory');
+    offsets.add(offset);
+    if (path.isNotEmpty) return DirListing(path: path);
+    final name = offset == 0 ? '第一页' : '第二页';
+    return DirListing(path: path, items: [DirEntry(path: name, name: name)], nextOffset: offset == 0 ? 200 : null);
+  }
+}
+
+class _EmptyProjectHost extends MockBackend {
+  @override
+  Future<List<Project>> listProjects() async => [
+    for (final p in await super.listProjects()) p.copyWith(rooms: []),
+  ];
+}
+
 void main() {
+  testWidgets('同桌连续发两组看板，每组工作项都有独立编号', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = AppController(AppSettings()..showLegacySendModes = true);
+    final host = _SpyMockBackend();
+    addTearDown(() async { await app.disconnect(); app.dispose(); });
+    await _pumpFuture(tester, app.connect(host));
+    await tester.pumpWidget(_wrapApp(app, Align(alignment: Alignment.bottomCenter,
+        child: Composer(room: app.roomController!, compact: false))));
+    await _pumpMs(tester);
+    await tester.tap(find.byTooltip('旧版发送方式（接力 / 看板协作）'));
+    await _pumpMs(tester);
+    await tester.tap(find.text('看板协作：按工作项分工完成'));
+    await _pumpMs(tester);
+    final ids = <String>[];
+    for (final title in ['首次检查', '复核']) {
+      await tester.enterText(find.byType(TextField).first, title);
+      await tester.pump();
+      host.delayedSend = Completer<SendReceipt>();
+      await tester.tap(find.byTooltip('下发看板任务'));
+      await tester.pump();
+      final send = host.lastSendRequest!;
+      expect(send.mode, SendMode.board);
+      expect(send.firstWake, isEmpty);
+      ids.add(((send.board!['items'] as List).single as Map)['id'] as String);
+      host.delayedSend!.complete(SendReceipt(id: send.clientMessageId));
+      await _pumpMs(tester);
+    }
+    expect(ids.toSet().length, 2);
+  });
+
+  testWidgets('没有圆桌的项目从工作区直接建桌并打开', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = AppController(AppSettings());
+    addTearDown(() async { await app.disconnect(); app.dispose(); });
+    await _pumpFuture(tester, app.connect(_EmptyProjectHost()));
+    app.sidebarOpen.value = false;
+    await tester.pumpWidget(_wrapApp(app, const WorkspaceShell()));
+    await _pumpMs(tester);
+    expect(find.text('这个项目还没有圆桌'), findsOneWidget);
+    await tester.tap(find.text('新建专题圆桌'));
+    await _pumpMs(tester);
+    await tester.enterText(find.byType(TextField).first, '验收讨论');
+    await tester.tap(find.text('创建圆桌'));
+    await _pumpMs(tester, 1400);
+    expect(app.room?.name, '验收讨论');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('成员工作目录可以续页并选择后续页面的文件夹', (tester) async {
+    final app = AppController(AppSettings());
+    final host = _PagedFolders();
+    addTearDown(() async { await app.disconnect(); app.dispose(); });
+    await _pumpFuture(tester, app.connect(host));
+    final picked = <String>[];
+    await tester.pumpWidget(_wrapApp(app, DirectoryPicker(onChanged: (_, path) => picked.add(path))));
+    await _pumpMs(tester);
+    await tester.tap(find.text('加载更多文件夹'));
+    await _pumpMs(tester);
+    expect(host.offsets, [0, 200]);
+    expect(picked, ['']);
+    expect(find.text('第一页'), findsOneWidget);
+    await tester.tap(find.text('第二页'));
+    await _pumpMs(tester);
+    expect(picked.last, '第二页');
+    expect(find.text('加载更多文件夹'), findsNothing);
+  });
+
+  testWidgets('中文组字不会误发，迟到的发送失败不会覆盖新输入或触碰已关闭的输入框', (tester) async {
+    final app = AppController(AppSettings());
+    final host = _SpyMockBackend();
+    addTearDown(() async { await app.disconnect(); app.dispose(); });
+    await _pumpFuture(tester, app.connect(host));
+    await tester.pumpWidget(_wrapApp(app, Align(
+      alignment: Alignment.bottomCenter, child: Composer(room: app.roomController!, compact: true),
+    )));
+    await _pumpMs(tester);
+    final field = find.byType(TextField).first;
+    await tester.showKeyboard(field);
+    tester.testTextInput.updateEditingValue(const TextEditingValue(
+      text: '@S', selection: TextSelection.collapsed(offset: 2), composing: TextRange(start: 1, end: 2),
+    ));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(tester.widget<TextField>(field).controller!.text, '@S');
+    expect(host.lastSendRequest, isNull);
+    await tester.enterText(field, '第一条消息');
+    await tester.pump();
+    host.delayedSend = Completer<SendReceipt>();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pump();
+    expect(host.lastSendRequest?.body, '第一条消息');
+    await tester.enterText(field, '接着写的内容');
+    host.delayedSend!.completeError(const BackendException('请重新提交', status: 409));
+    await _pumpMs(tester);
+    expect(tester.widget<TextField>(field).controller!.text, '接着写的内容');
+    host.delayedSend = Completer<SendReceipt>();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    host.delayedSend!.completeError(const BackendException('超时'));
+    await _pumpMs(tester);
+    expect(tester.takeException(), isNull);
+  });
+
   group('F2 指挥者交互收敛验收', () {
     testWidgets('按圆桌记住发言方式（首次默认对话）、指挥台自动切换与视图导航不写持久化偏好', (tester) async {
       tester.view.physicalSize = const Size(1440, 920);

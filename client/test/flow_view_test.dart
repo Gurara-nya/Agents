@@ -9,6 +9,8 @@ import 'package:agents_client/ui/widgets/flow_graph.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'workspace_test_support.dart';
+
 /// 流程视图：你的发言是节点，成员回复是卡片，交接用带标签的连线；点卡片看完整工作过程。
 void main() {
   testWidgets('流程视图：卡片、交接连线与完整工作过程', (tester) async {
@@ -25,7 +27,7 @@ void main() {
     await tester.pumpWidget(const AgentsApp());
     await pumpFor(const Duration(milliseconds: 600));
     await tester.tap(find.text('进入演示模式'));
-    await pumpFor(const Duration(seconds: 3));
+    await waitForWorkspace(tester);
     await tester.tap(find.byTooltip('稍后处理'));
     await pumpFor(const Duration(milliseconds: 600));
     final app = AppScope.read(tester.element(find.byType(WorkspaceShell)));

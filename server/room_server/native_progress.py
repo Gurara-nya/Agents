@@ -390,7 +390,7 @@ def acp_tool(u, known):
         return None, None
     uid = str(uid)
     rec = known.setdefault(
-        uid, {"id": uid, "kind": "other", "title": "Agy 工具", "status": "pending", "attributes": {}}
+        uid, {"id": uid, "kind": "other", "title": "ACP 工具", "status": "pending", "attributes": {}}
     )
     for k in ("title", "kind"):
         if u.get(k):

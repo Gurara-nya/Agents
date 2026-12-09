@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass
 
 from .ledger import digest
+from .member_names import MemberNames, public_authors
 from .models import utc_now_iso
 from .tool_activity import clean
 
@@ -52,12 +53,18 @@ class PromptBuilder:
         binding = self.s.binding(room, member)
         native = binding["native"] if binding else None
         cursor = 0 if manual else binding["last_seen"] if binding else 0
-        roster = [(m, self.s.profiles.profile(m)["name"]) for m in self.s.db.get_room(room).member_ids]
-        names = dict(roster)
+        roster = self.s.profiles.roster(room)
+        names = public_authors(roster)
+        addresses = MemberNames(roster)
+        routing = [
+            {"name": p["name"]} if addresses.one(p["name"]) == p["id"]
+            else {"name": p["name"], "toolId": p["id"]}
+            for p in roster
+        ]
         role = json.dumps(
             {k: profile[k] for k in ("name", "description", "instructions")}, ensure_ascii=False
         )
-        signature = digest(json.dumps([native, role, roster], ensure_ascii=False))
+        signature = digest(json.dumps([native, role, routing], ensure_ascii=False))
         previous = self.s.obj("contextStamp", room, member, {})
         budget = self.settings.get()["contextBudgetTokens"] * 4 * (4 if manual else 1)
         sections = []
@@ -72,6 +79,9 @@ class PromptBuilder:
             sections.append(section)
             remaining -= len(text) + len(kind) + 5
 
+        add("seat", f"本轮你在圆桌上的名字是「{profile['name']}」。被问到名字时直接用这个名字回答。公开发言和点名都使用当前席位名。")
+        if profile["vendor"] == "deepseek":
+            add("toolRouting", "圆桌工具由 roundtable MCP 提供。在 DS 中请用 mcp__roundtable__send_message 给席位发消息，to 可以填席位名。其他圆桌工具也使用 mcp__roundtable__ 前缀。")
         if manual:
             from .manual_seat import DELIVERY_NOTE
 
@@ -102,7 +112,7 @@ class PromptBuilder:
             add("call", call, [src["id"]], budget // 8)
         if manual or previous.get("signature") != signature:
             add("roleInstructions", role, quota=budget // 8)
-            add("roster", json.dumps(roster, ensure_ascii=False), quota=budget // 16)
+            add("roster", json.dumps(routing, ensure_ascii=False), quota=budget // 16)
         if not manual:
             add("workspace", self.f.workspace(room, member)["configuredCwd"])
         board = self.board.get_board(room)
@@ -185,10 +195,11 @@ class PromptBuilder:
                 # 盲答期间被隐藏的立论不算“已读”，下一阶段仍会出现在公开消息里。
                 hidden.append(m["seq"])
                 continue
+            author = names.get(m["author"], "已离桌成员")
             if manual:
-                line = f"**{names.get(m['author'], '用户' if m['author'] == 'user' else m['author'])}**：{m['body']}\n"
+                line = f"**{author}**：{m['body']}\n"
             else:
-                line = f"{m['author']} [{m['id']}] {m['body']}"
+                line = f"{author} [{m['id']}] {m['body']}"
             if len(line) + 1 > available:
                 break
             selected.append((m, line))
@@ -231,15 +242,7 @@ class PromptBuilder:
                 self.s.db.get_room(room).name,
                 {"id": member, "name": profile["name"]},
                 sections,
-                [
-                    {
-                        "id": mid,
-                        "name": name,
-                        "description": self.s.profiles.profile(mid).get("description") or "",
-                        "aliases": self.s.profiles.profile(mid).get("aliases") or [],
-                    }
-                    for mid, name in roster
-                ],
+                roster,
                 debating=debating,
                 phase=phase,
                 handoff=self.manual_handoff_block(room, row),
@@ -302,6 +305,7 @@ class PromptBuilder:
             self.s.save("contextStamp", room, member, {"signature": record["signature"]})
 
     async def inject_idle(self, room):
+        names = None
         for (rid, mid), (peer, _, _) in list(self.f.peers.items()):
             if (
                 rid != room
@@ -321,10 +325,12 @@ class PromptBuilder:
                 messages = []
                 for r in rows:
                     m = json.loads(r["payload"])
-                    if m["state"] == "streaming":
+                    if m["state"] == "streaming" or self.debate_hidden(room, mid, m):
                         break
+                    if names is None:
+                        names = public_authors(self.s.profiles.roster(room))
                     messages.append(
-                        {"id": m["id"], "authorId": m["authorId"], "excerpt": m.get("excerpt", "")}
+                        {"id": m["id"], "author": names.get(m["authorId"], "已离桌成员"), "excerpt": m.get("excerpt", "")}
                     )
                 if not messages:
                     continue

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'app.dart';
 import 'state/settings.dart';
+import 'ui/widgets/page_reveal.dart';
 import 'ui/windows/app_windows.dart';
 
 /// 桌面端支持命令行参数：
@@ -34,9 +35,12 @@ void main(List<String> args) {
     layout: args.contains('--layout=flow') ? ChatLayout.flow : ChatLayout.timeline,
   );
   // 多窗口：主窗口之外，工作过程等页面可以各开一个原生窗口。
+  final dark = theme == ThemeMode.dark ||
+      (theme == ThemeMode.system && WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark);
+  final entry = StartupSurface(dark: dark, child: app);
   if (AppWindows.instance.supported) {
-    runWidget(MultiWindowRoot(app: app));
+    runWidget(MultiWindowRoot(app: entry));
   } else {
-    runApp(app);
+    runApp(entry);
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -11,26 +12,81 @@ import '../../data/mock_backend.dart';
 import '../../data/remote_backend.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 import '../widgets/glass.dart';
 import '../widgets/orbit_logo.dart';
 
 /// 首次启动：连接本机服务并配对，或直接进入演示模式。
 class ConnectScreen extends StatefulWidget {
-  const ConnectScreen({super.key});
+  static const stepDwell = Duration(milliseconds: 700);
+  static const exitDuration = Duration(milliseconds: 300);
+  const ConnectScreen({super.key, this.createDemoBackend = MockBackend.new, this.onDemoConnected});
+  final RoomBackend Function() createDemoBackend;
+  final Future<void> Function()? onDemoConnected;
 
   @override
   State<ConnectScreen> createState() => _ConnectScreenState();
 }
 
-class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProviderStateMixin {
+class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateMixin {
   late final _url = TextEditingController(text: AppScope.read(context).settings.serverUrl);
   final _code = TextEditingController();
   late final AnimationController _shake = AnimationController(vsync: this, duration: const Duration(milliseconds: 520));
+  late final _exit = AnimationController(vsync: this, duration: ConnectScreen.exitDuration);
   final List<ConnectStep> _done = [];
   ConnectStep? _step;
   bool _busy = false;
   bool _demo = false;
   String? _error;
+  int _availableStep = -1;
+  Timer? _stepTimer;
+  bool _holdingStep = false;
+  Completer<void>? _presentation;
+
+  void _showAvailableSteps() {
+    if (!mounted || !_busy || _holdingStep) return;
+    final next = _done.length + (_step == null ? 0 : 1);
+    if (next > _availableStep) return;
+    _holdingStep = true;
+    final gate = _presentation;
+    setState(() {
+      if (_step != null) _done.add(_step!);
+      _step = next < ConnectStep.values.length ? ConnectStep.values[next] : null;
+    });
+    // Count each dwell from the frame that actually displayed this step.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || gate != _presentation) return;
+      _stepTimer = Timer(ConnectScreen.stepDwell, () {
+        _stepTimer = null;
+        if (_step != null) {
+          _holdingStep = false;
+          _showAvailableSteps();
+          return;
+        }
+        if (VisualPrefs.reduced(context)) {
+          _stepTimer = Timer(ConnectScreen.exitDuration, () => _finishAfterFrame(gate));
+        } else {
+          _exit.forward(from: 0).whenCompleteOrCancel(() {
+            if (mounted && gate == _presentation) _finishAfterFrame(gate);
+          });
+        }
+      });
+    });
+  }
+
+  void _finishAfterFrame(Completer<void>? gate) {
+    WidgetsBinding.instance.endOfFrame.then((_) {
+      if (mounted && gate == _presentation) _finishPresentation();
+    });
+  }
+
+  void _finishPresentation() {
+    _stepTimer?.cancel();
+    _stepTimer = null;
+    _holdingStep = false;
+    _presentation?.complete();
+    _presentation = null;
+  }
 
   @override
   void initState() {
@@ -38,6 +94,13 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final app = AppScope.read(context);
+      if (app.startDemoAtStartup) {
+        app.startDemoAtStartup = false;
+        final play = widget.onDemoConnected;
+        await _connect(demo: true);
+        if (app.connected && app.isDemo && play != null) unawaited(play());
+        return;
+      }
       if (!app.trySavedDeviceAtStartup || app.phase != ConnectionPhase.disconnected) return;
       app.trySavedDeviceAtStartup = false;
       try {
@@ -51,9 +114,11 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
 
   @override
   void dispose() {
+    _finishPresentation();
     _url.dispose();
     _code.dispose();
     _shake.dispose();
+    _exit.dispose();
     super.dispose();
   }
 
@@ -63,7 +128,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
     RoomBackend backend;
     try {
       if (demo) {
-        backend = MockBackend();
+        backend = widget.createDemoBackend();
       } else {
         if (_url.text.trim().isEmpty) throw const BackendException('请填写主机地址');
         backend = RemoteBackend(
@@ -83,16 +148,22 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
       _error = null;
       _done.clear();
       _step = null;
+      _availableStep = -1;
+      _exit.value = 0;
+      _presentation = Completer<void>();
     });
     try {
       await app.connect(
         backend,
         onStep: (s) {
           if (!mounted) return;
-          setState(() {
-            if (_step != null) _done.add(_step!);
-            _step = s;
-          });
+          _availableStep = s.index;
+          _showAvailableSteps();
+        },
+        beforeEnteringWorkspace: () {
+          _availableStep = ConnectStep.values.length;
+          _showAvailableSteps();
+          return _presentation?.future ?? Future<void>.value();
         },
       );
     } on Object catch (e) {
@@ -102,6 +173,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
 
   void _fail(String message) {
     if (!mounted) return;
+    _finishPresentation();
     setState(() {
       _busy = false;
       _error = message;
@@ -110,9 +182,20 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
     if (!VisualPrefs.reduced(context)) _shake.forward(from: 0);
   }
 
+  void _cancel() {
+    unawaited(AppScope.read(context).disconnect());
+    _finishPresentation();
+    _exit.reset();
+    setState(() {
+      _busy = false;
+      _step = null;
+      _error = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         child: LayoutBuilder(
@@ -127,19 +210,25 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
               child: _card(context),
             );
             if (wide) {
-              return Row(
-                children: [
-                  Expanded(child: Center(child: _hero(context, big: true))),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 72),
-                    child: Center(
-                      child: SizedBox(
-                        width: 420,
-                        child: GlassEntrance(delay: const Duration(milliseconds: 120), child: card),
-                      ),
+              return SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: cons.maxHeight),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Row(
+                      children: [
+                        Expanded(child: Center(child: _hero(context, big: true))),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 72),
+                          child: SizedBox(
+                            width: 420,
+                            child: GlassEntrance(delay: const Duration(milliseconds: 120), child: card),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
+                ),
               );
             }
             return Center(
@@ -161,6 +250,13 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
         ),
       ),
     );
+    return Stack(fit: StackFit.expand, children: [
+      page,
+      IgnorePointer(child: AnimatedBuilder(animation: _exit, builder: (context, _) {
+        if (_exit.isDismissed) return const SizedBox.shrink();
+        return ColoredBox(color: context.colors.bg.withValues(alpha: Curves.easeInOut.transform(_exit.value)));
+      })),
+    ]);
   }
 
   Widget _hero(BuildContext context, {required bool big}) {
@@ -182,7 +278,7 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
           ),
           const SizedBox(height: 8),
           Text(
-            '多 AI 项目群 · 让 Astra、Sol、Carbon 在一个群里协作',
+            '多 AI 项目群 · 让圆桌成员在同一个项目中协作',
             textAlign: big ? TextAlign.start : TextAlign.center,
             style: TextStyle(fontSize: big ? 16 : 14, color: c.textSecondary),
           ),
@@ -258,7 +354,13 @@ class _ConnectScreenState extends State<ConnectScreen> with SingleTickerProvider
                 ? const SizedBox(width: double.infinity)
                 : Padding(
                     padding: const EdgeInsets.only(top: 16),
-                    child: _Steps(done: _done, current: _step),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Row(children: [
+                        const Expanded(child: FlowLoading('正在连接主机', showLabel: false)),
+                        TextButton(onPressed: _cancel, child: const Text('取消连接')),
+                      ]),
+                      _Steps(done: _done, current: _step),
+                    ]),
                   ),
           ),
           const SizedBox(height: 20),

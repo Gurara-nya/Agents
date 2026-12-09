@@ -17,7 +17,7 @@ class _SpyBackend extends MockBackend {
   SendMessageRequest? last;
 
   @override
-  Future<void> sendMessage(SendMessageRequest request) {
+  Future<SendReceipt> sendMessage(SendMessageRequest request) {
     last = request;
     return super.sendMessage(request);
   }

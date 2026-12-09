@@ -11,6 +11,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 import '../widgets/flow_graph.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
@@ -57,6 +58,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
   bool? _itemsExpanded;
   _DrawerTab _drawerTab = _DrawerTab.overview;
   bool _drawerOpen = true;
+  bool _canvasReady = false;
   bool _busy = false;
   String? _statusMsg;
   Timer? _statusTimer;
@@ -72,6 +74,9 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
     super.initState();
     _observedRunId = widget.room.selectedRunId.value;
     widget.room.selectedRunId.addListener(_onSelectedRunChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _canvasReady = true);
+    });
   }
 
   @override
@@ -242,8 +247,8 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
               const SizedBox(height: 10),
               Expanded(
                 child: run == null
-                    ? _buildEmptyState(context)
-                    : LayoutBuilder(
+                    ? _runPlaceholder(context)
+                    : !_canvasReady ? const FlowLoading('正在排布任务图') : LayoutBuilder(
                         builder: (context, cons) {
                           // 右侧抽屉并排时，编排图画布至少保留约 600px；放不下时概览排在编排图下方，
                           // 选中任务 / 渠道的详情以浮层贴在画布右侧，点哪个节点都能立刻看到详情。
@@ -572,6 +577,22 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
     );
   }
 
+  Widget _runPlaceholder(BuildContext context) {
+    final room = widget.room;
+    final selected = room.selectedRunId.value;
+    final error = room.runReadErrors[selected] ?? room.runListError;
+    if (error != null) {
+      return Center(child: TextButton.icon(
+        onPressed: () => selected == null ? room.refreshRuns() : room.selectRun(selected),
+        icon: const Icon(Icons.refresh_rounded), label: const Text('读取运行失败，重试'),
+      ));
+    }
+    if (room.loading || room.loadingRuns || room.selectedRunSummary != null) {
+      return const FlowLoading('正在读取指挥运行');
+    }
+    return _buildEmptyState(context);
+  }
+
   Widget _buildEmptyState(BuildContext context) {
     final c = context.colors;
     return Container(
@@ -629,11 +650,10 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _hasSelection ? _clearSelection : null,
-        child: SingleChildScrollView(
+        child: ListView(
           padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+          scrollCacheExtent: const ScrollCacheExtent.viewport(.3),
+          children: [
               if (run.state == RunState.draft || run.state == RunState.compiling) ...[
                 OrchestratorPlanCard(
                   key: ValueKey(run.id),
@@ -669,15 +689,14 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
                 const SizedBox(height: 12),
               ],
               if (hasGraph)
-                _buildInteractiveDag(context, app, run, plan, taskRuns, activeIter)
+                Builder(builder: (ctx) => _buildInteractiveDag(ctx, app, run, plan, taskRuns, activeIter))
               else if (run.channels.isNotEmpty)
                 _buildChannelChips(context, app, run),
               if (inlineOverview) ...[
                 const SizedBox(height: 12),
-                SizedBox(height: 380, child: _buildTabsPanel(context, app, run, activeIter)),
+                SizedBox(height: 380, child: Builder(builder: (ctx) => _buildTabsPanel(ctx, app, run, activeIter))),
               ],
-            ],
-          ),
+          ],
         ),
       ),
     );

@@ -121,7 +121,7 @@ def payload(msi, db, folder):
         ("Guide", "Guide|使用指南", "[INSTALLFOLDER]QUICKSTART.txt", None, "第一次连接、安装 AI 工具和升级的说明"),
     )
     msi.add_data(db, "Shortcut", [
-        (key, "HOSTMENU", name, "Settings", target, args, description, None, None, None, 1, "INSTALLFOLDER")
+        (key, "HOSTMENU", name, "Settings", target, args, description, None, "Agents.ico", 0, 1, "INSTALLFOLDER")
         for key, name, target, args, description in shortcuts
     ])
     msi.add_data(db, "RemoveFile", [("CleanMenu", "Settings", None, "HOSTMENU", 2)])
@@ -268,10 +268,13 @@ def build(folder, target, version):
         view = db.OpenView("UPDATE `Property` SET `Value`='2052' WHERE `Property`='ProductLanguage'")
         view.Execute(None)
         view.Close()
+        icon = Path(__file__).resolve().parents[2] / "client/windows/runner/resources/app_icon.ico"
+        msi.add_data(db, "Icon", [("Agents.ico", msi.Binary(str(icon)))])
         msi.add_data(
             db,
             "Property",
             [
+                ("ARPPRODUCTICON", "Agents.ico"),
                 ("UpgradeCode", UPGRADE_CODE),
                 ("ARPNOMODIFY", "1"),
                 (

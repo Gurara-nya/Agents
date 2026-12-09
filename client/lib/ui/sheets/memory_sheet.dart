@@ -9,6 +9,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 import 'sheet.dart';
 
 /// F19 / B28：圆桌长期记忆编辑器（ETag 并发保护）+ 书记员记忆修订提案审批。
@@ -152,7 +153,7 @@ class _RoomMemoryBodyState extends State<_RoomMemoryBody> {
             child: _loading
                 ? const Padding(
                     padding: EdgeInsets.all(40),
-                    child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                    child: FlowLoading('正在读取圆桌记忆'),
                   )
                 : SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),

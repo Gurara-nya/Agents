@@ -97,5 +97,6 @@ def prompt(e, row, text):
         spec_for(r, t["taskId"]),
         e.h.f.workspace(row["room"], row["member"])["configuredCwd"],
         source["body"],
+        names={p["id"]: p["name"] for p in e.s.profiles.roster(row["room"])},
     )
     return envelope + "\n" + text

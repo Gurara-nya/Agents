@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'workspace_test_support.dart';
+
 /// 手机（Android）上的界面与连接：模拟 393×852 的手机屏幕，状态栏和导航条占位，按 Android 平台渲染。
 void main() {
   Future<void> pumpFor(WidgetTester tester, int ms) async {
@@ -54,7 +56,7 @@ void main() {
     await tester.ensureVisible(find.text('进入演示模式'));
     await pumpFor(tester, 300);
     await tester.tap(find.text('进入演示模式'));
-    await pumpFor(tester, 3000);
+    await waitForWorkspace(tester);
     expect(find.byType(WorkspaceShell), findsOneWidget);
     if (find.byTooltip('稍后处理').evaluate().isNotEmpty) {
       await tester.tap(find.byTooltip('稍后处理'));

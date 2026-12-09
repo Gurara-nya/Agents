@@ -1,3 +1,3 @@
 """Versions advertised by the Windows host and its native adapters."""
-HOST_VERSION = "1.2.0"
+HOST_VERSION = "1.5.0"
 API_VERSION = 1

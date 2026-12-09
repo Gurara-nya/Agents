@@ -47,6 +47,47 @@ class TimelineApi(unittest.IsolatedAsyncioTestCase):
         ) as res:
             return res.status, await res.json() if res.status != 204 else None
 
+    async def test_combined_entry_uses_device_view_and_same_round_page(self):
+        await self.api("POST", self.room + "/messages", {"clientMessageId": "entry", "mode": "group", "body": "first"})
+        status, view = await self.api("PATCH", self.room + "/view", {"showEvents": False})
+        self.assertEqual(status, 200)
+        status, page = await self.api("GET", self.room + "/rounds", query={"limit": 30})
+        self.assertEqual(status, 200)
+        status, combined = await self.api("GET", self.room, query={"shape": "v2", "include": "timeline"})
+        self.assertEqual(status, 200)
+        self.assertEqual(combined["timeline"], {"view": view, "rounds": page})
+        self.assertNotIn("timeline", (await self.api("GET", self.room, query={"shape": "v2"}))[1])
+        self.assertEqual((await self.api("GET", self.room, query={"include": "timeline"}))[0], 400)
+        self.h.renew_pairing()
+        other = await self.pair()
+        _, second = await self.api("GET", self.room, query={"shape": "v2", "include": "timeline"}, headers=other)
+        self.assertTrue(second["timeline"]["view"]["showEvents"])
+        self.assertEqual(second["timeline"]["rounds"], page)
+
+    async def test_project_list_has_bounded_query_count_and_per_device_unread(self):
+        for i in range(14):
+            self.h.db.create_room(room_id=f"bulk-{i}", project_id=self.p, name=str(i), member_ids=["sol"])
+        with self.s.transaction():
+            self.s.post("bulk-2", "user", "read", mid="bulk-first")
+            self.s.post("bulk-2", "user", "🚀" * 160, mid="bulk-last")
+            self.s.bind("bulk-2", "sol", "catalog-native-id")
+            self.s.sql.execute("INSERT INTO host_read VALUES (?,?,(SELECT seq FROM host_messages WHERE id=?))",
+                               ("device-a", "bulk-2", "bulk-first"))
+        captured = []
+        self.s.sql.set_trace_callback(captured.append)
+        try:
+            projects = self.h.projects("device-a")
+        finally:
+            self.s.sql.set_trace_callback(None)
+        self.assertLessEqual(sum(q.lstrip().upper().startswith("SELECT") for q in captured), 4)
+        rooms = {r["id"]: r for p in projects for r in p["rooms"]}
+        self.assertEqual(rooms["bulk-2"], self.s.room("bulk-2", "device-a"))
+        self.assertEqual(rooms["bulk-2"]["unread"], 1)
+        self.assertEqual(self.s.room("bulk-2", "device-b")["unread"], 2)
+        self.assertEqual(rooms["bulk-2"]["lastPreview"], "🚀" * 120)
+        self.assertEqual(rooms["bulk-2"]["sessions"], {"sol": "catalog-native-id"})
+        self.assertNotIn("lastPreview", rooms["bulk-3"])
+
     async def test_fanout_rounds_filter_anchor_and_incremental_events(self):
         status, _ = await self.api(
             "POST",

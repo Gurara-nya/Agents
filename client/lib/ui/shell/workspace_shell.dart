@@ -13,9 +13,11 @@ import '../../state/room_controller.dart';
 import '../chat/chat_view.dart';
 import '../context/context_panel.dart';
 import '../sheets/attention_sheet.dart';
+import '../sheets/project_sheet.dart';
 import '../sheets/search_sheet.dart';
 import '../sidebar/sidebar.dart';
 import '../widgets/common.dart';
+import '../widgets/page_reveal.dart';
 import 'approval_toast.dart';
 import 'page_stack.dart';
 
@@ -35,7 +37,8 @@ abstract final class Breakpoints {
 enum _Page { rooms, chat, context }
 
 class WorkspaceShell extends StatefulWidget {
-  const WorkspaceShell({super.key});
+  const WorkspaceShell({super.key, this.preparing = false});
+  final bool preparing;
 
   @override
   State<WorkspaceShell> createState() => _WorkspaceShellState();
@@ -55,6 +58,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
   double _gestureBase = 1;
   bool _inline = true;
   bool _book = false;
+  int _warmStage = 3;
+  String? _overlayRoom;
 
   /// 工具栏上协作面板按钮的状态：并排时跟随 contextOpen，浮出时跟随浮层。
   final _inspectorShown = ValueNotifier<bool>(false);
@@ -65,6 +70,18 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.preparing) {
+      _warmStage = 0;
+      _warmNextPane();
+    }
+  }
+
+  void _warmNextPane() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _warmStage >= 3) return;
+      setState(() => _warmStage = widget.preparing ? _warmStage + 1 : 3);
+      if (_warmStage < 3) _warmNextPane();
+    });
   }
 
   @override
@@ -303,9 +320,33 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
 
   /// 中栏按圆桌重建；转场由 ChatView 内部的消息列表完成（玻璃输入框不参与淡入淡出，避免模糊层闪烁）。
   Widget _chatSwitcher(AppController app, RoomController? room, {required bool compact, VoidCallback? onBack}) {
-    if (room == null) return const SizedBox.shrink();
+    if (_warmStage < 2) return const SizedBox.shrink();
+    if (room == null) {
+      final hasProject = app.project != null;
+      return GlassPanel(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                EmptyHint(
+                  icon: hasProject ? Icons.forum_outlined : Icons.folder_open_rounded,
+                  title: hasProject ? '这个项目还没有圆桌' : '选择一个项目开始协作',
+                ),
+                FilledButton.icon(
+                  onPressed: () => hasProject ? showCreateRoomDialog(context, app) : showProjectSheet(context),
+                  icon: Icon(hasProject ? Icons.add_rounded : Icons.folder_open_rounded),
+                  label: Text(hasProject ? '新建专题圆桌' : '打开项目'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final sidebarToggle = !compact && !_book;
-    return KeyedSubtree(
+    return PageReveal(
       key: ValueKey(room.roomId),
       child: ChatView(
         room: room,
@@ -329,10 +370,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
         children: [
           ValueListenableBuilder<bool>(
             valueListenable: app.sidebarOpen,
-            builder: (context, open, child) => _SideReveal(open: open, width: sidebarW + 4, leading: true, child: child!),
+            builder: (context, open, child) => _SideReveal(open: open || room == null, width: sidebarW + 4, leading: true, child: child!),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [SizedBox(width: sidebarW, child: const Sidebar()), const SizedBox(width: 4)],
+              children: [SizedBox(width: sidebarW, child: _warmStage >= 1 ? const Sidebar() : null), const SizedBox(width: 4)],
             ),
           ),
           Expanded(child: _chatSwitcher(app, room, compact: false)),
@@ -344,7 +385,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
                 width: 394,
                 child: Padding(
                   padding: const EdgeInsets.only(left: 10),
-                  child: room == null
+                  child: room == null || _warmStage < 3
                       ? const SizedBox.shrink()
                       : ContextPanel(room: room, onClose: () => app.contextOpen.value = false),
                 ),
@@ -354,11 +395,12 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
       ),
     );
     if (!_overlayMode || room == null) return row;
+    if (_overlayWanted) _overlayRoom = room.roomId;
     return Stack(
       children: [
         Positioned.fill(child: row),
-        Positioned.fill(child: _scrim()),
-        Positioned(
+        if (_overlayRoom == room.roomId) Positioned.fill(child: _scrim()),
+        if (_overlayRoom == room.roomId) Positioned(
           top: insets.top + 2,
           bottom: insets.bottom + 2,
           right: insets.right + 2,
@@ -374,6 +416,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
 
   /// 书本形态（折叠屏半开、竖向折痕）：左半屏是圆桌列表，右半屏是聊天；协作面板在左半屏从折痕一侧滑出，盖住列表。
   Widget _bookLayout(AppController app, RoomController? room, FoldInfo fold, EdgeInsets insets, Size size) {
+    if (_overlayWanted) _overlayRoom = room?.roomId;
     const gutter = 6.0;
     final leftW = math.max(0.0, fold.bounds.left - insets.left - gutter);
     final rightLeft = fold.bounds.right + gutter;
@@ -394,9 +437,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
                     final v = _overlay.value.clamp(0.0, 1.0);
                     return Transform.translate(offset: Offset(-0.12 * leftW * v, 0), child: child);
                   },
-                  child: const Sidebar(),
+                  child: _warmStage >= 1 ? const Sidebar() : const SizedBox.shrink(),
                 ),
-                if (room != null)
+                if (room != null && _overlayRoom == room.roomId)
                   _slideOver(
                     distance: leftW + 24,
                     child: ContextPanel(room: room, overContent: true, onClose: () => _setOverlay(false)),
@@ -489,7 +532,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
         pages: pages,
         onPop: () => _go(page == _Page.context ? _Page.chat : _Page.rooms),
         builder: (context, p) => switch (p as _Page) {
-          _Page.rooms => Sidebar(framed: false, onRoomOpened: () => _go(_Page.chat)),
+          _Page.rooms => _warmStage >= 1 ? Sidebar(framed: false, onRoomOpened: () => _go(_Page.chat)) : const SizedBox.shrink(),
           _Page.chat => _chatSwitcher(app, room, compact: true, onBack: () => _go(_Page.rooms)),
           _Page.context => room == null ? const SizedBox.shrink() : _contextPage(app, room),
         },

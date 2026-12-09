@@ -28,7 +28,7 @@ def health(port):
     return None
 
 
-def startup_check(command, root, port, *, no_tray=False):
+def startup_check(command, root, port, *, no_tray=False, env=None):
     address = f"http://127.0.0.1:{port}"
     pairing = (
         "接下来：\n"
@@ -63,7 +63,7 @@ def startup_check(command, root, port, *, no_tray=False):
     if no_tray:
         args.append("--no-tray")
     try:
-        child = subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW)
+        child = subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW, env=env)
     except OSError as exc:
         return False, f"AgentsHost 没能启动：{exc}\n\n可以从开始菜单打开「AgentsHost → 环境诊断」查看原因。"
     deadline = time.monotonic() + 20
@@ -96,6 +96,7 @@ def diagnostics(root, port):
     for name, vendor, override in (
         ("Codex CLI", "openai", "AGENTS_CODEX_EXE"),
         ("Antigravity CLI", "google", "AGENTS_AGY_EXE"),
+        ("DeepSeek Harness", "deepseek", "AGENTS_DSH_EXE"),
     ):
         try:
             path = executable(vendor)

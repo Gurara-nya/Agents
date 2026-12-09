@@ -10,6 +10,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'workspace_test_support.dart';
+
 /// 系统集成：通知（审批按钮、收回、点开）、主机目录浏览、画中画悬浮窗。
 class _FakeBridge extends SystemBridge {
   _FakeBridge() : super.test();
@@ -70,7 +72,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const AgentsApp(demo: true));
-    await pumpFor(tester, 3000);
+    await waitForWorkspace(tester);
     return AppScope.read(tester.element(find.byType(WorkspaceShell)));
   }
 

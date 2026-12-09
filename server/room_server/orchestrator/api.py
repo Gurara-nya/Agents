@@ -30,7 +30,9 @@ class OrchestratorAPI:
         if room and path == ["messages"] and method == "POST" and b.get("mode") == "orchestrate":
             if not self.h.db.get_room(room):
                 raise ApiError(404, "not_found", "圆桌不存在")
-            return web.json_response(self.e.send(room, b), status=202)
+            receipt = self.e.send(room, b)
+            receipt["message"] = self.s.message(room, receipt["id"])
+            return web.json_response(receipt, status=202)
         if path[:1] not in (["orchestrator"], ["runs"]) or not room and path[:1] == ["runs"]:
             return None
         if room and not self.h.db.get_room(room):

@@ -81,8 +81,6 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
   /// 你在界面上改过的交付方式（交流 / 质疑 / 求助）；为空时以回复里交付块写的为准。
   CallIntent? _intentOverride;
 
-  /// 改了方式但没改收件人时，按回复里写的收件人一起提交（宿主的覆盖参数需要收件人）。
-  List<String>? get _handoffTo => _handoffOverride ?? (_intentOverride != null ? _preview?.to : null);
   ManualReportStatus? _statusOverride;
   bool _deliver = true;
   bool _submitting = false;
@@ -175,9 +173,9 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
 
   void _schedulePreview({bool immediate = false}) {
     _debounce?.cancel();
+    _previewSeq++;
     final text = _reply.text;
     if (text.trim().isEmpty) {
-      _previewSeq++;
       if (_preview != null || _previewError != null) {
         setState(() {
           _preview = null;
@@ -200,7 +198,7 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
         turnKey: _turnKey,
         body: text,
         dryRun: true,
-        handoffTo: _handoffTo,
+        handoffTo: _handoffOverride,
         handoffIntent: _intentOverride,
         report: _reportOverride,
       );
@@ -244,6 +242,8 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
       _submitError = null;
     });
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final drafts = _draftStore;
+    final turnKey = _turnKey;
     try {
       final result = await widget.room.backend.submitManualReply(
         widget.room.roomId,
@@ -251,11 +251,16 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
         turnKey: _turnKey,
         body: text,
         deliver: _deliver,
-        handoffTo: _handoffTo,
+        handoffTo: _handoffOverride,
         handoffIntent: _intentOverride,
         report: _reportOverride,
       );
-      _draftStore.remove(_turnKey);
+      if (!result.accepted) {
+        if (mounted) setState(() => _submitError = '主机尚未确认提交，请核对回复后重试。');
+        return;
+      }
+      drafts.remove(turnKey);
+      if (messenger?.mounted != true) return;
       // 宿主随后发布回复、结束回合；卡片不再处于等待状态时面板自动消失。
       if (result.problems.isNotEmpty) {
         messenger?.showSnackBar(SnackBar(content: Text('已提交。没有记录：${result.problems.join('；')}')));
@@ -275,9 +280,11 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
       _cancelling = true;
       _submitError = null;
     });
+    final drafts = _draftStore;
+    final turnKey = _turnKey;
     try {
-      await AppScope.read(context).cancelTurn(_memberId, roomId: widget.room.roomId, turnKey: _turnKey);
-      _draftStore.remove(_turnKey);
+      await AppScope.read(context).cancelTurn(_memberId, roomId: widget.room.roomId, turnKey: turnKey);
+      drafts.remove(turnKey);
     } on Object catch (e) {
       if (mounted) setState(() => _submitError = _errorText(e));
     } finally {

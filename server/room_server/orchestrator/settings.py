@@ -34,7 +34,7 @@ def checked(values, *, inherit=False, store=None):
             ok = value in ("auto", "always", "serialize")
         if key == "vendor":
             ok = isinstance(value, str) and (
-                value in ("google", "openai") or value.startswith("acp:") and len(value) > 4
+                value in ("google", "openai", "deepseek") or value.startswith("acp:") and len(value) > 4
             )
         if not ok:
             raise ApiError(400, "invalid_request", "配置值无效", field=key)

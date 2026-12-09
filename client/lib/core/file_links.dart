@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
@@ -174,6 +175,7 @@ class ResolvedFileRef {
     this.relativePath,
     this.roomId,
     this.artifactId,
+    this.attachmentId,
     this.localAbsolutePath,
   });
 
@@ -184,15 +186,76 @@ class ResolvedFileRef {
   final String? relativePath;
   final String? roomId;
   final String? artifactId;
+  final String? attachmentId;
   final String? localAbsolutePath;
 
   bool get hasProjectFile => projectId != null && relativePath != null && relativePath!.isNotEmpty;
   bool get hasArtifact => roomId != null && artifactId != null;
+  bool get hasAttachment => roomId != null && attachmentId != null;
   bool get hasLocalPath => localAbsolutePath != null && localAbsolutePath!.isNotEmpty;
   String get displayPath => relativePath ?? rawPath;
 }
 
 final _winAbsRe = RegExp(r'^[A-Za-z]:[\\/]');
+
+/// Recognize host API links by their route and resolve through the paired backend.
+ResolvedFileRef? hostFileLink(String raw, {Uri? base, String? label}) {
+  if (!raw.contains('/api/v1/') && !raw.startsWith('api/v1/')) return null;
+  final uri = Uri.tryParse(raw);
+  if (uri == null) return null;
+  try {
+    return _parseHostFileLink(uri, raw, base, label);
+  } on FormatException {
+    return null;
+  } on ArgumentError {
+    return null;
+  }
+}
+
+ResolvedFileRef? _parseHostFileLink(Uri uri, String raw, Uri? base, String? label) {
+  if (uri.userInfo.isNotEmpty || uri.hasAuthority && !uri.hasScheme) return null;
+  if (uri.hasScheme && !(base != null && uri.scheme == base.scheme && uri.host == base.host && uri.port == base.port)) {
+    return null;
+  }
+  final segments = uri.pathSegments;
+  final prefix = base?.pathSegments.where((s) => s.isNotEmpty).toList() ?? [];
+  final at = segments.indexOf('api');
+  if (at < 0 || at > 0 && !listEquals(segments.take(at).toList(), prefix)) return null;
+  final p = segments.skip(at).toList();
+  if (p.length < 6 || p[1] != 'v1' || p[3].isEmpty) return null;
+  if (p.length == 6 && p[2] == 'projects' && p[4] == 'files' && const {'content','preview','render'}.contains(p[5])) {
+    final path = normalizeRelativePosix(uri.queryParameters['path'] ?? '');
+    if (path == null) return null;
+    final name = path.split('/').last;
+    return ResolvedFileRef(rawPath: raw, fileName: name, label: label ?? name, projectId: p[3], relativePath: path);
+  }
+  if (p[2] != 'rooms' || !const {'artifacts','attachments'}.contains(p[4]) || p[5].isEmpty ||
+      p.length != 6 && !(p.length == 7 && const {'preview','content','render'}.contains(p.last))) {
+    return null;
+  }
+  return ResolvedFileRef(rawPath: raw, fileName: label ?? p[5], label: label ?? p[5], roomId: p[3],
+      artifactId: p[4] == 'artifacts' ? p[5] : null, attachmentId: p[4] == 'attachments' ? p[5] : null);
+}
+final _lineSuffix = RegExp(r'(?:#L(\d+)(?:-L?\d+)?(?:C\d+)?|:(\d+)(?::\d+)?(?:-\d+)?)$', caseSensitive: false);
+final _pdfPage = RegExp(r'\.pdf#page=(\d+)(?:&[^#\s]*)?$', caseSensitive: false);
+
+int? fileReferencePage(String raw) => int.tryParse(_pdfPage.firstMatch(raw)?.group(1) ?? '');
+
+int? fileReferenceLine(String raw) {
+  final match = _lineSuffix.firstMatch(raw.trim().replaceAll(RegExp(r'[>"\x27]$'), ''));
+  final line = int.tryParse(match?.group(1) ?? match?.group(2) ?? '');
+  return line != null && line > 0 ? line : null;
+}
+
+/// Plain prose needs a stronger signal than an explicit Markdown link.
+bool looksLikeFileReference(String raw, {bool delimited = false}) {
+  final path = cleanRawFileDestination(raw);
+  if (path.isEmpty || !isFileLinkDestination(raw) || path.contains('\n')) return false;
+  final name = path.split(RegExp(r'[\\/]')).last.toLowerCase();
+  if (const {'readme', 'license', 'makefile', 'dockerfile', '.gitignore', '.gitattributes'}.contains(name)) return true;
+  if (!delimited && path.contains(' ') && !path.contains('/') && !path.contains(r'\')) return false;
+  return fileVisualOf(name).category != 'other' || RegExp(r'\.(?:cxx|hpp|hxx|ipynb|jsonl|ndjson|ini|cfg|rst|properties|cmake|cu|m|f90|bib|log|out|dat|toml|lock)$').hasMatch(name);
+}
 
 /// 清洗 Markdown / file:// / 引号包裹的原始路径，并统一分隔符为 `/`。
 String cleanRawFileDestination(String raw) {
@@ -203,24 +266,33 @@ String cleanRawFileDestination(String raw) {
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
     s = s.substring(1, s.length - 1).trim();
   }
+  final line = _lineSuffix.firstMatch(s);
+  if (line != null) s = s.substring(0, line.start);
+  if (_pdfPage.hasMatch(s) || RegExp(r'\.(?:md|mdx|markdown)#[^/\\]*$', caseSensitive: false).hasMatch(s)) {
+    s = s.substring(0, s.lastIndexOf('#'));
+  }
+  if (s.startsWith('sandbox:/')) s = s.substring('sandbox:'.length);
   if (s.toLowerCase().startsWith('file://')) {
     s = s.substring(7);
     if (s.toLowerCase().startsWith('localhost/')) {
       s = s.substring('localhost'.length);
-    }
-    if (s.startsWith('/') && s.length >= 3 && s[2] == ':') {
-      // file:///D:/Projects/... -> D:/Projects/...
-      s = s.substring(1);
-    }
-    try {
-      s = Uri.decodeFull(s);
-    } on Object {
-      // 保留原字符串（含非法百分号编码时）
+    } else if (!s.startsWith('/') && !_winAbsRe.hasMatch(s)) {
+      s = '//$s';
     }
   }
-  // 去掉可选的行号锚点 #L12 或 :12:3（仅对非盘符冒号）。
-  final hash = s.indexOf('#');
-  if (hash > 0) s = s.substring(0, hash);
+  if (RegExp(r'^/[a-zA-Z]:[/\\]').hasMatch(s)) s = s.substring(1);
+  if (s.contains('%')) {
+    s = s.replaceAllMapped(RegExp(r'(?:%[0-9a-fA-F]{2})+'), (m) {
+      final bytes = m.group(0)!;
+      try {
+        return Uri.decodeComponent(bytes);
+      } on FormatException {
+        return bytes;
+      } on ArgumentError {
+        return bytes;
+      }
+    });
+  }
   return s.trim();
 }
 
@@ -243,14 +315,16 @@ bool isFileLinkDestination(String raw) {
     return false;
   }
   if (raw.trim().toLowerCase().startsWith('file://')) return true;
+  if (!_winAbsRe.hasMatch(s) && RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(s)) return false;
   if (_winAbsRe.hasMatch(s) || s.startsWith(r'\\') || s.startsWith('/')) return true;
   // 相对路径：含斜杠或常见文件扩展名。
   if (s.contains('/') || s.contains(r'\')) return true;
-  return RegExp(r'\.[A-Za-z0-9]{1,8}$').hasMatch(s);
+  return RegExp(r'\.[A-Za-z0-9]{1,8}$').hasMatch(s) ||
+      const {'readme', 'license', 'makefile', 'dockerfile'}.contains(lower);
 }
 
 bool isWebUrlDestination(String raw) {
-  final s = cleanRawFileDestination(raw).toLowerCase();
+  final s = raw.trim().toLowerCase();
   return s.startsWith('http://') || s.startsWith('https://');
 }
 
@@ -288,8 +362,9 @@ String? relativizeUnderRoot(String absPath, String rootPath) {
   final a = _normSlashes(absPath);
   final r = _normSlashes(rootPath);
   if (a.isEmpty || r.isEmpty) return null;
-  final aLower = a.toLowerCase();
-  final rLower = r.toLowerCase();
+  final windows = _winAbsRe.hasMatch(r) || r.startsWith('//');
+  final aLower = windows ? a.toLowerCase() : a;
+  final rLower = windows ? r.toLowerCase() : r;
   if (aLower == rLower) return null;
   final prefix = rLower.endsWith('/') ? rLower : '$rLower/';
   if (!aLower.startsWith(prefix)) return null;
@@ -297,7 +372,7 @@ String? relativizeUnderRoot(String absPath, String rootPath) {
 }
 
 String joinLocalNativePath(String rootPath, String relPosix) {
-  final sep = Platform.isWindows ? r'\' : '/';
+  final sep = _winAbsRe.hasMatch(rootPath) || rootPath.startsWith(r'\\') ? r'\' : '/';
   final r = rootPath.replaceAll(RegExp(r'[\\/]+$'), '');
   final rel = relPosix.replaceAll('/', sep).replaceAll(r'\', sep);
   return '$r$sep$rel';
@@ -313,7 +388,11 @@ ResolvedFileRef resolveFileRef(
   String? projectPath,
   String? cwd,
 }) {
-  final cleaned = cleanRawFileDestination(rawPath);
+  final api = hostFileLink(rawPath, base: app.remote?.base, label: label?.isEmpty == true ? null : label);
+  if (api != null) return api;
+  final raw = cleanRawFileDestination(rawPath);
+  final cleaned = cwd != null && isAbsoluteFilePath(cwd) && !isAbsoluteFilePath(raw)
+      ? joinLocalNativePath(cwd, raw) : raw;
   final fileName = cleaned.split(RegExp(r'[\\/]')).where((e) => e.isNotEmpty).lastOrNull ?? cleaned;
   final shownLabel = (label != null && label.trim().isNotEmpty) ? label.trim() : fileName;
 
@@ -376,32 +455,16 @@ ResolvedFileRef resolveFileRef(
       label: shownLabel,
       roomId: matchedArt != null ? activeRoom?.roomId : null,
       artifactId: matchedArt?.id,
-      localAbsolutePath: nativeAbs,
+      localAbsolutePath: rawPath.startsWith('sandbox:/') ? null : nativeAbs,
     );
   }
 
   // 3. 相对路径：结合可选 cwd 子目录计算相对项目根的 POSIX 路径。
-  var rel = normalizeRelativePosix(cleaned);
-  String? pid = roomProjectId;
-  String? abs;
-  if (rel != null && cwd != null && cwd.isNotEmpty) {
-    for (final p in app.projects) {
-      if (p.path.isEmpty) continue;
-      final cwdRel = relativizeUnderRoot(cwd, p.path);
-      if (cwdRel != null) {
-        final joined = normalizeRelativePosix('$cwdRel/$rel');
-        if (joined != null) {
-          pid = p.id;
-          rel = joined;
-          abs = joinLocalNativePath(p.path, joined);
-          break;
-        }
-      }
-    }
-  }
+  final rel = normalizeRelativePosix(cleaned);
+  final pid = roomProjectId;
   if (rel != null && pid != null) {
     final proj = app.projects.where((p) => p.id == pid).firstOrNull;
-    abs ??= proj != null && proj.path.isNotEmpty ? joinLocalNativePath(proj.path, rel) : null;
+    final abs = proj != null && proj.path.isNotEmpty ? joinLocalNativePath(proj.path, rel) : null;
     return ResolvedFileRef(
       rawPath: cleaned,
       fileName: fileName,
@@ -426,17 +489,12 @@ Artifact? _matchArtifact(RoomController? room, String cleaned, String fileName) 
   if (room == null) return null;
   final norm = _normSlashes(cleaned).toLowerCase();
   final base = fileName.toLowerCase();
-  for (final a in room.artifacts) {
-    final ap = a.path;
-    if (ap != null && ap.isNotEmpty) {
-      final an = _normSlashes(ap).toLowerCase();
-      if (an == norm || norm.endsWith('/$an')) return a;
-    }
-  }
-  for (final a in room.artifacts) {
-    if (a.title.toLowerCase() == base || (a.path?.split(RegExp(r'[\\/]')).last.toLowerCase() == base)) {
-      return a;
-    }
-  }
-  return null;
+  final exact = room.artifacts.where((a) => a.path != null && _normSlashes(a.path!).toLowerCase() == norm);
+  if (exact.isNotEmpty) return exact.length == 1 ? exact.first : null;
+  final suffix = room.artifacts.where((a) => a.path?.isNotEmpty == true &&
+      norm.endsWith('/${_normSlashes(a.path!).toLowerCase()}'));
+  if (suffix.isNotEmpty) return suffix.length == 1 ? suffix.first : null;
+  final named = room.artifacts.where((a) =>
+      a.title.toLowerCase() == base || a.path?.split(RegExp(r'[\\/]')).last.toLowerCase() == base);
+  return named.length == 1 ? named.first : null;
 }

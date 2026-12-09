@@ -104,16 +104,18 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   int _draftEpoch = 0;
   bool _sending = false;
   bool _suppressDraftTrigger = false;
+  TextEditingValue _lastEdit = TextEditingValue.empty;
   final List<_DraftAttachment> _attachments = [];
   final List<_DraftBoardItem> _boardItems = [
     _DraftBoardItem(id: 'item-1', title: TextEditingController(), paths: TextEditingController(), acceptance: TextEditingController()),
   ];
+  int _nextBoardItem = 2;
+  String _boardDraftId = newId('board');
 
   static const int _maxAttachments = 16;
   static const int _maxAttachmentBytes = 25 * 1024 * 1024;
 
   bool get _mobile => isPhone;
-  bool get _uploadingAttachments => _attachments.any((a) => a.uploading);
   List<String> get _readyAttachmentIds => [
         for (final a in _attachments)
           if (a.attachmentId != null) a.attachmentId!,
@@ -145,6 +147,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       _runLimitNotice = null;
       _runLimitActiveRunId = null;
       _attachments.clear();
+      _sending = false;
       _to.clear();
       _draftEpoch++;
       final members = _members;
@@ -196,7 +199,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       _app = app;
       app.autocomplete.addListener(_onAutocompleteChanged);
     }
-    if (_to.isEmpty) {
+    if (!_modeInitialized && _to.isEmpty) {
       final members = _members;
       if (members.isNotEmpty) _to.add(members.first);
     }
@@ -352,6 +355,9 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
 
   void _onText() {
     final value = _text.value;
+    // Ghost and acceptance animations repaint this controller without editing the draft.
+    if (value == _lastEdit) return;
+    _lastEdit = value;
     final cursor = value.selection.baseOffset < 0 ? value.text.length : value.selection.baseOffset;
     final before = value.text.substring(0, cursor.clamp(0, value.text.length));
     final q = _mentionPattern.firstMatch(before)?.group(1);
@@ -491,13 +497,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       final hit = live.where((r) => r.id == _orchTargetRunId).firstOrNull;
       if (hit != null) return hit;
     }
-    final sel = widget.room.selectedRun;
-    if (sel != null && sel.state.isLive) {
-      final hit = live.where((r) => r.id == sel.id).firstOrNull;
-      if (hit != null) return hit;
-      return sel.toSummary();
-    }
-    return live.first;
+    return live.where((r) => r.id == widget.room.selectedRunId.value).firstOrNull ?? live.first;
   }
 
   Future<void> _controlActiveRun(Future<void> Function() action, String okText) async {
@@ -533,13 +533,14 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   bool get _canSend =>
       (_text.text.trim().isNotEmpty || _readyAttachmentIds.isNotEmpty) &&
       !_sending &&
-      !_uploadingAttachments &&
+      _attachments.every((a) => a.attachmentId != null) &&
       !(_mode.usesBudget && _to.length < 2) &&
       (_mode == SendMode.group || _mode == SendMode.orchestrate || _to.isNotEmpty);
 
   Future<void> _pickFiles() async {
     final app = _app;
     if (app == null) return;
+    final room = widget.room;
     if (!app.capabilities.messagesAttachments && !app.isDemo) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(content: Text('当前主机未启用附件上传能力（messages.attachments）')),
@@ -576,27 +577,32 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       return;
     }
     for (final p in paths) {
-      if (_attachments.length >= _maxAttachments) break;
+      if (!mounted || widget.room != room || _attachments.length >= _maxAttachments) break;
       final f = File(p);
-      if (!f.existsSync()) continue;
-      final size = await f.length();
       final name = p.split(RegExp(r'[\\/]')).last;
-      if (size > _maxAttachmentBytes) {
-        if (mounted) {
+      try {
+        final size = await f.length();
+        if (!mounted || widget.room != room) return;
+        if (size > _maxAttachmentBytes) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
             SnackBar(content: Text('$name 超过 25 MB 上限，已跳过')),
           );
+          continue;
         }
-        continue;
+        final bytes = await f.readAsBytes();
+        if (!mounted || widget.room != room) return;
+        await _uploadBytes(name, bytes);
+      } on Object catch (e) {
+        if (!mounted || widget.room != room) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('读取 $name 失败：$e')));
       }
-      final bytes = await f.readAsBytes();
-      await _uploadBytes(name, bytes);
     }
   }
 
   Future<void> _pasteClipboardImage() async {
     final app = _app;
     if (app == null) return;
+    final room = widget.room;
     if (!app.capabilities.messagesAttachments && !app.isDemo) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(content: Text('当前主机未启用附件上传能力（messages.attachments）')),
@@ -609,6 +615,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     }
     try {
       final bytes = await RemoteBackend.platform.invokeMethod<Uint8List>('readClipboardImage');
+      if (!mounted || widget.room != room) return;
       if (bytes == null || bytes.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -633,13 +640,19 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   }
 
   Future<void> _uploadBytes(String filename, Uint8List bytes) async {
+    final room = widget.room;
+    if (_attachments.length >= _maxAttachments) return;
+    if (bytes.length > _maxAttachmentBytes) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$filename 超过 25 MB 上限')));
+      return;
+    }
     final localId = newId('draft');
     setState(() {
       _attachments.add(_DraftAttachment(localId: localId, name: filename, size: bytes.length, uploading: true));
     });
     try {
-      final meta = await widget.room.backend.uploadAttachment(widget.room.roomId, filename, bytes);
-      if (!mounted) return;
+      final meta = await room.backend.uploadAttachment(room.roomId, filename, bytes);
+      if (!mounted || widget.room != room) return;
       setState(() {
         final i = _attachments.indexWhere((a) => a.localId == localId);
         if (i >= 0) {
@@ -653,7 +666,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         }
       });
     } on Object catch (e) {
-      if (!mounted) return;
+      if (!mounted || widget.room != room) return;
       setState(() {
         final i = _attachments.indexWhere((a) => a.localId == localId);
         if (i >= 0) {
@@ -678,17 +691,19 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
 
   Future<void> _send() async {
     if (!_canSend) return;
-    final body = _text.text.trim();
+    final room = widget.room;
+    final draft = _text.text;
+    final body = draft.trim();
+    final mode = _mode;
+    final doneWhen = _doneWhen.text;
+    final boardFields = {
+      if (mode == SendMode.board)
+        for (final item in _boardItems)
+          for (final field in [item.title, item.paths, item.acceptance]) field: field.text,
+    };
     final attachmentIds = _readyAttachmentIds;
-    final backupAttachments = List<_DraftAttachment>.of(_attachments);
-    _app?.autocomplete.reportMessageSent(widget.room.roomId);
-    setState(() {
-      _sending = true;
-      _attachments.clear();
-    });
-    _suppressDraftTrigger = true;
-    _text.clear();
-    _suppressDraftTrigger = false;
+    _app?.autocomplete.clearSuggestion();
+    setState(() => _sending = true);
     Json? boardPayload;
     if (_mode == SendMode.board) {
       final items = <Json>[];
@@ -700,7 +715,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         final accRaw = b.acceptance.text.trim();
         final accParts = accRaw.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
         items.add({
-          'id': b.id,
+          'id': '$_boardDraftId-${b.id}',
           'title': title,
           if (paths.isNotEmpty) 'paths': paths,
           if (i > 0 && b.dependsOnPrev && items.isNotEmpty) 'dependsOn': [items.last['id']],
@@ -711,7 +726,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         });
       }
       if (items.isEmpty && body.isNotEmpty) {
-        items.add({'id': 'item-1', 'title': body.length > 60 ? body.substring(0, 60) : body});
+        items.add({'id': '$_boardDraftId-item-1', 'title': body.length > 60 ? body.substring(0, 60) : body});
       }
       boardPayload = {'budget': _limit, 'items': items};
     }
@@ -736,75 +751,69 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     }
     final discussion = app != null && _debating(app) ? _debate : null;
     try {
-      await widget.room.send(
+      await room.send(
         body: body,
-        mode: _mode,
-        recipients: (_mode == SendMode.group || _mode == SendMode.orchestrate) ? const [] : List.of(_to),
+        mode: mode,
+        recipients: (mode == SendMode.group || mode == SendMode.orchestrate) ? const [] : List.of(_to),
         // 接力 / 讨论不再设交接次数或轮数：走完一圈或讨论收敛就结束。
-        doneWhen: _mode.usesBudget ? _doneWhen.text : null,
+        doneWhen: mode.usesBudget ? doneWhen : null,
         attachmentIds: attachmentIds,
         board: boardPayload,
         orchestrate: orchPayload,
         discussion: discussion,
       );
-      _app?.rememberRoomSendMode(widget.room.roomId, _mode);
-      if (_mode == SendMode.orchestrate) {
+      if (!mounted || widget.room != room) return;
+      _app?.autocomplete.reportMessageSent(room.roomId);
+      if (_text.text == draft) {
+        _app?.autocomplete.clearSuggestion();
+        _suppressDraftTrigger = true;
+        _text.clear();
+        _suppressDraftTrigger = false;
+      }
+      _attachments.removeWhere((a) => attachmentIds.contains(a.attachmentId));
+      if (mode == SendMode.board) _boardDraftId = newId('board');
+      if (_mode != mode) return;
+      _app?.rememberRoomSendMode(room.roomId, mode);
+      if (mode == SendMode.orchestrate) {
         _orchTemplateId = null;
         _orchTemplateName = null;
         _orchForceNewRun = false;
         _runLimitNotice = null;
         _runLimitActiveRunId = null;
       }
-      if (_mode.usesBudget) _doneWhen.clear();
-      if (_mode == SendMode.board) {
+      if (mode.usesBudget && _doneWhen.text == doneWhen) _doneWhen.clear();
+      if (mode == SendMode.board) {
         for (final bi in _boardItems) {
-          bi.title.clear();
-          bi.paths.clear();
-          bi.acceptance.clear();
+          for (final field in [bi.title, bi.paths, bi.acceptance]) {
+            if (field.text == boardFields[field]) field.clear();
+          }
         }
       }
     } on BackendException catch (e) {
-      _text.text = body;
-      if (mounted) {
-        setState(() {
-          _attachments
-            ..clear()
-            ..addAll(backupAttachments);
-          if (e.code == 'run_limit') {
-            String? activeId;
-            final rawActive = e.details['activeRuns'];
-            if (rawActive is List && rawActive.isNotEmpty && rawActive.first is Map) {
-              activeId = (rawActive.first as Map)['id']?.toString();
-            }
-            activeId ??= widget.room.activeRuns.firstOrNull?.id;
-            _runLimitActiveRunId = activeId;
-            _runLimitNotice = '当前圆桌已有进行中的 Run，已达并发上限。请先结束当前 Run，或在主机设置里调高并发上限。';
-          }
-        });
-        if (e.code != 'run_limit') {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('发送失败：${e.message}')));
-        }
+      if (!mounted || widget.room != room) return;
+      if (e.code == 'run_limit') {
+        final active = e.details['activeRuns'];
+        final first = active is List ? active.whereType<Map>().firstOrNull : null;
+        _runLimitActiveRunId = first?['id']?.toString() ?? room.activeRuns.firstOrNull?.id;
+        _runLimitNotice = '当前圆桌已有进行中的 Run，已达并发上限。请先结束当前 Run，或在主机设置里调高并发上限。';
+      } else {
+        final action = e.status == null || e.status! >= 500 ? '送达待确认，可重试' : '发送失败';
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$action：${e.message}')));
       }
     } on Object catch (e) {
-      _text.text = body;
-      if (mounted) {
-        setState(() {
-          _attachments
-            ..clear()
-            ..addAll(backupAttachments);
-        });
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('发送失败：$e')));
-      }
+      if (!mounted || widget.room != room) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('发送失败：$e')));
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted && widget.room == room) setState(() => _sending = false);
     }
-    _focus.requestFocus();
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
     if (e is! KeyDownEvent) return KeyEventResult.ignored;
     final key = e.logicalKey;
     final enter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
+    final composing = _text.value.isComposingRangeValid && !_text.value.composing.isCollapsed;
+    if (composing) return KeyEventResult.ignored;
     final suggestions = _suggestions();
     if (suggestions.isNotEmpty) {
       if (enter || key == LogicalKeyboardKey.tab) {
@@ -821,13 +830,12 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     if (app != null) {
       final sc = app.settings.autocompleteShortcuts;
       final ac = app.autocomplete;
-      final composing = _text.value.isComposingRangeValid && !_text.value.composing.isCollapsed;
 
       if (sc.openSettings.matches(e)) {
         unawaited(showSettingsSheet(context, initialTab: SettingsTab.autocomplete));
         return KeyEventResult.handled;
       }
-      if (!composing && ac.enabled) {
+      if (ac.enabled) {
         if (ac.hasSuggestion && sc.acceptAll.matches(e)) {
           _acceptGhostAll();
           return KeyEventResult.handled;
@@ -863,7 +871,6 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       return KeyEventResult.handled;
     }
     if (enter && !_mobile && !HardwareKeyboard.instance.isShiftPressed) {
-      if (_text.value.composing.isValid) return KeyEventResult.ignored;
       _send();
       return KeyEventResult.handled;
     }
@@ -1324,8 +1331,10 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       final primary = _mode == SendMode.orchestrate
           ? 'orchestrate'
           : (_mode == SendMode.discuss ? 'discuss' : 'chat');
-      modePill = Row(
-        mainAxisSize: MainAxisSize.min,
+      modePill = Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           SizedBox(
             width: compact ? 210 : 226,
@@ -1350,7 +1359,6 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
             ),
           ),
           if (app.settings.showLegacySendModes || _mode == SendMode.relay || _mode == SendMode.board) ...[
-          const SizedBox(width: 6),
           PopupMenuButton<SendMode>(
             tooltip: '旧版发送方式（接力 / 看板协作）',
             onSelected: _setMode,
@@ -1527,7 +1535,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
                                         title: a.name,
                                       ),
                                     ),
-                            onRemove: () => _removeAttachment(a),
+                            onRemove: _sending ? null : () => _removeAttachment(a),
                           ),
                       ],
                     ),
@@ -1665,7 +1673,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
                           onLimit: (v) => setState(() => _limit = v),
                           onAddItem: () => setState(() {
                             _boardItems.add(_DraftBoardItem(
-                              id: 'item-${_boardItems.length + 1}',
+                              id: 'item-${_nextBoardItem++}',
                               title: TextEditingController(),
                               paths: TextEditingController(),
                               acceptance: TextEditingController(),
@@ -1708,7 +1716,7 @@ class _DraftAttachmentChip extends StatelessWidget {
   const _DraftAttachmentChip({required this.attachment, this.onPreview, required this.onRemove});
   final _DraftAttachment attachment;
   final VoidCallback? onPreview;
-  final VoidCallback onRemove;
+  final VoidCallback? onRemove;
 
   static String _fmtBytes(int bytes) {
     if (bytes < 1024) return '$bytes B';
@@ -1743,7 +1751,7 @@ class _DraftAttachmentChip extends StatelessWidget {
             const SizedBox(width: 6),
             Flexible(
               child: Text(
-                attachment.name,
+                attachment.error == null ? attachment.name : '${attachment.name} 上传失败，请移除或重新添加',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text),

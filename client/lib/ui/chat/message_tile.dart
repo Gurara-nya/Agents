@@ -192,7 +192,7 @@ class _AgentCardState extends State<_AgentCard> {
           child: ClampedContent(
             enabled: !streaming && !widget.room.fresh.contains(m.id),
             child: SelectionArea(
-              child: MarkdownText(effectiveBody, caretColor: streaming ? style.solid : null),
+              child: MarkdownText(effectiveBody, room: widget.room, memberId: m.authorId, turnKey: m.processRef?.turnKey, caretColor: streaming ? style.solid : null),
             ),
           ),
         ),

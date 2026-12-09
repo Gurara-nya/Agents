@@ -14,6 +14,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'workspace_test_support.dart';
+
 /// 自适应布局：安卓系统栏、折叠屏、宽屏侧栏收起、预测式返回、触屏下的内嵌滚动区、装饰动画帧率。
 void main() {
   Future<void> pumpFor(WidgetTester tester, int ms) async {
@@ -44,7 +46,7 @@ void main() {
 
   Future<AppController> openDemo(WidgetTester tester, {bool openRoom = true}) async {
     await tester.pumpWidget(const AgentsApp(demo: true));
-    await pumpFor(tester, 3000);
+    await waitForWorkspace(tester);
     final app = AppScope.read(tester.element(find.byType(WorkspaceShell)));
     if (find.byTooltip('稍后处理').evaluate().isNotEmpty) {
       await tester.tap(find.byTooltip('稍后处理').first);
@@ -81,6 +83,18 @@ void main() {
   }
 
   Rect rectOf(WidgetTester tester, Finder f) => tester.getRect(f.first);
+
+  testWidgets('宽而矮的窗口可以滚动到连接表单的底部', (tester) async {
+    device(tester, size: const Size(960, 390), platform: TargetPlatform.windows);
+    await tester.pumpWidget(const AgentsApp());
+    await pumpFor(tester, 700);
+    expect(tester.takeException(), isNull);
+    final demo = find.text('进入演示模式');
+    await tester.ensureVisible(demo);
+    await pumpFor(tester, 300);
+    expect(demo.hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('折叠屏内屏：侧栏、聊天和输入区都让开状态栏与底部任务栏（Dock）', (tester) async {
     device(tester, size: const Size(836, 942), top: 40, bottom: 48);
@@ -225,7 +239,7 @@ void main() {
       await tester.ensureVisible(find.text('进入演示模式'));
       await pumpFor(tester, 200);
       await tester.tap(find.text('进入演示模式'));
-      await pumpFor(tester, 3000);
+      await waitForWorkspace(tester);
       final app = AppScope.read(tester.element(find.byType(WorkspaceShell)));
       if (find.byTooltip('稍后处理').evaluate().isNotEmpty) {
         await tester.tap(find.byTooltip('稍后处理').first);

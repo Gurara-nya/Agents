@@ -32,14 +32,14 @@ List<Json> _maps(Object? v) => v is List ? v.whereType<Map>().map((e) => e.cast<
 // ---------------------------------------------------------------------------
 
 /// `manual` 是人工席位：没有模型，由用户把宿主整理的 Markdown 交给外部助手，再把回复粘贴回来。
-enum Vendor { openai, google, manual }
+enum Vendor { openai, google, deepseek, manual }
 
 extension VendorInfo on Vendor {
-  String get label => switch (this) { Vendor.openai => 'OpenAI', Vendor.google => 'Google', Vendor.manual => '人工席位' };
+  String get label => switch (this) { Vendor.openai => 'OpenAI', Vendor.google => 'Google', Vendor.deepseek => 'DeepSeek Harness', Vendor.manual => '人工席位' };
   String get runtime =>
-      switch (this) { Vendor.openai => 'codex app-server', Vendor.google => 'agy acp', Vendor.manual => '人工转交' };
+      switch (this) { Vendor.openai => 'codex app-server', Vendor.google => 'agy acp', Vendor.deepseek => 'dsh --profile acp', Vendor.manual => '人工转交' };
   String get sessionKey =>
-      switch (this) { Vendor.openai => 'thread_id', Vendor.google => 'sessionId', Vendor.manual => 'manual' };
+      switch (this) { Vendor.openai => 'thread_id', Vendor.google || Vendor.deepseek => 'sessionId', Vendor.manual => 'manual' };
 }
 
 enum MemberStatus { offline, idle, queued, thinking, streaming, tool, awaitingApproval, awaitingReply, error }
@@ -97,11 +97,11 @@ class Member {
 
   bool get isCustomAcp => vendorId != null && vendorId!.startsWith('acp:');
   bool get isKnownVendor =>
-      vendorId == null || vendorId == 'openai' || vendorId == 'google' || vendorId == 'manual';
+      vendorId == null || vendorId == 'openai' || vendorId == 'google' || vendorId == 'deepseek' || vendorId == 'manual';
   String get vendorLabel => !isKnownVendor ? vendorId! : vendor.label;
   String get shortVendorLabel => !isKnownVendor
       ? (isCustomAcp ? 'ACP · ${vendorId!.substring(4)}' : vendorId!)
-      : switch (vendor) { Vendor.openai => 'Codex', Vendor.google => 'Agy', Vendor.manual => '人工席位' };
+      : switch (vendor) { Vendor.openai => 'Codex', Vendor.google => 'Agy', Vendor.deepseek => 'DeepSeek', Vendor.manual => '人工席位' };
   String get runtimeLabel => isCustomAcp ? 'generic acp' : (!isKnownVendor ? vendorId! : vendor.runtime);
   String get sessionKey => !isKnownVendor ? 'sessionId' : vendor.sessionKey;
 
@@ -1686,6 +1686,8 @@ class RoomSnapshot {
     this.resolvedApprovalsCursor,
     this.activeRuns = const [],
     this.runsNextBefore,
+    this.view,
+    this.roundsPage,
   });
 
   final Room room;
@@ -1705,8 +1707,18 @@ class RoomSnapshot {
   final String? resolvedApprovalsCursor;
   final List<RunSummary> activeRuns;
   final String? runsNextBefore;
+  final RoomViewPrefs? view;
+  final RoundsPage? roundsPage;
 
   factory RoomSnapshot.fromJson(Json j) => RoomSnapshot(
+        view: switch (j['timeline']) {
+          {'view': final Map view} => RoomViewPrefs.fromJson(view.cast<String, Object?>()),
+          _ => null,
+        },
+        roundsPage: switch (j['timeline']) {
+          {'rounds': final Map rounds} => RoundsPage.fromJson(rounds.cast<String, Object?>()),
+          _ => null,
+        },
         cursor: (j['cursor'] as num?)?.toInt() ?? 0,
         members: _maps(j['members']).map(Member.fromJson).toList(),
         scribe: j['scribe'] is Map ? ScribeInfo.fromJson((j['scribe'] as Map).cast<String, Object?>()) : null,
@@ -1725,6 +1737,15 @@ class RoomSnapshot {
         activeRuns: _maps(j['activeRuns']).map(RunSummary.fromJson).toList(),
         runsNextBefore: j['runsNextBefore'] as String?,
       );
+}
+
+/// 已接收的消息。早期主机只回传 id，指挥模式额外返回运行摘要。
+class SendReceipt {
+  const SendReceipt({required this.id, this.message, this.run});
+
+  final String id;
+  final Message? message;
+  final RunSummary? run;
 }
 
 /// 客户端发言请求。clientMessageId 由客户端生成，服务端据此去重。
@@ -1766,7 +1787,12 @@ class SendMessageRequest {
   final DebateOptions? discussion;
 
   /// 讨论协议下全体参与者并行立论；接力式只唤醒第一位。
-  List<String> get firstWake => mode.usesBudget && discussion == null ? recipients.take(1).toList() : recipients;
+  List<String> get firstWake => switch (mode) {
+    SendMode.group || SendMode.orchestrate || SendMode.board => const [],
+    SendMode.relay => recipients.take(1).toList(),
+    SendMode.discuss when discussion == null => recipients.take(1).toList(),
+    _ => recipients,
+  };
 
   Json toJson() => {
         'clientMessageId': clientMessageId,
@@ -1853,6 +1879,7 @@ class HostCapabilities {
   /// 远程浏览主机上的文件夹（手机等远程设备选择项目 / 工作目录）。
   bool get hostDirectories => has('host.directories');
   bool get hostUsage => has('host.usage');
+  bool get deepseekHarness => has('runtimes.deepseek');
   bool get runtimesAcpProfiles => has('runtimes.acpProfiles');
   bool get hostAutomations => has('host.automations');
   bool get orchestratorV1 => has('orchestrator.v1');
@@ -1922,6 +1949,7 @@ class FilePreviewData {
     this.encoding,
     this.language,
     this.offset = 0,
+    this.startLine = 1,
     this.nextOffset,
     this.total,
     this.truncated = false,
@@ -1949,6 +1977,7 @@ class FilePreviewData {
   final String? encoding;
   final String? language;
   final int offset;
+  final int startLine;
   final int? nextOffset;
   final int? total;
   final bool truncated;
@@ -1990,6 +2019,7 @@ class FilePreviewData {
       encoding: j['encoding'] as String?,
       language: j['language'] as String?,
       offset: (j['offset'] as num?)?.toInt() ?? 0,
+      startLine: (j['startLine'] as num?)?.toInt() ?? 1,
       nextOffset: (j['nextOffset'] as num?)?.toInt(),
       total: (j['total'] as num?)?.toInt(),
       truncated: j['truncated'] as bool? ?? false,
@@ -2763,11 +2793,11 @@ class MemberProfile {
 
   bool get isCustomAcp => vendorId != null && vendorId!.startsWith('acp:');
   bool get isKnownVendor =>
-      vendorId == null || vendorId == 'openai' || vendorId == 'google' || vendorId == 'manual';
+      vendorId == null || vendorId == 'openai' || vendorId == 'google' || vendorId == 'deepseek' || vendorId == 'manual';
   String get vendorLabel => !isKnownVendor ? vendorId! : vendor.label;
   String get shortVendorLabel => !isKnownVendor
       ? (isCustomAcp ? 'ACP · ${vendorId!.substring(4)}' : vendorId!)
-      : switch (vendor) { Vendor.openai => 'Codex', Vendor.google => 'Agy', Vendor.manual => '人工席位' };
+      : switch (vendor) { Vendor.openai => 'Codex', Vendor.google => 'Agy', Vendor.deepseek => 'DeepSeek', Vendor.manual => '人工席位' };
 
   /// 默认模型：新会话使用；已有会话保持其绑定模型。
   final String model;
@@ -3312,7 +3342,7 @@ class PermissionPresetOption {
   static List<PermissionPresetOption> fallbackFor(AgentOptions opt) {
     final supportsHandsOff = opt.vendor == Vendor.openai
         ? opt.approvalPolicies.isEmpty || opt.approvalPolicies.contains('never')
-        : opt.supportsTurbo;
+        : opt.vendor == Vendor.deepseek || opt.supportsTurbo;
     final supportsFull = opt.accessModes.contains('danger-full-access');
     return [
       const PermissionPresetOption(
@@ -3377,7 +3407,7 @@ class AgentSettings {
   final String? vendorId;
   bool get isCustomAcp => vendorId != null && vendorId!.startsWith('acp:');
   bool get isKnownVendor =>
-      vendorId == null || vendorId == 'openai' || vendorId == 'google' || vendorId == 'manual';
+      vendorId == null || vendorId == 'openai' || vendorId == 'google' || vendorId == 'deepseek' || vendorId == 'manual';
   final int revision;
   final String etag;
   final Json requested;
@@ -3431,6 +3461,7 @@ class AgentSettings {
     }
     if (effectiveAccess == 'danger-full-access') return 'fullAccess';
     if (vendor == Vendor.openai && effectiveApprovalPolicy == 'never') return 'handsOff';
+    if (vendor == Vendor.deepseek && effective['dshApprovalPolicy'] == 'never') return 'handsOff';
     if (vendor == Vendor.google && (effectiveAgyTurbo || effectiveAgyMode == 'auto')) return 'handsOff';
     final reqPreset = requested['permissionPreset'] as String?;
     if (reqPreset != null && reqPreset.isNotEmpty) return reqPreset;
@@ -3455,6 +3486,19 @@ class AgentSettings {
 
   /// 旧宿主（无 `members.agentPage`）下把 5 档权限映射回旧原生字段。
   static Json legacyPatchForPreset(String preset, Vendor vendor) {
+    if (vendor == Vendor.deepseek) {
+      return {
+        'accessMode': switch (preset) {
+          'readOnly' => 'read-only',
+          'fullAccess' => 'danger-full-access',
+          _ => 'workspace-write',
+        },
+        'dshApprovalPolicy': switch (preset) {
+          'readOnly' || 'handsOff' || 'fullAccess' => 'never',
+          _ => 'ask',
+        },
+      };
+    }
     if (vendor == Vendor.google) {
       return switch (preset) {
         'readOnly' => {'accessMode': 'read-only', 'agyMode': 'plan', 'agyTurbo': false},

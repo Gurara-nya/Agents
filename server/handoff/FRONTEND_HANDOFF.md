@@ -115,6 +115,10 @@ PDF、Office、ZIP 的服务端预览上限为 64 MiB。单个 Office XML 部件
 
 ## 6. 保留已有圆桌功能与错误处理
 
+1.3.0 的项目文件、附件和产物预览接受可选的 `line`（从 1 开始）。文本、源码和 Markdown 可直接从引用行读取，响应中的 `startLine` 是返回片段第一行的行号。`nextOffset` 仍是服务器返回的续页游标。客户端拼接续页时要核对 ETag。通过带路径前缀的反向代理播放音视频时，将 `view-link` 回执中的 `/api/v1/views/…` 接在配对时使用的主机基址后面。
+
+从 1.2.1 起，`POST rooms/{r}/messages` 的 202 回执包含已入库的 `message`。用 `id` 对齐本地消息，并按 `revision` 合并回执和 WebSocket 更新。指挥模式还会返回 `run` 摘要，可立即显示对应安排。对接较早的主机时，收到只有 `id` 的回执即可确认发送，完整消息可从事件流或单条消息接口取得。
+
 原有设备、运行时、原生会话发现与移交、成员模型选择、暂停/恢复/取消、原生审批、面板、双轨纪要等继续使用 v1。新前端按需读取 `rooms/{r}/messages?limit=…&before=…`，返回页内消息按时间正序，nextBefore 可用于向前翻页。首次进入房间仍可用房间快照获得一致的 cursor。MCP 使用角色专属凭据；设备端对接 REST 和 WebSocket 即可。
 
 REST 错误的固定字段为 `{error,code,details,requestId}`。X-Request-Id 可由客户端传入，服务会回传合法的请求标识。OpenAPI 根节点的 `x-error-codes` 按 HTTP 状态列出本版错误代码。对错误优先判断 HTTP 状态与 code，error 用于呈现文字。

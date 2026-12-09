@@ -7,6 +7,7 @@ import '../../data/backend.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 
 /// 打开「分工习惯与沉淀建议」弹窗（全局默认 + 本圆桌覆盖）。
 Future<void> showOrchestratorHabitsSheet(BuildContext context, {String? roomId}) {
@@ -187,7 +188,7 @@ class _HabitsSheetBodyState extends State<_HabitsSheetBody> {
               ),
             const SizedBox(height: 12),
             if (_loading)
-              const Expanded(child: Center(child: CircularProgressIndicator()))
+              const Expanded(child: FlowLoading('正在读取安排模板'))
             else ...[
               if (_suggestions.isNotEmpty) ...[
                 Container(
@@ -418,7 +419,7 @@ class _TemplatesSheetBodyState extends State<_TemplatesSheetBody> {
               ),
             Expanded(
               child: _loading
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const FlowLoading('正在读取分工习惯')
                   : _templates.isEmpty
                       ? const EmptyHint(
                           icon: Icons.bookmarks_outlined,

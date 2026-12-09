@@ -353,6 +353,13 @@
               }
             ]
           },
+          "dshApprovalPolicy": {
+            "enum": [
+              "ask",
+              "never"
+            ],
+            "type": "string"
+          },
           "isolation": {
             "enum": [
               "shared",
@@ -603,6 +610,13 @@
                 "type": "null"
               }
             ]
+          },
+          "dshApprovalPolicy": {
+            "enum": [
+              "ask",
+              "never"
+            ],
+            "type": "string"
           },
           "isolation": {
             "enum": [
@@ -3040,6 +3054,10 @@
           "size": {
             "type": "integer"
           },
+          "startLine": {
+            "minimum": 1,
+            "type": "integer"
+          },
           "text": {
             "type": "string"
           },
@@ -3105,7 +3123,7 @@
             "type": "string"
           },
           "vendor": {
-            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|deepseek|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           }
         },
@@ -3572,6 +3590,10 @@
             "type": "integer"
           },
           "size": {
+            "type": "integer"
+          },
+          "startLine": {
+            "minimum": 1,
             "type": "integer"
           },
           "text": {
@@ -7184,6 +7206,10 @@
           "size": {
             "type": "integer"
           },
+          "startLine": {
+            "minimum": 1,
+            "type": "integer"
+          },
           "text": {
             "type": "string"
           },
@@ -7300,7 +7326,7 @@
             ]
           },
           "vendor": {
-            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|deepseek|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           },
           "workspace": {
@@ -7368,7 +7394,7 @@
             "type": "integer"
           },
           "vendor": {
-            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|deepseek|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           }
         },
@@ -7468,7 +7494,7 @@
             ]
           },
           "vendor": {
-            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|deepseek|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           }
         },
@@ -8021,7 +8047,7 @@
             "type": "string"
           },
           "vendor": {
-            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|deepseek|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           }
         },
@@ -8119,7 +8145,7 @@
             "type": "string"
           },
           "vendor": {
-            "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$",
+            "pattern": "^(openai|google|deepseek|manual|acp:[a-z][a-z0-9_-]{0,47})$",
             "type": "string"
           }
         },
@@ -12396,6 +12422,39 @@
                 "type": "null"
               }
             ]
+          },
+          "timeline": {
+            "properties": {
+              "rounds": {
+                "properties": {
+                  "items": {
+                    "items": {
+                      "$ref": "#/components/schemas/Round"
+                    },
+                    "type": "array"
+                  },
+                  "nextBefore": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "items",
+                  "nextBefore"
+                ],
+                "type": "object"
+              },
+              "view": {
+                "$ref": "#/components/schemas/RoomView"
+              }
+            },
+            "required": [
+              "view",
+              "rounds"
+            ],
+            "type": "object"
           }
         },
         "required": [
@@ -12661,6 +12720,10 @@
             "type": "integer"
           },
           "size": {
+            "type": "integer"
+          },
+          "startLine": {
+            "minimum": 1,
             "type": "integer"
           },
           "text": {
@@ -13510,7 +13573,7 @@
   "info": {
     "description": "API v1，路径均在 Windows 宿主上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
     "title": "AgentsHost Windows Local API",
-    "version": "1.2.0"
+    "version": "1.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -15765,7 +15828,8 @@
             "schema": {
               "enum": [
                 "openai",
-                "google"
+                "google",
+                "deepseek"
               ],
               "type": "string"
             }
@@ -18883,6 +18947,17 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "line",
+            "required": false,
+            "schema": {
+              "maximum": 5000000,
+              "minimum": 1,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -20914,6 +20989,18 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": [
+                "timeline"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -22144,6 +22231,17 @@
                 "windows-1252"
               ],
               "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "line",
+            "required": false,
+            "schema": {
+              "maximum": 5000000,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -23527,6 +23625,17 @@
                 "windows-1252"
               ],
               "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "line",
+            "required": false,
+            "schema": {
+              "maximum": 5000000,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -25378,9 +25487,6 @@
                         "type": "array"
                       }
                     },
-                    "required": [
-                      "to"
-                    ],
                     "type": "object"
                   },
                   "report": {
@@ -27354,6 +27460,9 @@
                   "properties": {
                     "id": {
                       "type": "string"
+                    },
+                    "message": {
+                      "$ref": "#/components/schemas/Message"
                     },
                     "run": {
                       "$ref": "#/components/schemas/RunSummary"
@@ -33482,6 +33591,7 @@
       "method_not_allowed"
     ],
     "409": [
+      "history_unavailable",
       "ambiguous_run",
       "alias_conflict",
       "run_limit",
@@ -33508,6 +33618,7 @@
       "turn_file_changed",
       "step_text_changed",
       "session_already_bound",
+      "native_session_unavailable",
       "unsupported_model",
       "native_workspace_mismatch",
       "conflict",
@@ -33778,7 +33889,7 @@
             "type": "string"
           },
           "to": {
-            "description": "Member ids from the table roster; \"user\" addresses the user without waking anyone.",
+            "description": "Seat names from the table roster, aliases or member IDs. Use user to address the user.",
             "items": {
               "type": "string"
             },
@@ -34051,7 +34162,7 @@
             "type": "string"
           },
           "target": {
-            "description": "Member id of the participant being challenged.",
+            "description": "Seat name, alias or member ID of the participant being challenged.",
             "type": "string"
           }
         },

@@ -4,6 +4,10 @@ from .contract import NI, NS, B, I, S, arr, enum, nullable, obj, param, ref
 
 
 def types(s):
+    s["Snapshot"]["properties"]["timeline"] = obj(
+        "view rounds", view=ref("RoomView"),
+        rounds=obj("items nextBefore", items=arr(ref("Round")), nextBefore=NS),
+    )
     from .tool_activity import PHASE_CODES
 
     brief = {"kind": S, "toolKind": NS, "server": NS, "tool": NS, "detail": {**S, "maxLength": 160}}

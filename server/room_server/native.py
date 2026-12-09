@@ -40,7 +40,7 @@ def use_windows_logon_environment():
     from .win_process import logon_environment
 
     _desktop_environment = logon_environment()
-    for key in ("AGENTS_CODEX_EXE", "AGENTS_AGY_EXE"):
+    for key in ("AGENTS_CODEX_EXE", "AGENTS_AGY_EXE", "AGENTS_DSH_EXE", "DSH_HOME"):
         if key in os.environ:
             _desktop_environment[key] = os.environ[key]
 
@@ -71,6 +71,10 @@ class RpcRejected(NativeFailure):
 
 
 def executable(vendor):
+    if vendor == "deepseek":
+        from .deepseek import find_dsh
+
+        return find_dsh()
     override = os.environ.get("AGENTS_CODEX_EXE" if vendor == "openai" else "AGENTS_AGY_EXE")
     if override:
         candidate = Path(override)
@@ -361,6 +365,9 @@ class Codex:
         return self.sid
 
     async def run(self, text, update, approve):
+        if mark_started := getattr(self, "before_first_turn", None):
+            mark_started()
+            self.before_first_turn = None
         self.approve = approve
         params = {"threadId": self.sid, "input": [{"type": "text", "text": text}]}
         effort = getattr(self, "settings", {}).get("reasoningEffort")
@@ -889,8 +896,14 @@ class Agy:
 
 
 def adapter(vendor, cwd, url=None, token=None):
+    if vendor == "deepseek":
+        from .deepseek import DeepSeekHarness
+
+        return DeepSeekHarness(cwd, url, token)
     if vendor == "manual":
         from .manual_seat import ManualSeat
 
         return ManualSeat(cwd, url, token)
+    if vendor not in ("openai", "google"):
+        raise NativeFailure(f"未知原生运行时：{vendor}")
     return (Codex if vendor == "openai" else Agy)(cwd, url, token)

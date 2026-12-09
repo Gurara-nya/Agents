@@ -507,6 +507,14 @@ class WorkspaceApi(unittest.IsolatedAsyncioTestCase):
     async def test_endianness_content_revision_and_large_text(self):
         import codecs
 
+        body = "".join(f"第{n}行 🚀\r\n" for n in range(1, 15001))
+        (self.work / "引用.py").write_bytes(body.encode())
+        status, excerpt, _ = await self.req("GET", self.files + "/preview", params={"path": "引用.py", "line": 14000})
+        self.assertEqual(status, 200, excerpt)
+        self.assertEqual(excerpt["startLine"], 14000)
+        self.assertTrue(excerpt["text"].startswith("第14000行 🚀\r\n"))
+        self.assertEqual(excerpt["offset"], body.index("第14000行"))
+
         original = codecs.BOM_UTF16_BE + "一".encode("utf-16-be")
         _, entry, _ = await self.upload("encoding.txt", original)
         code, edited, _ = await self.req(

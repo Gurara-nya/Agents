@@ -18,8 +18,10 @@ AgentsHost 是 Agents 客户端要连接的本机主机：它在这台电脑上�
 用哪家的成员，就先在这台电脑上用当前 Windows 账户安装并登录那家的工具：
   OpenAI Codex     https://developers.openai.com/codex/cli/
   Google Antigravity（agy）  https://antigravity.google/docs/cli/tutorial/
+  DeepSeek Harness（dsh）   https://github.com/deepseek-ai/deepseek-harness
+  在 Harness 中先配置并验证提供方，然后在 Agents 的成员设置中选择 DeepSeek Harness 和模型。
 成员不回答时，打开开始菜单 → AgentsHost → 环境诊断，它会列出找不到的工具和解决办法。
-工具装在非默认位置时，可设置用户环境变量 AGENTS_CODEX_EXE 或 AGENTS_AGY_EXE 指向它。
+工具装在非默认位置时，可设置对应的用户环境变量 AGENTS_CODEX_EXE、AGENTS_AGY_EXE 或 AGENTS_DSH_EXE 指向其可执行文件。
 
 常见问题
 

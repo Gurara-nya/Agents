@@ -69,11 +69,14 @@ cp -a "${BUNDLE_DIR}/." "${DEB_ROOT}/opt/agents/"
 chmod 0755 "${DEB_ROOT}/opt/agents/agents_client"
 ln -sf /opt/agents/agents_client "${DEB_ROOT}/usr/bin/agents"
 
+install -Dm644 "${BUNDLE_DIR}/data/agents.png" "${DEB_ROOT}/usr/share/icons/hicolor/192x192/apps/dev.agents.agents_client.png"
+
 cat > "${DEB_ROOT}/usr/share/applications/dev.agents.agents_client.desktop" <<'EOF'
 [Desktop Entry]
 Name=Agents
 Comment=Multi-AI project room desktop client
 Exec=/usr/bin/agents %U
+Icon=dev.agents.agents_client
 Terminal=false
 Type=Application
 Categories=Development;Utility;

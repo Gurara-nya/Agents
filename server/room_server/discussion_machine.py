@@ -32,8 +32,6 @@ class DiscussionMachine:
             or len(set(attached)) != len(attached)
         ):
             raise ValueError("attachmentIds 须为最多 16 个不同的附件 ID")
-        for aid in attached:
-            self.files.attachments.get(room, aid)
         if (
             not isinstance(text, str)
             or (not text.strip() and not attached)
@@ -51,8 +49,6 @@ class DiscussionMachine:
         }
         if mode not in bounds or not bounds[mode][0] <= len(to) <= bounds[mode][1] or len(to) != len(set(to)):
             raise ValueError("所选成员与发言模式不匹配")
-        for member in to:
-            self.participant(room, member)
         signature = digest(json.dumps([room, body], sort_keys=True, ensure_ascii=False))
         with self.s.transaction():
             existing = self.s.sql.execute(
@@ -62,6 +58,10 @@ class DiscussionMachine:
                 if signature != existing[0]:
                     raise Conflict("同一消息编号已用于不同请求")
                 return mid
+            for aid in attached:
+                self.files.attachments.get(room, aid)
+            for member in to:
+                self.participant(room, member)
             self.s.post(
                 room,
                 "user",
@@ -446,7 +446,11 @@ class DiscussionMachine:
         to = args.get("to", [])
         if not isinstance(to, list) or not isinstance(args.get("body"), str) or not args["body"].strip():
             raise ValueError("正文或收件人无效")
-        to = list(dict.fromkeys(to))
+        if any(not isinstance(v, str) for v in to):
+            raise ValueError("收件人须为圆桌成员名或路由编号")
+        to, unknown = self.s.profiles.names(room).many(to)
+        if unknown:
+            raise ValueError("收件人未找到或有重名：" + "、".join(unknown))
         for m in to:
             if m != "user":
                 self.participant(room, m)
@@ -463,7 +467,7 @@ class DiscussionMachine:
                 or task["participantIds"][(task["handoffs"] + 1) % len(task["participantIds"])]
             )
             if task["mode"] != "board" and any(m not in (planned, "user") for m in to):
-                raise Conflict(f"本轮按顺序交给 {planned}，或直接向用户发言")
+                raise Conflict(f"本轮按顺序交给 {self.s.profiles.profile(planned)['name']}，或直接向用户发言")
             if task["status"] == "stopped" or any(
                 m not in task["participantIds"] and m != "user" for m in to
             ):

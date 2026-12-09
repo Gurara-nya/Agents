@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../core/format.dart';
+import '../core/version.dart';
 import 'autocomplete_models.dart';
 import 'backend.dart';
 import 'events.dart';
@@ -66,6 +67,7 @@ class MockBackend implements RoomBackend {
   final Map<String, String> _projectByRoom = {};
   final Map<String, String> _projectPath = {};
   final Map<String, List<Message>> _messages = {};
+  final _sendReceipts = <String, ({String signature, SendReceipt receipt})>{};
   final Map<String, TaskInfo> _tasks = {};
   final Map<String, BoardSnapshot> _boards = {};
   final Map<String, List<MinuteEntry>> _minutes = {};
@@ -132,7 +134,7 @@ class MockBackend implements RoomBackend {
     _ambient = Timer(const Duration(seconds: 24), _ambientMessage);
     return const HostInfo(
       name: '演示主机',
-      version: 'room-server 1.2.0（圆桌指挥者模拟）',
+      version: 'room-server $kClientVersion（圆桌指挥者模拟）',
       runtimes: [
         'codex app-server 0.171.0-alpha.13.2',
         'agy acp 1.5.18',
@@ -185,6 +187,7 @@ class MockBackend implements RoomBackend {
           'workspaces.batchVerify',
           'workspaces.restoreSession',
           'snapshot.v2',
+          'snapshot.timeline',
           'approvals.rules',
           'questions',
           'discussion.signal',
@@ -206,6 +209,7 @@ class MockBackend implements RoomBackend {
           'host.storage',
           'host.usage',
           'runtimes.acpProfiles',
+          'runtimes.deepseek',
           'host.automations',
           'orchestrator.v1',
           'orchestrator.controls',
@@ -273,6 +277,8 @@ class MockBackend implements RoomBackend {
       artifacts: List.of(_artifacts[roomId] ?? const []),
       approvals: List.of(_approvals[roomId] ?? const []),
       questions: List.of(_questions[roomId] ?? const []),
+      view: bounded ? _roomViews[roomId] ?? const RoomViewPrefs() : null,
+      roundsPage: bounded ? _roundPage(roomId, limit: 30) : null,
       activeRuns: [for (final r in (_orch.runsByRoom[roomId] ?? const <OrchestratorRun>[]).take(10)) r.toSummary()],
     );
   }
@@ -400,6 +406,10 @@ class MockBackend implements RoomBackend {
   @override
   Future<RoundsPage> listRounds(String roomId, {String? before, int limit = 30}) async {
     await _sleep(25);
+    return _roundPage(roomId, before: before, limit: limit);
+  }
+
+  RoundsPage _roundPage(String roomId, {String? before, required int limit}) {
     final all = _messages[roomId] ?? const <Message>[];
     final summaries = <RoundSummary>[];
     final grouped = <String, List<Message>>{};
@@ -580,7 +590,7 @@ class MockBackend implements RoomBackend {
   }
 
   @override
-  Future<FilePreviewData> previewAttachment(String roomId, String attachmentId, {int page = 0, int offset = 0, int limit = 40}) async {
+  Future<FilePreviewData> previewAttachment(String roomId, String attachmentId, {int page = 0, int offset = 0, int limit = 40, int? line}) async {
     await _sleep(30);
     final rec = _attachments[roomId]?[attachmentId];
     if (rec == null) throw const BackendException('附件不存在', status: 404);
@@ -594,27 +604,7 @@ class MockBackend implements RoomBackend {
       );
     }
     final text = utf8.decode(bytes, allowMalformed: true);
-    final ext = meta.name.contains('.') ? meta.name.split('.').last.toLowerCase() : 'txt';
-    final kind = switch (ext) {
-      'md' || 'markdown' => 'markdown',
-      'csv' || 'tsv' => 'table',
-      'diff' || 'patch' => 'diff',
-      'txt' || 'log' => 'text',
-      _ => 'code',
-    };
-    final start = offset.clamp(0, text.length);
-    final end = (start + 65536).clamp(0, text.length);
-    return FilePreviewData(
-      name: meta.name,
-      kind: kind,
-      mime: meta.mime,
-      size: meta.size,
-      text: text.substring(start, end),
-      encoding: 'utf-8',
-      language: ext,
-      offset: start,
-      nextOffset: end < text.length ? end : null,
-    );
+    return _textPreview(meta.name, text, offset, line, mime: meta.mime);
   }
 
   @override
@@ -1368,11 +1358,28 @@ class MockBackend implements RoomBackend {
   // -------------------------------------------------------------------------
 
   @override
-  Future<void> sendMessage(SendMessageRequest r) async {
+  Future<SendReceipt> sendMessage(SendMessageRequest r) async {
     await _sleep(60);
+    final signature = jsonEncode([r.roomId, r.toJson()]);
+    final previous = _sendReceipts[r.clientMessageId];
+    if (previous != null) {
+      if (previous.signature != signature) {
+        throw const BackendException('同一消息编号已用于不同请求', status: 409, code: 'conflict');
+      }
+      final run = previous.receipt.run;
+      return SendReceipt(
+        id: r.clientMessageId,
+        message: await getMessage(r.roomId, r.clientMessageId),
+        run: run == null ? null : _orch._requireRun(r.roomId, run.id).toSummary(),
+      );
+    }
     if (r.mode == SendMode.orchestrate) {
       final existingRunId = r.orchestrate?['runId'] as String?;
-      if (existingRunId == null || existingRunId.isEmpty) {
+      if (existingRunId != null && existingRunId.isNotEmpty) {
+        if (!_orch._requireRun(r.roomId, existingRunId).state.isLive) {
+          throw const BackendException('运行已结束', status: 409, code: 'invalid_run_state');
+        }
+      } else {
         final limit = (_collab.hostSettings.orchestrator?.maxActiveRunsPerRoom ?? 1).clamp(1, 3);
         final active = (_orch.runsByRoom[r.roomId] ?? const <OrchestratorRun>[])
             .where((run) => run.state.isLive)
@@ -1393,12 +1400,12 @@ class MockBackend implements RoomBackend {
       }
     }
     final wakes = r.mode != SendMode.group;
-    final firstTargets = r.mode == SendMode.relay ? [r.recipients.first] : r.recipients;
+    final firstTargets = r.firstWake;
     final userMsg = Message(
       id: r.clientMessageId,
       roomId: r.roomId,
       authorId: userId,
-      to: wakes ? firstTargets : const [],
+      to: r.recipients,
       replyToId: r.replyToId,
       createdAt: DateTime.now(),
       body: r.body,
@@ -1416,9 +1423,14 @@ class MockBackend implements RoomBackend {
     _addMessage(userMsg);
     _touchRoom(r.roomId, '你：${_firstLine(r.body)}');
 
+    RunSummary? summary;
     switch (r.mode) {
       case SendMode.orchestrate:
         final run = _orch.compileFromMessage(r.roomId, userMsg.id, r.body, r.orchestrate);
+        if (r.orchestrate?['runId'] != null) {
+          summary = run.toSummary();
+          break;
+        }
         final cardMsg = Message(
           id: newId('m-orch'),
           roomId: r.roomId,
@@ -1431,10 +1443,11 @@ class MockBackend implements RoomBackend {
           meta: {'runId': run.id, 'orchestratorCard': true},
         );
         _addMessage(cardMsg);
-        _orch._saveRun(run.copyWith(planCardMessageId: cardMsg.id));
-        return;
+        final withCard = run.copyWith(planCardMessageId: cardMsg.id);
+        _orch._saveRun(withCard);
+        summary = withCard.toSummary();
       case SendMode.group:
-        return;
+        break;
       case SendMode.direct:
       case SendMode.fanout:
         final call = _demoCall(r, _name, _rooms[r.roomId]?.memberIds ?? const []);
@@ -1473,6 +1486,9 @@ class MockBackend implements RoomBackend {
           unawaited(_delayedTurn(const Duration(milliseconds: 240), turn));
         }
     }
+    final receipt = SendReceipt(id: userMsg.id, message: userMsg, run: summary);
+    _sendReceipts[userMsg.id] = (signature: signature, receipt: receipt);
+    return receipt;
   }
 
   @override
@@ -1769,52 +1785,52 @@ class MockBackend implements RoomBackend {
   }
 
   @override
-  Future<FilePreviewData> previewProjectFile(String projectId, String path, {int page = 0, int offset = 0, int limit = 40}) async {
+  Future<FilePreviewData> previewProjectFile(String projectId, String path, {int page = 0, int offset = 0, int limit = 40, int? line}) async {
     await _sleep(40);
     final body = _mockFileBody(path);
     final name = path.split(RegExp(r'[\\/]')).last;
+    return _textPreview(name, body, offset, line);
+  }
+
+  FilePreviewData _textPreview(String name, String body, int offset, int? line, {String mime = 'text/plain', String? kind}) {
     final ext = name.contains('.') ? name.split('.').last.toLowerCase() : 'txt';
-    final kind = switch (ext) {
-      'md' || 'markdown' => 'markdown',
-      'csv' || 'tsv' => 'table',
-      'diff' || 'patch' => 'diff',
-      'txt' || 'log' => 'text',
-      _ => 'code',
-    };
-    final start = offset.clamp(0, body.length);
-    final end = (start + 65536).clamp(0, body.length);
+    final points = body.runes.toList();
+    var start = offset.clamp(0, points.length);
+    var firstLine = 1 + points.take(start).where((p) => p == 10).length;
+    if (start == 0 && line != null) {
+      while (firstLine < line) {
+        final next = points.indexOf(10, start);
+        if (next < 0) break;
+        start = next + 1;
+        firstLine++;
+      }
+    }
+    final end = min(start + 65536, points.length);
     return FilePreviewData(
-      name: name,
-      kind: kind,
-      mime: 'text/plain',
-      size: utf8.encode(body).length,
-      etag: '"mock-${body.length}"',
-      text: body.substring(start, end),
-      encoding: 'utf-8',
-      language: ext,
-      offset: start,
-      nextOffset: end < body.length ? end : null,
+      name: name, mime: mime,
+      kind: kind ?? switch (ext) {
+        'md' || 'markdown' => 'markdown',
+        'diff' || 'patch' => 'diff',
+        'txt' || 'log' || 'csv' || 'tsv' => 'text',
+        _ => 'code',
+      },
+      size: utf8.encode(body).length, etag: '"mock-${body.hashCode}"',
+      text: String.fromCharCodes(points, start, end), encoding: 'utf-8', language: ext,
+      startLine: firstLine, offset: start, nextOffset: end < points.length ? end : null,
     );
   }
 
   @override
-  Future<FilePreviewData> previewArtifact(String roomId, String artifactId, {int page = 0, int offset = 0, int limit = 40}) async {
+  Future<FilePreviewData> previewArtifact(String roomId, String artifactId, {int page = 0, int offset = 0, int limit = 40, int? line}) async {
     await _sleep(40);
     final a = _artifacts[roomId]?.where((x) => x.id == artifactId).firstOrNull;
     if (a == null) throw const BackendException('该圆桌没有此产物', status: 404);
     if (a.path != null && a.path!.isNotEmpty) {
       final pid = _projectByRoom[roomId] ?? 'p-sync';
-      return previewProjectFile(pid, a.path!, page: page, offset: offset, limit: limit);
+      return previewProjectFile(pid, a.path!, page: page, offset: offset, limit: limit, line: line);
     }
     final text = a.diff ?? a.summary ?? '';
-    return FilePreviewData(
-      name: a.title,
-      kind: a.diff != null ? 'diff' : 'text',
-      mime: 'text/plain',
-      size: utf8.encode(text).length,
-      text: text,
-      encoding: 'utf-8',
-    );
+    return _textPreview(a.title, text, offset, line, kind: a.diff != null ? 'diff' : 'text');
   }
 
   @override
@@ -3790,7 +3806,13 @@ class MockBackend implements RoomBackend {
   @override
   Future<DirListing> listDirectory(String projectId, String path, {int offset = 0, int limit = 200, String? type}) async {
     await _sleep(50);
-    return _roster.listDirectory(projectId, path);
+    final listing = _roster.listDirectory(projectId, path);
+    final end = min(offset + limit, listing.items.length);
+    return DirListing(
+      path: listing.path,
+      items: listing.items.skip(offset).take(limit).toList(),
+      nextOffset: end < listing.items.length ? end : null,
+    );
   }
 
   @override
@@ -3818,7 +3840,16 @@ class MockBackend implements RoomBackend {
   }
 
   @override
-  Future<AgentOptions> agentOptions(Vendor vendor, String model, {bool refresh = false}) async {
+  Future<AgentOptions> agentOptions(Vendor vendor, String model, {bool refresh = false, String? vendorId}) async {
+    if (vendorId?.startsWith('acp:') == true) {
+      final profile = _collab.acpProfiles.where((p) => p.effectiveVendor == vendorId).firstOrNull;
+      if (profile == null || !profile.models.contains(model)) {
+        throw const BackendException('模型不在配置中', status: 400, code: 'unsupported_model');
+      }
+      return AgentOptions(vendor: vendor, model: model, accessModes: [
+        'inherit', 'workspace-write', if (profile.readOnlyArgs != null) 'read-only',
+      ]);
+    }
     await _sleep(refresh ? 600 : 60);
     return _roster.options(vendor, model);
   }

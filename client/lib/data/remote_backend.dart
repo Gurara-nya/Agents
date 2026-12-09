@@ -1,16 +1,51 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/services.dart';
 
+import '../core/diagnostics.dart';
 import '../core/platform.dart';
 
 import 'autocomplete_models.dart';
 import 'backend.dart';
 import 'events.dart';
 import 'models.dart';
+
+const _backgroundJsonBytes = 64 * 1024;
+
+Json _asJson(Json value) => value;
+
+T _parsePayload<T>(Uint8List bytes, T Function(Json) parse) {
+  final decoded = const Utf8Decoder().fuse(const JsonDecoder()).convert(bytes);
+  return parse(decoded is Map ? decoded.cast<String, Object?>() : {'data': decoded});
+}
+
+Future<T> _parseLargePayload<T>(Uint8List bytes, T Function(Json) parse) =>
+    Isolate.run(() => _parsePayload(bytes, parse), debugName: 'Agents HTTP JSON');
+
+typedef _SocketFrame = ({int? seq, bool resync, BackendEvent? event, String? error});
+
+_SocketFrame? _decodeFrame(String text) {
+  try {
+    final raw = jsonDecode(text);
+    if (raw is! Map) return null;
+    final frame = raw.cast<String, Object?>();
+    final resync = frame['type'] == 'resync';
+    return (seq: (frame['seq'] as num?)?.toInt(), resync: resync, event: resync ? null : BackendEvent.fromJson(frame), error: null);
+  } on Object catch (e) {
+    return (seq: null, resync: true, event: null, error: e.runtimeType.toString());
+  }
+}
+
+FutureOr<_SocketFrame?> _readFrame(dynamic data) {
+  if (data is! String) return null;
+  if (data.length < _backgroundJsonBytes) return _decodeFrame(data);
+  return Isolate.run(() => _decodeFrame(data), debugName: 'Agents WebSocket JSON');
+}
 
 /// 本机或已配置中转的主机连接。
 ///
@@ -31,6 +66,8 @@ class RemoteBackend implements RoomBackend {
 
   /// 当 0.8 宿主支持 `messageEvents.live` 时，WebSocket 优先使用 live 实时增量模式。
   bool useLiveMessageEvents = false;
+  bool _partialHandoff = false;
+  bool _snapshotTimeline = false;
 
   final HttpClient _http = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   final _events = StreamController<BackendEvent>.broadcast();
@@ -53,6 +90,20 @@ class RemoteBackend implements RoomBackend {
   Future<Json> request(String method, String path, [Object? body]) => _send(method, 'api/v1/$path', body);
   Future<String> exportMinutes(String room) async => (await request('GET','rooms/$room/minutes/export'))['text'] as String;
   Future<Json> bootstrap() => request('GET','bootstrap');
+  Future<Uri> mediaViewUrl(String viewLink) async {
+    final link = Uri.tryParse(viewLink);
+    if (link == null || link.hasAuthority || link.hasScheme || !RegExp(
+      r'^/api/v1/(projects/[^/]+/files|rooms/[^/]+/(?:attachments|artifacts)/[^/]+)/view-link$',
+    ).hasMatch(link.path)) {
+      throw const BackendException('主机没有提供此文件的播放入口');
+    }
+    final result = await _send('POST', link.toString().substring(1));
+    final ticket = result['url'];
+    if (ticket is! String || !RegExp(r'^/api/v1/views/[A-Za-z0-9_-]+$').hasMatch(ticket)) {
+      throw const BackendException('主机返回的播放地址无效');
+    }
+    return base.resolve(ticket.substring(1));
+  }
   Future<void> roomCancel(String room, String member,String? turnKey) async { await request('POST','rooms/$room/members/$member/cancel-turn',{'turnKey':turnKey}); }
   Future<GitState> lockWriter(String project,String room,String? member) async =>
       GitState.fromJson(await request('POST','projects/$project/git/lock',{'roomId':room,'memberId':member}));
@@ -120,17 +171,21 @@ class RemoteBackend implements RoomBackend {
 
   @override
   Future<void> close() async {
+    if (_closed) return;
     _closed = true;
     _retry?.cancel();
-    await _ws?.close(WebSocketStatus.normalClosure);
     _http.close(force: true);
+    await _ws?.close(WebSocketStatus.normalClosure);
     await _events.close();
   }
 
   @override
   Future<HostCapabilities> capabilities() async {
     try {
-      return HostCapabilities.fromJson(await _send('GET', 'api/v1/capabilities'));
+      final caps = HostCapabilities.fromJson(await _send('GET', 'api/v1/capabilities'));
+      _partialHandoff = caps.has('members.partialHandoff');
+      _snapshotTimeline = caps.has('snapshot.timeline');
+      return caps;
     } on BackendException {
       return const HostCapabilities();
     }
@@ -159,7 +214,8 @@ class RemoteBackend implements RoomBackend {
   @override
   Future<RoomSnapshot> loadRoom(String roomId, {bool bounded = false}) async {
     final q = bounded ? 'limit=80&shape=v2' : 'limit=80';
-    return RoomSnapshot.fromJson(await _send('GET', 'api/v1/rooms/${Uri.encodeComponent(roomId)}?$q'));
+    final timeline = bounded && _snapshotTimeline ? '&include=timeline' : '';
+    return _readJson('GET', 'api/v1/rooms/${_e(roomId)}?$q$timeline', RoomSnapshot.fromJson);
   }
 
   @override
@@ -251,8 +307,8 @@ class RemoteBackend implements RoomBackend {
       if (token != null) req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       req.add(bytes);
       final res = await req.close().timeout(const Duration(seconds: 90));
-      final text = await res.transform(utf8.decoder).join();
-      if (res.statusCode >= 400) throw _error(res.statusCode, text, 'POST');
+      final text = await res.timeout(const Duration(seconds: 90)).transform(utf8.decoder).join();
+      if (res.statusCode >= 400) throw await _responseError(res, text, 'POST');
       final decoded = jsonDecode(text) as Map;
       return AttachmentMeta.fromJson(decoded.cast<String, Object?>());
     } on BackendException {
@@ -277,8 +333,9 @@ class RemoteBackend implements RoomBackend {
     int page = 0,
     int offset = 0,
     int limit = 40,
+    int? line,
   }) async {
-    final q = Uri(queryParameters: {'page': '$page', 'offset': '$offset', 'limit': '$limit'}).query;
+    final q = Uri(queryParameters: {'page': '$page', 'offset': '$offset', 'limit': '$limit', if (line != null) 'line': '$line'}).query;
     return FilePreviewData.fromJson(
       await _send('GET', 'api/v1/rooms/${_e(roomId)}/attachments/${_e(attachmentId)}/preview?$q'),
     );
@@ -433,14 +490,43 @@ class RemoteBackend implements RoomBackend {
       }));
 
   @override
-  Future<void> sendMessage(SendMessageRequest request) async {
-    final path='api/v1/rooms/${Uri.encodeComponent(request.roomId)}/messages';
+  Future<SendReceipt> sendMessage(SendMessageRequest request) async {
+    final path = 'api/v1/rooms/${_e(request.roomId)}/messages';
+    final body = request.toJson();
+    Json response;
     try {
-      await _send('POST',path,request.toJson());
-    } on BackendException catch(e) {
-      if(e.status!=null) rethrow;
-      await _send('POST',path,request.toJson());
+      response = await _send('POST', path, body);
+    } on BackendException catch (e) {
+      if (e.status != null) rethrow;
+      response = await _send('POST', path, body);
     }
+    final id = response['id'];
+    if (id is! String || id != request.clientMessageId) {
+      throw const BackendException('主机未确认这条消息的编号');
+    }
+    final message = response['message'];
+    final run = response['run'];
+    return SendReceipt(
+      id: id,
+      message: message is Map && message['id'] == id && message['roomId'] == request.roomId
+          ? _receiptPart(message, Message.fromJson)
+          : null,
+      run: run is Map && run['id'] is String && run['roomId'] == request.roomId
+          ? _receiptPart(run, RunSummary.fromJson)
+          : null,
+    );
+  }
+
+  // A valid id confirms acceptance even if an optional preview uses an unfamiliar shape.
+  static T? _receiptPart<T>(Map data, T Function(Json) decode) {
+    try {
+      return decode(data.cast<String, Object?>());
+    } on TypeError catch (e) {
+      DiagLog.record('send.receipt', e);
+    } on FormatException catch (e) {
+      DiagLog.record('send.receipt', e);
+    }
+    return null;
   }
 
   String _process(String roomId, String turnKey) =>
@@ -548,8 +634,9 @@ class RemoteBackend implements RoomBackend {
     int page = 0,
     int offset = 0,
     int limit = 40,
+    int? line,
   }) async {
-    final q = Uri(queryParameters: {'path': path, 'page': '$page', 'offset': '$offset', 'limit': '$limit'}).query;
+    final q = Uri(queryParameters: {'path': path, 'page': '$page', 'offset': '$offset', 'limit': '$limit', if (line != null) 'line': '$line'}).query;
     return FilePreviewData.fromJson(await _send('GET', 'api/v1/projects/${_e(projectId)}/files/preview?$q'));
   }
 
@@ -560,8 +647,9 @@ class RemoteBackend implements RoomBackend {
     int page = 0,
     int offset = 0,
     int limit = 40,
+    int? line,
   }) async {
-    final q = Uri(queryParameters: {'page': '$page', 'offset': '$offset', 'limit': '$limit'}).query;
+    final q = Uri(queryParameters: {'page': '$page', 'offset': '$offset', 'limit': '$limit', if (line != null) 'line': '$line'}).query;
     return FilePreviewData.fromJson(await _send('GET', 'api/v1/rooms/${_e(roomId)}/artifacts/${_e(artifactId)}/preview?$q'));
   }
 
@@ -769,8 +857,8 @@ class RemoteBackend implements RoomBackend {
       AgentSettings.fromJson(await _send('PATCH', '${_seat(roomId, memberId)}/settings', patch, {'If-Match': etag}));
 
   @override
-  Future<AgentOptions> agentOptions(Vendor vendor, String model, {bool refresh = false}) async => AgentOptions.fromJson(
-        await _send('GET', 'api/v1/host/runtimes/${vendor.name}/models/${_e(model)}/options${refresh ? '?refresh=true' : ''}'),
+  Future<AgentOptions> agentOptions(Vendor vendor, String model, {bool refresh = false, String? vendorId}) async => AgentOptions.fromJson(
+        await _send('GET', 'api/v1/host/runtimes/${_e(vendorId ?? vendor.name)}/models/${_e(model)}/options${refresh ? '?refresh=true' : ''}'),
       );
 
   // -------------------------------------------------------------------------
@@ -859,17 +947,24 @@ class RemoteBackend implements RoomBackend {
     String? handoffNote,
     CallIntent? handoffIntent,
     Json? report,
-  }) async =>
-      ManualReply.fromJson(
-        await _send('POST', '${_seat(roomId, memberId)}/manual-reply', {
+  }) async {
+    final path = '${_seat(roomId, memberId)}/manual-reply';
+    final override = handoffTo != null || handoffIntent != null || handoffNote != null;
+    if (override && handoffTo == null && !_partialHandoff) {
+      final parsed = ManualReply.fromJson(await _send('POST', path, {'turnKey': turnKey, 'body': body, 'dryRun': true}));
+      handoffTo = parsed.to;
+    }
+    return ManualReply.fromJson(
+        await _send('POST', path, {
           'turnKey': turnKey,
           'body': body,
           if (dryRun) 'dryRun': true,
           if (!deliver) 'deliver': false,
-          if (handoffTo != null) 'handoff': {'to': handoffTo, 'note': ?handoffNote, 'intent': ?handoffIntent?.name},
+          if (override) 'handoff': {'to': ?handoffTo, 'note': ?handoffNote, 'intent': ?handoffIntent?.name},
           'report': ?report,
         }),
       );
+  }
 
   @override
   Future<SteerReceipt> steerMember(
@@ -1134,7 +1229,7 @@ class RemoteBackend implements RoomBackend {
     }).query;
     final j = await _send('GET', 'api/v1/rooms/${_e(roomId)}/runs/${_e(runId)}/logs?$q');
     return RunLogsPage(
-      logs: _list(j['logs'] ?? j['items']).map(RunLogEntry.fromJson).toList(),
+      logs: _list(j['logs'] ?? j['items']).map(RunLogEntry.fromJson).toList()..sort((a, b) => a.seq.compareTo(b.seq)),
       nextBeforeSeq: (j['nextBeforeSeq'] as num?)?.toInt(),
     );
   }
@@ -1448,16 +1543,25 @@ class RemoteBackend implements RoomBackend {
   // -------------------------------------------------------------------------
 
   /// 宿主错误体为 {error, code, requestId, details}；解析失败时保留原文。
-  static BackendException _error(int status, String text, String method, {String? headerRequestId}) {
+  Future<BackendException> _responseError(HttpClientResponse res, String text, String method) async {
+    final status = res.statusCode;
+    final headerRequestId = res.headers.value('x-request-id');
+    if (status == HttpStatus.unauthorized && token != null && hasNativeBridge) {
+      try {
+        await platform.invokeMethod<void>('forgetDeviceToken', {'host': _identity});
+      } on Object catch (e) {
+        DiagLog.record('device.forgetToken', e);
+      }
+    }
     try {
       final j = jsonDecode(text);
       if (j is Map && j['error'] is String) {
         return BackendException(
           j['error'] as String,
           status: status,
-          code: j['code'] as String?,
-          requestId: (j['requestId'] as String?) ?? headerRequestId,
-          details: (j['details'] as Map?)?.cast<String, Object?>() ?? const {},
+          code: j['code'] is String ? j['code'] as String : null,
+          requestId: j['requestId'] is String ? j['requestId'] as String : headerRequestId,
+          details: j['details'] is Map ? (j['details'] as Map).cast<String, Object?>() : const {},
         );
       }
     } on FormatException {
@@ -1473,7 +1577,11 @@ class RemoteBackend implements RoomBackend {
   static List<Json> _list(Object? v) =>
       v is List ? v.whereType<Map>().map((e) => e.cast<String, Object?>()).toList() : const [];
 
-  Future<Json> _send(String method, String path, [Object? body, Map<String, String>? headers]) async {
+  Future<Json> _send(String method, String path, [Object? body, Map<String, String>? headers]) =>
+      _readJson(method, path, _asJson, body, headers);
+
+  Future<T> _readJson<T>(String method, String path, T Function(Json) parse,
+      [Object? body, Map<String, String>? headers]) async {
     final uri = base.resolve(path);
     try {
       final req = await _http.openUrl(method, uri);
@@ -1485,18 +1593,17 @@ class RemoteBackend implements RoomBackend {
         req.write(jsonEncode(body));
       }
       final res = await req.close().timeout(const Duration(seconds: 90));
-      final text = await res.transform(utf8.decoder).join();
-      if (res.statusCode == 401) {
-        if (token != null && hasNativeBridge) await platform.invokeMethod<void>('forgetDeviceToken',{'host':_identity});
-        throw BackendException(text.contains('配对码') ? text : '设备令牌失效，请重新配对',status:401);
-      }
+      final buffer = await res.timeout(const Duration(seconds: 90))
+          .fold<BytesBuilder>(BytesBuilder(copy: false), (acc, chunk) => acc..add(chunk));
+      final bytes = buffer.takeBytes();
       if (res.statusCode >= 400) {
-        throw _error(res.statusCode, text, method, headerRequestId: res.headers.value('x-request-id'));
+        throw await _responseError(res, utf8.decode(bytes, allowMalformed: true), method);
       }
-      if (text.isEmpty) return const {};
-      if (res.headers.contentType?.mimeType == 'text/markdown') return {'text':text};
-      final decoded = jsonDecode(text);
-      return decoded is Map ? decoded.cast<String, Object?>() : {'data': decoded};
+      if (bytes.isEmpty) return parse(const {});
+      if (res.headers.contentType?.mimeType == 'text/markdown') return parse({'text': utf8.decode(bytes)});
+      if (bytes.length >= _backgroundJsonBytes) return await _parseLargePayload(bytes, parse);
+      final value = _parsePayload<T>(bytes, parse);
+      return value;
     } on BackendException {
       rethrow;
     } on TimeoutException {
@@ -1518,14 +1625,11 @@ class RemoteBackend implements RoomBackend {
       final req = await _http.openUrl(method, uri);
       if (token != null) req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       final res = await req.close().timeout(const Duration(seconds: 90));
-      final chunks = await res.fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk));
-      final data = Uint8List.fromList(chunks);
-      if (res.statusCode == 401) {
-        if (token != null && hasNativeBridge) await platform.invokeMethod<void>('forgetDeviceToken', {'host': _identity});
-        throw const BackendException('设备令牌失效，请重新配对', status: 401);
-      }
+      final chunks = await res.timeout(const Duration(seconds: 90))
+          .fold<BytesBuilder>(BytesBuilder(copy: false), (acc, chunk) => acc..add(chunk));
+      final data = chunks.takeBytes();
       if (res.statusCode >= 400) {
-        throw _error(res.statusCode, utf8.decode(data, allowMalformed: true), method);
+        throw await _responseError(res, utf8.decode(data, allowMalformed: true), method);
       }
       String? filename;
       final cd = res.headers.value('content-disposition');
@@ -1565,21 +1669,22 @@ class RemoteBackend implements RoomBackend {
       ws.pingInterval = const Duration(seconds: 20);
       _ws = ws;
       _attempt = 0;
-      ws.listen(
-        (data) {
-          if (data is! String) return;
-          final frame = jsonDecode(data);
-          if (frame is! Map) return;
-          final json = frame.cast<String, Object?>();
-          final seq = (json['seq'] as num?)?.toInt() ?? _cursor;
-          if (json['type'] == 'resync') {
+      // asyncMap preserves wire order while a large terminal message is decoded.
+      ws.asyncMap(_readFrame).listen(
+        (frame) {
+          if (frame == null || _rebasing || _closed || _ws != ws) return;
+          if (frame.resync) {
+            if (frame.error case final error?) DiagLog.record('ws.frame', error);
             unawaited(_rebase(ws));
             return;
           }
+          final seq = frame.seq ?? _cursor;
           if (seq <= _cursor) return;
-          _cursor=seq;
-          final e = BackendEvent.fromJson(json);
-          if (e != null && !_events.isClosed) { BackendEvent.sequences[e] = seq; _events.add(e); }
+          _cursor = seq;
+          if (frame.event case final event?) {
+            BackendEvent.sequences[event] = seq;
+            _events.add(event);
+          }
         },
         onDone: _scheduleReconnect,
         onError: (Object _) => _scheduleReconnect(),
@@ -1598,7 +1703,7 @@ class RemoteBackend implements RoomBackend {
       if (_closed) return;
       _cursor=(state['cursor'] as num).toInt();
       _events.add(HostReset(state));
-    } on BackendException { /* Retry from the last applied cursor. */ }
+    } on Object catch (e) { DiagLog.record('ws.resync', e); }
     finally { await ws.close(); _rebasing=false; _scheduleReconnect(); }
   }
 

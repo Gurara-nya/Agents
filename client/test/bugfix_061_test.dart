@@ -44,9 +44,10 @@ class _TestBackend extends MockBackend {
     int page = 0,
     int offset = 0,
     int limit = 40,
+    int? line,
   }) async =>
       customPreview ??
-      await super.previewProjectFile(projectId, path, page: page, offset: offset, limit: limit);
+      await super.previewProjectFile(projectId, path, page: page, offset: offset, limit: limit, line: line);
 
   @override
   Future<ProcessPanel> processPanel(String roomId, String turnKey) async =>

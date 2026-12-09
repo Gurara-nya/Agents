@@ -69,7 +69,8 @@ def main():
             ROOT / "client",
             client,
             ignore=shutil.ignore_patterns(
-                "build", ".dart_tool", ".idea", "ephemeral", ".plugin_symlinks", "linux"
+                "build", ".dart_tool", ".idea", "ephemeral", ".plugin_symlinks", "linux", "android",
+                ".widget_preview", "hs_err_pid*.log",
             ),
         )
         subprocess.run([flutter, "pub", "get"], cwd=client, env=env, check=True)

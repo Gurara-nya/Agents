@@ -4,13 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/motion.dart';
 import '../../core/system_bridge.dart';
 import '../../core/theme.dart';
 import '../../core/version.dart';
 import '../../state/app_controller.dart';
 import '../../state/settings.dart';
 import '../widgets/common.dart';
+import '../widgets/page_reveal.dart';
 import '../widgets/segmented_pill.dart';
 import 'autocomplete_settings_pane.dart';
 import 'host_ops_panes.dart';
@@ -108,10 +108,8 @@ class _SettingsBodyState extends State<_SettingsBody> {
         const SizedBox(height: 10),
         Divider(height: 1, color: c.divider),
         Flexible(
-          child: AnimatedSwitcher(
-            duration: Motion.medium,
-            switchInCurve: Motion.emphasizedDecel,
-            switchOutCurve: Curves.easeIn,
+          child: PageReveal(
+            scene: activeTab,
             child: KeyedSubtree(
               key: ValueKey(activeTab),
               child: switch (activeTab) {

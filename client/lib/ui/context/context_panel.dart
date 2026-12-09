@@ -10,6 +10,7 @@ import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../sheets/file_preview_sheet.dart';
 import '../widgets/common.dart';
+import '../widgets/page_reveal.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/question_card.dart';
 import '../widgets/segmented_pill.dart';
@@ -126,17 +127,8 @@ class ContextPanel extends StatelessWidget {
         Expanded(
           child: ValueListenableBuilder<ContextTab>(
             valueListenable: app.contextTab,
-            builder: (context, tab, _) => AnimatedSwitcher(
-              duration: Motion.medium,
-              switchInCurve: Motion.emphasizedDecel,
-              switchOutCurve: Curves.easeIn,
-              transitionBuilder: (child, a) => FadeTransition(
-                opacity: a,
-                child: SlideTransition(
-                  position: Tween(begin: const Offset(0.04, 0), end: Offset.zero).animate(a),
-                  child: child,
-                ),
-              ),
+            builder: (context, tab, _) => PageReveal(
+              scene: (room.roomId, tab),
               child: KeyedSubtree(
                 key: ValueKey((room.roomId, tab)),
                 child: switch (tab) {

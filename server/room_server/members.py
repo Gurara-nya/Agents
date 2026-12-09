@@ -75,6 +75,14 @@ class MemberDirectory:
         return {**{k:v for k,v in profile.items() if k!="instructions"},
                 "defaultModel":profile["model"],"profileEtag":profile["etag"],"status":"idle","queued":0}
 
+    def roster(self, room):
+        return [self.profile(mid) for mid in self.s.db.get_room(room).member_ids]
+
+    def names(self, room):
+        from .member_names import MemberNames
+
+        return MemberNames(self.roster(room))
+
     @staticmethod
     def _fields(data, creating):
         allowed = {"name", "model", "description", "instructions", "color", "aliases"} | (
@@ -152,7 +160,7 @@ class MemberDirectory:
             raise ApiError(400, "invalid_member_id", "成员 ID 应为小写字母开头的稳定标识")
         if data.get("vendor") == "manual":
             fields["model"] = "manual"  # 人工席位没有模型。
-        if not (data.get("vendor") in ("openai","google","manual") or isinstance(data.get("vendor"),str) and data["vendor"].startswith("acp:") and self.s.obj("acpProfile","",data["vendor"][4:],{}).get("enabled")) or not all(k in fields for k in ("name", "model")):
+        if not (data.get("vendor") in ("openai","google","deepseek","manual") or isinstance(data.get("vendor"),str) and data["vendor"].startswith("acp:") and self.s.obj("acpProfile","",data["vendor"][4:],{}).get("enabled")) or not all(k in fields for k in ("name", "model")):
             raise ApiError(400, "invalid_profile", "请指定名称、运行时和模型")
         if self.s.sql.execute("SELECT 1 FROM member_profiles WHERE id=?", (mid,)).fetchone():
             raise ApiError(409, "member_exists", "该成员 ID 已存在")

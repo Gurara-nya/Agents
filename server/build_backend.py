@@ -20,7 +20,7 @@ from packaging.requirements import Requirement
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 VERSION = tomllib.loads((HERE / "pyproject.toml").read_text(encoding="utf8"))["project"]["version"]
-DOCS = ("AGENT_PAGE.md", "ORCHESTRATOR_HANDOFF.md", "RELIABILITY.md", "COLLABORATION.md", "IMPROVEMENT_VALIDATION.md", "FLOW_AND_PROCESS.md", "AUTOCOMPLETE.md", "TIMELINE_API.md", "DESKTOP_AND_AGENTS.md", "MEMBERS_AND_PROCESS.md", "FRONTEND_HANDOFF.md", "openapi.json", "agents-client.mjs", "smoke.py")
+DOCS = ("DEEPSEEK_HARNESS.md", "MEMBER_CALLS.md", "MANUAL_SEAT.md", "AGENT_PAGE.md", "ORCHESTRATOR_HANDOFF.md", "RELIABILITY.md", "COLLABORATION.md", "IMPROVEMENT_VALIDATION.md", "FLOW_AND_PROCESS.md", "AUTOCOMPLETE.md", "TIMELINE_API.md", "DESKTOP_AND_AGENTS.md", "MEMBERS_AND_PROCESS.md", "FRONTEND_HANDOFF.md", "openapi.json", "agents-client.mjs", "smoke.py")
 
 
 def host_command(work):
@@ -33,6 +33,12 @@ def host_command(work):
         "--windowed",
         "--name",
         "AgentsHost",
+        "--icon",
+        str(ROOT / "client/windows/runner/resources/app_icon.ico"),
+        "--add-data",
+        f"{HERE / 'room_server/agents.png'}:room_server",
+        "--add-data",
+        f"{HERE / 'room_server/dsh_seat_policy.cjs'}:room_server",
         "--paths",
         str(HERE),
         "--paths",

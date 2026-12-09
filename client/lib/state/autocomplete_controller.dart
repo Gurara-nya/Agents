@@ -401,7 +401,6 @@ class AutocompleteController extends ChangeNotifier {
   }
 
   void reportMessageSent(String roomId) {
-    clearSuggestion();
     _reportEvent('send', chars: 0, roomId: roomId);
   }
 

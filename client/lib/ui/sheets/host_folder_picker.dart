@@ -11,6 +11,7 @@ import '../../data/models.dart';
 import '../../data/remote_backend.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 import 'sheet.dart';
 
 /// 选主机上的目录（项目目录、新项目的父目录、工作目录）。
@@ -200,7 +201,7 @@ class _HostFolderPickerState extends State<HostFolderPicker> {
     final c = context.colors;
     if (l == null) {
       if (_error != null) return _ErrorView(message: _error!, onRetry: () => _open(null));
-      return const Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)));
+      return const FlowLoading('正在读取主机目录');
     }
     final rows = <Widget>[
       if (_error != null)

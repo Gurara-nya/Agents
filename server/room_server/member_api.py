@@ -253,9 +253,11 @@ class MemberApi:
             )
         if len(parts) in (4, 5) and parts[:2] == ["host", "runtimes"] and parts[3] == "models":
             vendor = parts[2]
-            if vendor not in ("openai", "google", "manual"):
+            if vendor not in ("openai", "google", "deepseek", "manual"):
                 raise ApiError(400, "invalid_profile", "未知运行时")
             if len(parts) == 4 and method == "GET":
+                if vendor == "deepseek":
+                    await self.f.deepseek_catalog()
                 return web.json_response(self.f.model_catalog(vendor))
             if parts[4:] == ["refresh"] and method == "POST":
                 return web.json_response(await self.f.refresh_catalog(vendor))

@@ -41,14 +41,14 @@ class DesktopApi:
     async def dispatch(self, req, parts, body):
         method = req.method
         if (
-            len(parts) == 6
+            len(parts) >= 6
             and parts[:2] == ["host", "runtimes"]
             and parts[3] == "models"
-            and parts[5] == "options"
+            and parts[-1] == "options"
             and method == "GET"
         ):
             return web.json_response(
-                await self.f.settings.options(parts[2], parts[4], req.query.get("refresh") == "true")
+                await self.f.settings.options(parts[2], "/".join(parts[4:-1]), req.query.get("refresh") == "true")
             )
         if len(parts) >= 3 and parts[0] == "projects" and parts[2] == "native-projects":
             project = self.h.db.get_project(parts[1])

@@ -6,6 +6,8 @@ import 'package:agents_client/ui/shell/workspace_shell.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'workspace_test_support.dart';
+
 /// 聊天时间线：按轮次组织、成员筛选、轮次折叠，以及成员回合的「工作过程」卡片。
 void main() {
   Future<void> pumpFor(WidgetTester tester, Duration d) async {
@@ -30,7 +32,7 @@ void main() {
     await tester.pumpWidget(const AgentsApp());
     await pumpFor(tester, const Duration(milliseconds: 600));
     await tester.tap(find.text('进入演示模式'));
-    await pumpFor(tester, const Duration(seconds: 3));
+    await waitForWorkspace(tester);
     expect(find.byType(WorkspaceShell), findsOneWidget);
     await tester.tap(find.byTooltip('稍后处理'));
     await pumpFor(tester, const Duration(milliseconds: 600));

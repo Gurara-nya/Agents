@@ -20,6 +20,7 @@ class _MockRoster {
     Vendor.openai: ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.2-codex', 'gpt-6-luna'],
     Vendor.google: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-pro', 'gemini-4-flash'],
     Vendor.manual: ['manual'],
+    Vendor.deepseek: ['deepseek-v4-flash'],
   };
 
   static const _modelNames = {
@@ -382,7 +383,7 @@ class _MockRoster {
   }
 
   ModelCatalog catalog(Vendor v, bool refresh) {
-    if (refresh) _refreshed.add(v);
+    if (refresh || v == Vendor.deepseek) _refreshed.add(v);
     final configured = {for (final p in profiles.values) if (p.vendor == v) p.model};
     final list = _refreshed.contains(v) ? {...configured, ...?_catalog[v]}.toList() : configured.toList();
     return ModelCatalog(
@@ -593,6 +594,10 @@ class _MockRoster {
     if (!known.contains(model)) {
       throw const BackendException('模型不在运行时目录中', status: 400, code: 'unsupported_model');
     }
+    if (v == Vendor.deepseek) {
+      return AgentOptions(vendor: v, model: model, modelName: model, reasoningEfforts: const ['off', 'low', 'high', 'max'],
+          defaultReasoningEffort: 'high');
+    }
     final base = v == Vendor.openai
         ? AgentOptions(
             vendor: v,
@@ -679,6 +684,7 @@ class _MockRoster {
       'isolation': requested['isolation'] ?? 'shared',
       if (vendor == Vendor.openai) 'approvalPolicy': canWrite ? (requested['approvalPolicy'] ?? 'untrusted') : 'never',
       if (vendor == Vendor.openai) 'approvalsReviewer': requested['approvalsReviewer'] ?? 'user',
+      if (vendor == Vendor.deepseek) 'dshApprovalPolicy': access == 'workspace-write' ? requested['dshApprovalPolicy'] ?? 'ask' : 'never',
       if (vendor == Vendor.google) ...{
         'agyMode': effectiveAgyMode,
         'agyTurbo': effectiveTurbo,
@@ -750,7 +756,8 @@ class _MockRoster {
               'model': effectiveModel,
               'reasoningEffort': requested['reasoningEffort'] ?? 'medium',
               'accessMode': access,
-              'approvalPolicy': effectiveMap['approvalPolicy'],
+              if (vendor == Vendor.openai) 'approvalPolicy': effectiveMap['approvalPolicy'],
+              if (vendor == Vendor.deepseek) 'dshApprovalPolicy': effectiveMap['dshApprovalPolicy'],
             },
       modelInfo: SeatModelInfo(
         value: effectiveModel,
@@ -782,15 +789,18 @@ class _MockRoster {
       'accessMode',
       'planGate',
       'isolation',
-      ...(cur.vendor == Vendor.openai
-          ? const {'approvalPolicy', 'approvalsReviewer'}
-          : const {'agyMode', 'agyTurbo', 'agentName'}),
+      ...switch (cur.vendor) {
+        Vendor.openai => const {'approvalPolicy', 'approvalsReviewer'},
+        Vendor.google => const {'agyMode', 'agyTurbo', 'agentName'},
+        Vendor.deepseek => const {'dshApprovalPolicy'},
+        Vendor.manual => const <String>{},
+      },
     };
     if (patch.isEmpty || patch.keys.any((k) => !allowed.contains(k))) {
       throw const BackendException('设置字段不适用于此运行时', status: 400, code: 'unsupported_setting');
     }
     if (patch.containsKey('permissionPreset') &&
-        patch.keys.any((k) => const {'accessMode', 'approvalPolicy', 'agyMode', 'agyTurbo'}.contains(k))) {
+        patch.keys.any((k) => const {'accessMode', 'approvalPolicy', 'agyMode', 'agyTurbo', 'dshApprovalPolicy'}.contains(k))) {
       throw const BackendException('permissionPreset 不可与旧原生权限字段混用', status: 400, code: 'unsupported_setting');
     }
 
@@ -848,6 +858,7 @@ class _MockRoster {
       ('approvalPolicy', opt.approvalPolicies),
       ('approvalsReviewer', opt.approvalsReviewers),
       ('agyMode', opt.agyModes),
+      ('dshApprovalPolicy', const ['ask', 'never']),
     ]) {
       final v = nextRaw[field];
       if (v != null && !choices.contains(v)) {

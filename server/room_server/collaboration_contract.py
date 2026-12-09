@@ -8,7 +8,7 @@ REPORT_STATUSES = ("done", "blocked", "failed", "progress")
 PLAN = enum("off", "onWrite", "always")
 ISOLATION = enum("shared", "worktree")
 PURPOSE = enum("normal", "decision_needed", "blocker", "handoff_to_user")
-VENDOR = {"type": "string", "pattern": "^(openai|google|manual|acp:[a-z][a-z0-9_-]{0,47})$"}
+VENDOR = {"type": "string", "pattern": "^(openai|google|deepseek|manual|acp:[a-z][a-z0-9_-]{0,47})$"}
 MATCH = param("If-Match", where="header", required=True)
 IDS = arr(S)
 COMMENT = obj(
@@ -537,7 +537,6 @@ def routes(add, paths, schemas):
             dryRun=B,
             deliver=B,
             handoff=obj(
-                "to",
                 to=IDS,
                 note=S,
                 intent={**enum("talk", "challenge", "ask"), "description": "交流 / 质疑 / 求助；不填时沿用回复里交付块写的方式"},

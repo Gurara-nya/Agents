@@ -282,7 +282,7 @@ class RoomHttpServer(TableRoutes):
                         "appId": "agents-host",
                         "name": socket.gethostname(),
                         "version": HOST_VERSION,
-                        "runtimes": ["Codex App Server", "Agy ACP"],
+                        "runtimes": ["Codex App Server", "Agy ACP", "DeepSeek Harness ACP"],
                     }
                 )
             if len(parts) == 2 and parts[0] == "views":
@@ -380,12 +380,10 @@ class RoomHttpServer(TableRoutes):
             return self.error(req, 502, "runtime_error", str(e) or type(e).__name__)
 
     def projects(self, device):
-        result = []
-        for p in self.db.list_projects():
-            data = p.to_json()
-            data["rooms"] = [self.s.room(r.id, device) for r in self.db.list_rooms(p.id)]
-            result.append(data)
-        return result
+        projects = {p.id: {**p.to_json(), "rooms": []} for p in self.db.list_projects()}
+        for room in self.s.room_summaries(self.db.list_rooms(), device):
+            projects[room["projectId"]]["rooms"].append(room)
+        return list(projects.values())
 
     def members(self, room=None, include_archived=False):
         if room is not None:
@@ -408,6 +406,9 @@ class RoomHttpServer(TableRoutes):
         shape = query.get("shape", "v1")
         if shape not in ("v1", "v2"):
             raise ApiError(400, "invalid_parameter", "快照格式无效")
+        include = query.get("include")
+        if include is not None and (include != "timeline" or shape != "v2"):
+            raise ApiError(400, "invalid_parameter", "时间线附加内容需要 shape=v2 和 include=timeline")
         extras = (
             bounded_extras(self.s, room)
             if shape == "v2"
@@ -420,6 +421,11 @@ class RoomHttpServer(TableRoutes):
         if shape == "v2":
             page = self.orchestrator.e.page(room, "active", 10)
             extras.update(activeRuns=page["runs"], runsNextBefore=page["nextBefore"])
+            if include == "timeline":
+                extras["timeline"] = {
+                    "view": self.s.timeline.view(room, device),
+                    "rounds": self.s.timeline.rounds(room, {"limit": 30}),
+                }
         return dict(
             room=self.s.room(room, device),
             cursor=self.s.cursor(),
@@ -430,7 +436,10 @@ class RoomHttpServer(TableRoutes):
             scribe=self.q.scribe_info(room),
             board=self.board.get_board(room).to_json(),
             task=self.s.obj("task", room, "current"),
-            questions=[i for i in self.s.objects("question", room) if i["state"] == "pending"],
+            questions=[json.loads(row[0]) for row in self.s.sql.execute(
+                """SELECT payload FROM host_objects WHERE kind='question' AND room=?
+                   AND json_extract(payload,'$.state')='pending' ORDER BY rowid""", (room,)
+            )],
             **extras,
         )
 
@@ -441,10 +450,11 @@ class RoomHttpServer(TableRoutes):
                 "projects": self.projects(device),
                 "members": self.members(),
                 "approvals": [
-                    a
-                    for r in self.db.list_rooms()
-                    for a in self.s.objects("approval", r.id)
-                    if not a.get("resolvedOptionId")
+                    json.loads(row[0]) for row in self.s.sql.execute(
+                        """SELECT a.payload FROM approvals a JOIN rooms r ON r.id=a.room
+                           WHERE a.resolved IS NULL OR a.resolved=''
+                           ORDER BY r.created_at, r.rowid, a.rowid"""
+                    )
                 ],
             }
         if path == ["members"] and method == "GET":
@@ -622,7 +632,8 @@ class RoomHttpServer(TableRoutes):
             if sub == ["search"] and method == "GET":
                 return await self.search.query(room, query)
             if sub == ["messages"] and method == "POST":
-                return web.json_response({"id": self.q.send(room, body)}, status=202)
+                mid = self.q.send(room, body)
+                return web.json_response({"id": mid, "message": self.s.message(room, mid)}, status=202)
             if sub == ["relay"] and method == "POST":
                 self.q.control(room, body.get("command"), body.get("taskId"))
                 return web.Response(status=204)

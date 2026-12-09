@@ -7,12 +7,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/file_links.dart';
 import '../../core/motion.dart';
+import '../../core/platform.dart';
 import '../../core/theme.dart';
+import '../../data/backend.dart';
 import '../../data/models.dart';
 import '../../data/remote_backend.dart';
 import '../../state/app_controller.dart';
 import '../context/diff_view.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 import '../widgets/markdown_text.dart';
 import 'sheet.dart';
 
@@ -24,6 +27,8 @@ class PreviewTarget {
     required String this.path,
     String? title,
     this.localPath,
+    this.line,
+    this.initialPage = 0,
   })  : roomId = null,
         artifactId = null,
         attachmentId = null,
@@ -35,6 +40,8 @@ class PreviewTarget {
     required this.title,
     this.path,
     this.localPath,
+    this.line,
+    this.initialPage = 0,
   })  : projectId = null,
         attachmentId = null;
 
@@ -42,6 +49,8 @@ class PreviewTarget {
     required String this.roomId,
     required String this.attachmentId,
     required this.title,
+    this.line,
+    this.initialPage = 0,
   })  : projectId = null,
         artifactId = null,
         path = title,
@@ -50,6 +59,8 @@ class PreviewTarget {
   const PreviewTarget.localFile({
     required String this.localPath,
     String? title,
+    this.line,
+    this.initialPage = 0,
   })  : projectId = null,
         roomId = null,
         artifactId = null,
@@ -57,11 +68,16 @@ class PreviewTarget {
         path = localPath,
         title = title ?? localPath;
 
-  static PreviewTarget? fromResolved(ResolvedFileRef r) {
+  static PreviewTarget? fromResolved(ResolvedFileRef r, {int? line, int initialPage = 0}) {
+    if (r.hasAttachment) {
+      return PreviewTarget.attachment(roomId: r.roomId!, attachmentId: r.attachmentId!, title: r.label, line: line, initialPage: initialPage);
+    }
     if (r.hasProjectFile) {
       return PreviewTarget.projectFile(
         projectId: r.projectId!,
         path: r.relativePath!,
+        line: line,
+        initialPage: initialPage,
         title: r.label,
         localPath: r.localAbsolutePath,
       );
@@ -70,13 +86,15 @@ class PreviewTarget {
       return PreviewTarget.artifact(
         roomId: r.roomId!,
         artifactId: r.artifactId!,
+        line: line,
+        initialPage: initialPage,
         title: r.label,
         path: r.displayPath,
         localPath: r.localAbsolutePath,
       );
     }
     if (r.hasLocalPath) {
-      return PreviewTarget.localFile(localPath: r.localAbsolutePath!, title: r.label);
+      return PreviewTarget.localFile(localPath: r.localAbsolutePath!, title: r.label, line: line);
     }
     return null;
   }
@@ -88,18 +106,27 @@ class PreviewTarget {
   final String? path;
   final String? localPath;
   final String title;
+  final int? line;
+  final int initialPage;
 
   bool get isArtifact => artifactId != null;
   bool get isAttachment => attachmentId != null;
   bool get isProjectFile => projectId != null && path != null && !isArtifact && !isAttachment;
   bool get isLocalOnly => !isArtifact && !isAttachment && !isProjectFile && localPath != null;
+  bool readableOn(AppController app) => !isLocalOnly || (!isPhone && app.isLocalHost);
 }
 
-Future<void> showFilePreviewSheet(BuildContext context, PreviewTarget target) => showAdaptiveSheet<void>(
-      context,
-      maxWidth: 960,
-      builder: (_) => FilePreviewSheet(target: target),
-    );
+Future<void> showFilePreviewSheet(BuildContext context, PreviewTarget target, {PreviewTarget? fallback}) {
+  if (MediaQuery.sizeOf(context).width < 720) {
+    return Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (ctx) => Scaffold(
+        backgroundColor: ctx.colors.paneSolid,
+        body: SafeArea(child: FilePreviewSheet(target: target, fallback: fallback)),
+      ),
+    ));
+  }
+  return showAdaptiveSheet<void>(context, maxWidth: 960, builder: (_) => FilePreviewSheet(target: target, fallback: fallback));
+}
 
 /// 在发送给 `/projects/{pid}/files/...` 前兜底归一化路径，确保永远不会传入 Windows 绝对路径或反斜杠。
 PreviewTarget _normalizeTarget(AppController app, PreviewTarget target) {
@@ -111,6 +138,8 @@ PreviewTarget _normalizeTarget(AppController app, PreviewTarget target) {
     return PreviewTarget.projectFile(
       projectId: target.projectId!,
       path: rel,
+      line: target.line,
+      initialPage: target.initialPage,
       title: target.title,
       localPath: target.localPath,
     );
@@ -121,7 +150,7 @@ PreviewTarget _normalizeTarget(AppController app, PreviewTarget target) {
     label: target.title,
     preferredProjectId: target.projectId,
   );
-  return PreviewTarget.fromResolved(resolved) ?? target;
+  return PreviewTarget.fromResolved(resolved, line: target.line, initialPage: target.initialPage) ?? target;
 }
 
 String? _deriveLocalAbsPath(AppController app, PreviewTarget target) {
@@ -147,7 +176,7 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
     final Uint8List bytes;
     final String filename;
     if (target.isLocalOnly) {
-      if (!app.isLocalHost) {
+      if (!app.isLocalHost || isPhone) {
         messenger?.showSnackBar(const SnackBar(content: Text('此路径不在已登记项目内，远程连接无法直接读取')));
         return;
       }
@@ -300,7 +329,7 @@ Future<void> showFileContextMenu(
             ],
           ),
         ),
-      if (effectiveTarget != null)
+      if (effectiveTarget?.readableOn(app) == true)
         const PopupMenuItem<String>(
           value: 'download',
           height: 36,
@@ -372,16 +401,19 @@ Future<void> showFileContextMenu(
 
 /// 常见文件预览弹层：支持代码/文本/Diff、Markdown 渲染切换、图片/PDF 栅格预览、表格/Excel/Word/PPT/ZIP，以及下载与本机定位。
 class FilePreviewSheet extends StatefulWidget {
-  const FilePreviewSheet({super.key, required this.target});
+  const FilePreviewSheet({super.key, required this.target, this.fallback});
   final PreviewTarget target;
+  final PreviewTarget? fallback;
 
   @override
   State<FilePreviewSheet> createState() => _FilePreviewSheetState();
 }
 
 class _FilePreviewSheetState extends State<FilePreviewSheet> {
+  late PreviewTarget _target = widget.target;
   FilePreviewData? _data;
   Uint8List? _raster;
+  final _rasterCache = <(String, int, int), Uint8List>{};
   bool _loading = true;
   bool _loadingMore = false;
   bool _loadingRaster = false;
@@ -391,43 +423,59 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
   int _loadSeq = 0;
   int _rasterSeq = 0;
   String? _error;
+  String? _moreError;
+  String? _rasterError;
+  int? _citationLine;
+  bool _downloading = false;
+  bool _openingMedia = false;
 
   @override
   void initState() {
     super.initState();
+    _page = _target.initialPage;
+    _citationLine = _target.line;
+    _rawMarkdown = _citationLine != null;
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   Future<void> _load({int? page, int offset = 0, bool append = false}) async {
-    if (!mounted) return;
+    if (!mounted || (append && (_loadingMore || _data?.nextOffset != offset))) return;
     final app = AppScope.read(context);
     final p = page ?? _page;
     final seq = append ? _loadSeq : ++_loadSeq;
     if (!append) _rasterSeq++;
     setState(() {
+      _moreError = null;
       if (append) {
         _loadingMore = true;
       } else {
         _loading = true;
+        _loadingMore = false;
         _error = null;
+        _rasterError = null;
         _raster = null;
         _loadingRaster = false;
       }
       _page = p;
     });
     try {
-      final t = _normalizeTarget(app, widget.target);
+      final t = _normalizeTarget(app, _target);
       if (t.isLocalOnly) {
         await _loadLocalFile(app, t, seq);
         return;
       }
+      final line = append ? null : _citationLine;
       final res = t.isAttachment
-          ? await app.backend.previewAttachment(t.roomId!, t.attachmentId!, page: p, offset: offset, limit: 80)
+          ? await app.backend.previewAttachment(t.roomId!, t.attachmentId!, page: p, offset: offset, limit: 80, line: line)
           : t.isArtifact
-              ? await app.backend.previewArtifact(t.roomId!, t.artifactId!, page: p, offset: offset, limit: 80)
-              : await app.backend.previewProjectFile(t.projectId!, t.path!, page: p, offset: offset, limit: 80);
+              ? await app.backend.previewArtifact(t.roomId!, t.artifactId!, page: p, offset: offset, limit: 80, line: line)
+              : await app.backend.previewProjectFile(t.projectId!, t.path!, page: p, offset: offset, limit: 80, line: line);
       if (!mounted || seq != _loadSeq) return;
       if (append && _data != null) {
+        if (_data!.etag.isNotEmpty && res.etag != _data!.etag) {
+          await _load();
+          return;
+        }
         setState(() {
           _data = FilePreviewData(
             name: res.name,
@@ -438,7 +486,8 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
             text: (_data!.text ?? '') + (res.text ?? ''),
             encoding: res.encoding ?? _data!.encoding,
             language: res.language ?? _data!.language,
-            offset: 0,
+            offset: _data!.offset,
+            startLine: _data!.startLine,
             nextOffset: res.nextOffset,
             total: res.total ?? _data!.total,
             truncated: res.truncated,
@@ -469,8 +518,17 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       }
     } on Object catch (e) {
       if (!mounted || seq != _loadSeq) return;
+      if (!append && e is BackendException && e.status == 404 && widget.fallback != null && _target != widget.fallback) {
+        _target = widget.fallback!;
+        await _load(page: p);
+        return;
+      }
       setState(() {
-        _error = '$e';
+        if (append) {
+          _moreError = '$e';
+        } else {
+          _error = '$e';
+        }
         _loading = false;
         _loadingMore = false;
       });
@@ -479,9 +537,9 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
 
   /// 本机直连且文件不在已登记项目内时，直接读取本机磁盘预览（文本/Markdown/源码/图片，其余提供定位与另存为）。
   Future<void> _loadLocalFile(AppController app, PreviewTarget t, int seq) async {
-    if (!app.isLocalHost) {
+    if (!app.isLocalHost || isPhone) {
       setState(() {
-        _error = '此文件不在已登记项目目录内，远程连接无法直接读取。';
+        _error = '这个路径位于主机已登记项目之外。可以把文件作为圆桌附件发送，或在主机上登记它所在的项目。';
         _loading = false;
       });
       return;
@@ -535,29 +593,66 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
     });
   }
 
-  Future<void> _loadRaster(int page) async {
+  Future<void> _loadRaster(int page, {bool refresh = false}) async {
     if (!mounted) return;
     final app = AppScope.read(context);
     final rSeq = ++_rasterSeq;
-    setState(() => _loadingRaster = true);
+    final edge = (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round().clamp(640, 1600);
+    final key = (_data?.etag ?? '', page, edge);
+    final cached = _rasterCache.remove(key);
+    if (cached != null && !refresh) {
+      _rasterCache[key] = cached;
+      setState(() { _raster = cached; _loadingRaster = false; _rasterError = null; });
+      return;
+    }
+    setState(() { _loadingRaster = true; _rasterError = null; });
     try {
-      final t = _normalizeTarget(app, widget.target);
+      final t = _normalizeTarget(app, _target);
       if (t.isLocalOnly) {
         if (mounted && rSeq == _rasterSeq) setState(() => _loadingRaster = false);
         return;
       }
       final bytes = t.isAttachment
-          ? await app.backend.renderAttachment(t.roomId!, t.attachmentId!, page: page, edge: 1200)
+          ? await app.backend.renderAttachment(t.roomId!, t.attachmentId!, page: page, edge: edge)
           : t.isArtifact
-              ? await app.backend.renderArtifact(t.roomId!, t.artifactId!, page: page, edge: 1200)
-              : await app.backend.renderProjectFile(t.projectId!, t.path!, page: page, edge: 1200);
+              ? await app.backend.renderArtifact(t.roomId!, t.artifactId!, page: page, edge: edge)
+              : await app.backend.renderProjectFile(t.projectId!, t.path!, page: page, edge: edge);
       if (!mounted || rSeq != _rasterSeq) return;
+      if (key.$1.isNotEmpty) {
+        _rasterCache[key] = bytes;
+        if (_rasterCache.length > 3) _rasterCache.remove(_rasterCache.keys.first);
+      }
       setState(() {
         _raster = bytes;
         _loadingRaster = false;
       });
-    } on Object {
-      if (mounted && rSeq == _rasterSeq) setState(() => _loadingRaster = false);
+    } on Object catch (e) {
+      if (mounted && rSeq == _rasterSeq) setState(() { _loadingRaster = false; _rasterError = '$e'; });
+    }
+  }
+
+  Future<void> _download() async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    try {
+      await downloadPreviewTarget(context, _target);
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  Future<void> _openMedia(RemoteBackend host, String link) async {
+    if (_openingMedia) return;
+    setState(() => _openingMedia = true);
+    try {
+      final uri = await host.mediaViewUrl(link);
+      if (!mounted || AppScope.read(context).remote != host) return;
+      final opened = await RemoteBackend.platform.invokeMethod<bool>('openUrl', {'url': uri.toString()});
+      if (opened != true) throw const FormatException('手机上没有可用的播放器或浏览器');
+    } on Object catch (e) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('播放失败：$e')));
+    } finally {
+      if (mounted) setState(() => _openingMedia = false);
     }
   }
 
@@ -589,93 +684,74 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
     final app = AppScope.of(context);
     final c = context.colors;
     final d = _data;
-    final visual = fileVisualOf(d?.name.isNotEmpty == true ? d!.name : (widget.target.path ?? widget.target.title));
-    final height = MediaQuery.sizeOf(context).height * 0.84 - 24;
+    final visual = fileVisualOf(d?.name.isNotEmpty == true ? d!.name : (_target.path ?? _target.title));
+    final compact = MediaQuery.sizeOf(context).width < 720;
+    final actions = <({String label, IconData icon, VoidCallback? run})>[
+      if (d?.kind == 'markdown')
+        (label: _rawMarkdown ? '渲染视图' : '源码', icon: Icons.code_rounded,
+          run: () => setState(() => _rawMarkdown = !_rawMarkdown)),
+      if (d?.kind == 'pdf')
+        (label: _pdfTextMode ? '页面预览' : '提取文本', icon: _pdfTextMode ? Icons.image_outlined : Icons.notes_rounded,
+          run: () {
+            setState(() => _pdfTextMode = !_pdfTextMode);
+            if (!_pdfTextMode && _raster == null) unawaited(_loadRaster(_page));
+          }),
+      if (d?.text?.isNotEmpty == true)
+        (label: '复制', icon: Icons.content_copy_rounded, run: () {
+          Clipboard.setData(ClipboardData(text: d!.text!));
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('已复制预览内容')));
+        }),
+      if (_target.readableOn(app))
+        (label: _downloading ? '正在下载…' : '下载', icon: Icons.download_rounded, run: _downloading ? null : _download),
+      if (compact && _target.path != null)
+        (label: '复制路径', icon: Icons.link_rounded, run: () => Clipboard.setData(ClipboardData(text: _target.path!))),
+      if (app.canRevealLocalFiles)
+        (label: '打开所在位置', icon: Icons.folder_open_rounded, run: () => revealPreviewTarget(context, _target)),
+    ];
     return SizedBox(
-      height: height,
+      height: compact ? double.infinity : MediaQuery.sizeOf(context).height * 0.84 - 24,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
-            child: Row(
-              children: [
+            padding: EdgeInsets.fromLTRB(compact ? 8 : 20, 10, 8, 8),
+            child: Row(children: [
+              if (compact)
+                IconButton(icon: const Icon(Icons.arrow_back_rounded), tooltip: '关闭',
+                    onPressed: () => Navigator.maybePop(context))
+              else
                 Icon(visual.icon, size: 20, color: visual.color(c.isDark)),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        d?.name.isNotEmpty == true ? d!.name : widget.target.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: monoStyle(context, size: 14, weight: FontWeight.w600, color: c.text),
-                      ),
-                      const SizedBox(height: 3),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          if (d != null) Tag(_kindLabel(d.kind), color: c.accent),
-                          if (d != null && d.size > 0) Tag(_fmtBytes(d.size), color: c.textSecondary, mono: true),
-                          if (d?.encoding != null) Tag(d!.encoding!, color: c.textTertiary, mono: true),
-                          if (d?.width != null && d?.height != null) Tag('${d!.width}×${d.height}', color: c.textTertiary, mono: true),
-                          if (widget.target.path != null && widget.target.path != d?.name)
-                            Text(widget.target.path!, style: monoStyle(context, size: 11, color: c.textTertiary)),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (d?.kind == 'markdown')
-                  _ActionPill(
-                    icon: _rawMarkdown ? Icons.article_outlined : Icons.code_rounded,
-                    label: _rawMarkdown ? '渲染视图' : '源码',
-                    onTap: () => setState(() => _rawMarkdown = !_rawMarkdown),
-                  ),
-                if (d?.kind == 'pdf') ...[
-                  const SizedBox(width: 6),
-                  _ActionPill(
-                    icon: _pdfTextMode ? Icons.image_outlined : Icons.notes_rounded,
-                    label: _pdfTextMode ? '页面预览' : '提取文本',
-                    onTap: () {
-                      setState(() => _pdfTextMode = !_pdfTextMode);
-                      if (!_pdfTextMode && _raster == null) unawaited(_loadRaster(_page));
-                    },
-                  ),
+              const SizedBox(width: 8),
+              Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(d?.name.isNotEmpty == true ? d!.name : _target.title,
+                      maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: monoStyle(context, size: 14, weight: FontWeight.w600, color: c.text)),
+                  if (d != null)
+                    Text([_kindLabel(d.kind), if (d.size > 0) _fmtBytes(d.size),
+                        if (d.encoding != null) d.encoding!,
+                        if (d.width != null && d.height != null) '${d.width}×${d.height}'].join(' · '),
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: c.textSecondary)),
+                  if (!compact && _target.path != null && _target.path != d?.name)
+                    Text(_target.path!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: monoStyle(context, size: 11, color: c.textTertiary)),
                 ],
-                if (d?.text != null && d!.text!.isNotEmpty) ...[
-                  const SizedBox(width: 6),
-                  _ActionPill(
-                    icon: Icons.content_copy_rounded,
-                    label: '复制',
-                    onTap: () {
-                      Clipboard.setData(ClipboardData(text: d.text!));
-                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('已复制预览内容')));
-                    },
-                  ),
-                ],
-                const SizedBox(width: 6),
-                _ActionPill(
-                  icon: Icons.download_rounded,
-                  label: '下载',
-                  accent: true,
-                  onTap: () => downloadPreviewTarget(context, widget.target),
-                ),
-                if (app.canRevealLocalFiles) ...[
-                  const SizedBox(width: 6),
-                  _ActionPill(
-                    icon: Icons.folder_open_rounded,
-                    label: '打开所在位置',
-                    onTap: () => revealPreviewTarget(context, widget.target),
-                  ),
-                ],
-                const SizedBox(width: 4),
-                IconAction(icon: Icons.close_rounded, tooltip: '关闭', onTap: () => Navigator.of(context).maybePop()),
+              )),
+              if (compact)
+                PopupMenuButton<int>(
+                  tooltip: '文件操作', icon: const Icon(Icons.more_vert_rounded),
+                  onSelected: (index) => actions[index].run?.call(),
+                  itemBuilder: (_) => [for (final (i, action) in actions.indexed)
+                    PopupMenuItem(value: i, enabled: action.run != null,
+                      child: Row(children: [Icon(action.icon, size: 18), const SizedBox(width: 12), Text(action.label)]))],
+                )
+              else ...[
+                for (final action in actions) Padding(padding: const EdgeInsets.only(left: 6),
+                    child: _ActionPill(icon: action.icon, label: action.label, onTap: action.run)),
+                IconAction(icon: Icons.close_rounded, tooltip: '关闭', onTap: () => Navigator.maybePop(context)),
               ],
-            ),
+            ]),
           ),
           Divider(height: 1, color: c.divider),
           Expanded(child: _buildBody(context, d)),
@@ -687,7 +763,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
   Widget _buildBody(BuildContext context, FilePreviewData? d) {
     final c = context.colors;
     if (_loading) {
-      return const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)));
+      return const FlowLoading('正在读取文件');
     }
     if (_error != null) {
       return Center(
@@ -706,17 +782,18 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
                 spacing: 10,
                 children: [
                   _ActionPill(icon: Icons.refresh_rounded, label: '重试', onTap: () => _load()),
-                  _ActionPill(
+                  if (_page > 0) _ActionPill(icon: Icons.first_page_rounded, label: '查看第一页', onTap: () => _load(page: 0)),
+                  if (_target.readableOn(AppScope.read(context))) _ActionPill(
                     icon: Icons.download_rounded,
                     label: '下载原文件',
                     accent: true,
-                    onTap: () => downloadPreviewTarget(context, widget.target),
+                    onTap: _downloading ? null : _download,
                   ),
                   if (AppScope.of(context).canRevealLocalFiles)
                     _ActionPill(
                       icon: Icons.folder_open_rounded,
                       label: '打开所在位置',
-                      onTap: () => revealPreviewTarget(context, widget.target),
+                      onTap: () => revealPreviewTarget(context, _target),
                     ),
                 ],
               ),
@@ -734,7 +811,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
           if (d.pages != null && d.pages! > 1) _pager(context, d.pages!),
           Expanded(
             child: _loadingRaster
-                ? const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)))
+                ? const FlowLoading('正在加载页面图像')
                 : _raster != null
                     ? InteractiveViewer(
                         minScale: 0.4,
@@ -742,17 +819,34 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
                         child: Center(
                           child: Padding(
                             padding: const EdgeInsets.all(16),
-                            child: Image.memory(_raster!, fit: BoxFit.contain),
+                            child: Image.memory(_raster!, fit: BoxFit.contain,
+                              errorBuilder: (_, _, _) => TextButton.icon(
+                                onPressed: () => _loadRaster(_page, refresh: true),
+                                icon: const Icon(Icons.refresh_rounded), label: const Text('图像无法解码，重新加载'),
+                              )),
                           ),
                         ),
                       )
-                    : _downloadFallback(context, '暂不支持图片渲染，可直接下载原文件查看。'),
+                    : Center(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(_rasterError ?? '没有页面图像', textAlign: TextAlign.center),
+                        TextButton.icon(onPressed: () => _loadRaster(_page), icon: const Icon(Icons.refresh_rounded), label: const Text('重新加载图像')),
+                        TextButton(onPressed: _downloading ? null : _download, child: const Text('下载原文件')),
+                      ]))),
           ),
         ],
       );
     }
 
     // 仅下载 / 音视频
+    final host = AppScope.read(context).remote;
+    final link = d.links['view-link'];
+    if (Platform.isAndroid && host != null && link != null && (d.kind == 'audio' || d.kind == 'video')) {
+      return Center(child: Wrap(spacing: 12, alignment: WrapAlignment.center, children: [
+        FilledButton.icon(onPressed: _openingMedia ? null : () => _openMedia(host, link),
+            icon: const Icon(Icons.play_arrow_rounded), label: Text(_openingMedia ? '正在打开…' : '在线播放')),
+        TextButton(onPressed: _downloading ? null : _download, child: const Text('下载原文件')),
+      ]));
+    }
     if (d.downloadOnly || d.kind == 'audio' || d.kind == 'video' || d.kind == 'binary') {
       return _downloadFallback(
         context,
@@ -763,7 +857,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
     }
 
     // Diff 补丁
-    if (d.kind == 'diff' && (d.text?.isNotEmpty ?? false)) {
+    if (d.kind == 'diff' && _citationLine == null && (d.text?.isNotEmpty ?? false)) {
       return SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -778,16 +872,13 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
 
     // Markdown
     if (d.kind == 'markdown' && !_rawMarkdown && d.text != null) {
-      return SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(22, 16, 22, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            MarkdownText(d.text!, fontSize: 13.5),
-            if (d.nextOffset != null) _loadMoreBar(d.nextOffset!),
-          ],
-        ),
-      );
+      final app = AppScope.read(context);
+      final target = _normalizeTarget(app, _target);
+      final filePath = _deriveLocalAbsPath(app, target)?.replaceAll(r'\', '/');
+      final slash = filePath?.lastIndexOf('/') ?? -1;
+      final directory = slash < 0 ? null : filePath!.substring(0, slash + 1);
+      return MarkdownText(d.text!, fontSize: 13.5, projectId: target.projectId, cwd: directory, scrollable: true,
+          footer: d.nextOffset == null ? null : _loadMoreBar(d.nextOffset!));
     }
 
     // CSV / TSV / Excel 表格
@@ -815,52 +906,47 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
               ),
             ),
           Expanded(
-            child: Builder(
-              builder: (context) {
-                final colCount = d.rows.fold<int>(0, (maxC, row) => row.length > maxC ? row.length : maxC);
-                if (d.rows.isEmpty || colCount == 0) {
-                  return Center(child: Text('表格为空', style: TextStyle(color: c.textTertiary)));
+            child: LayoutBuilder(builder: (context, box) {
+              final columns = d.rows.fold<int>(0, (n, row) => row.length > n ? row.length : n);
+              if (columns == 0) return Center(child: Text('表格为空', style: TextStyle(color: c.textTertiary)));
+              final widths = List<double>.filled(columns, 84);
+              final charWidth = MediaQuery.textScalerOf(context).scale(12) * .72;
+              for (final row in d.rows.take(12)) {
+                for (var col = 0; col < row.length; col++) {
+                  final estimate = 20 + charWidth * row[col].length;
+                  if (estimate > widths[col]) widths[col] = estimate.clamp(84.0, 240.0);
                 }
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Table(
-                          defaultColumnWidth: const IntrinsicColumnWidth(),
-                          border: TableBorder.all(color: c.divider, width: 0.7),
-                          children: [
-                            for (var r = 0; r < d.rows.length; r++)
-                              TableRow(
-                                decoration: r == 0 ? BoxDecoration(color: c.hover) : null,
-                                children: [
-                                  for (var col = 0; col < colCount; col++)
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                      child: SelectableText(
-                                        col < d.rows[r].length ? d.rows[r][col] : '',
-                                        style: monoStyle(
-                                          context,
-                                          size: 11.5,
-                                          weight: r == 0 ? FontWeight.w600 : FontWeight.w400,
-                                          color: r == 0 ? c.text : c.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-                      if (d.nextOffset != null) _loadMoreBar(d.nextOffset!),
-                    ],
-                  ),
-                );
-              },
-            ),
+              }
+              final measured = widths.fold<double>(0, (a, b) => a + b);
+              final extra = ((box.maxWidth - 28 - measured) / columns).clamp(0.0, double.infinity);
+              final layout = {for (var col = 0; col < columns; col++) col: FixedColumnWidth(widths[col] + extra)};
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SizedBox(width: measured + extra * columns, height: box.maxHeight,
+                  child: SelectionArea(child: ListView.builder(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    itemCount: d.rows.length,
+                    itemBuilder: (context, r) => Table(
+                      columnWidths: layout,
+                      border: TableBorder.all(color: c.divider, width: .7),
+                      children: [TableRow(
+                        decoration: r == 0 ? BoxDecoration(color: c.hover) : null,
+                        children: [for (var col = 0; col < columns; col++)
+                          Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            child: Text(col < d.rows[r].length ? d.rows[r][col] : '',
+                                style: monoStyle(context, size: 12, color: c.text,
+                                    weight: r == 0 ? FontWeight.w600 : FontWeight.normal))),
+                        ],
+                      )],
+                    ),
+                  )),
+                ),
+              );
+            }),
           ),
+          if (d.nextOffset != null) Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: _loadMoreBar(d.nextOffset!)),
         ],
       );
     }
@@ -950,42 +1036,47 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
     // 默认：代码 / 文本 / PDF 提取文本（带行号）
     final text = d.text ?? '';
     final lines = text.split('\n');
+    final cited = _citationLine;
+    final jump = cited != null && cited >= d.startLine && cited < d.startLine + lines.length;
+    final first = jump ? cited - d.startLine : 0;
     return Column(
       children: [
+        if (cited != null)
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: Row(children: [
+            Expanded(child: Text(jump ? '引用第 $cited 行' : '当前预览未包含第 $cited 行', style: TextStyle(color: c.textSecondary))),
+            TextButton(onPressed: () { _citationLine = null; _load(); }, child: const Text('从头阅读')),
+          ])),
         if (d.kind == 'pdf' && d.pages != null && d.pages! > 1) _pager(context, d.pages!),
         Expanded(
           child: Container(
             margin: const EdgeInsets.all(14),
             decoration: BoxDecoration(color: c.codeBg, borderRadius: BorderRadius.circular(12)),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(12, 12, 14, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SelectableText.rich(
-                    TextSpan(
-                      children: [
-                        for (var i = 0; i < lines.length; i++) ...[
-                          TextSpan(
-                            text: '${(i + 1).toString().padLeft(4)}  ',
-                            style: monoStyle(context, size: 11.5, color: c.textTertiary.withValues(alpha: 0.6)),
-                          ),
-                          TextSpan(
-                            text: '${lines[i]}${i + 1 < lines.length ? '\n' : ''}',
-                            style: monoStyle(context, size: 12, color: c.text),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (d.nextOffset != null) _loadMoreBar(d.nextOffset!),
-                  if (d.truncated)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Text('文件较大，预览已截断；可点击右上角「下载」查看完整内容。',
-                          style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
-                    ),
-                ],
+            child: SelectionArea(
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(10, 12, 12, 16),
+                itemCount: lines.length - first + (d.nextOffset != null || d.truncated ? 1 : 0),
+                itemBuilder: (context, index) {
+                  final i = first + index;
+                  if (i == lines.length) {
+                    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      if (d.nextOffset != null) _loadMoreBar(d.nextOffset!),
+                      if (d.truncated) Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text('文件较大，可下载原文件查看完整内容。', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+                      ),
+                    ]);
+                  }
+                  final number = d.startLine + i;
+                  final content = lines[i].endsWith('\r') ? lines[i].substring(0, lines[i].length - 1) : lines[i];
+                  return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SelectionContainer.disabled(child: SizedBox(
+                      width: 12.0 + 8.0 * (d.startLine + lines.length - 1).toString().length,
+                      child: Text('$number', textAlign: TextAlign.end, style: monoStyle(context, size: 11.5, color: c.textTertiary)),
+                    )),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(content, style: monoStyle(context, size: 12, color: number == cited ? c.accent : c.text))),
+                  ]);
+                },
               ),
             ),
           ),
@@ -1008,7 +1099,28 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
             onTap: _page > 0 ? () => _load(page: _page - 1) : null,
           ),
           const SizedBox(width: 14),
-          Text('第 ${_page + 1} / $pages 页', style: monoStyle(context, size: 12, color: c.textSecondary)),
+          Flexible(child: TextButton(
+            onPressed: () async {
+              final chosen = await showDialog<int>(context: context, builder: (ctx) {
+                int? number;
+                return StatefulBuilder(builder: (ctx, update) => AlertDialog(
+                  title: const Text('跳转到页'),
+                  content: TextField(autofocus: true, keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: InputDecoration(hintText: '1 – $pages'),
+                      onChanged: (s) => update(() => number = int.tryParse(s)),
+                      onSubmitted: (_) { if (number != null && number! >= 1 && number! <= pages) Navigator.pop(ctx, number); }),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+                    TextButton(onPressed: number != null && number! >= 1 && number! <= pages ? () => Navigator.pop(ctx, number) : null,
+                        child: const Text('跳转')),
+                  ],
+                ));
+              });
+              if (mounted && chosen != null && chosen != _page + 1) await _load(page: chosen - 1);
+            },
+            child: Text('第 ${_page + 1} / $pages 页', style: monoStyle(context, size: 12, color: c.textSecondary)),
+          )),
           const SizedBox(width: 14),
           _ActionPill(
             icon: Icons.chevron_right_rounded,
@@ -1026,7 +1138,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
           alignment: Alignment.centerLeft,
           child: _ActionPill(
             icon: Icons.expand_more_rounded,
-            label: _loadingMore ? '正在加载更多…' : '继续加载更多内容',
+            label: _loadingMore ? '正在加载更多…' : (_moreError == null ? '继续加载更多内容' : '加载失败，重试这一页'),
             onTap: _loadingMore ? null : () => _load(offset: nextOffset, append: true),
           ),
         ),
@@ -1048,7 +1160,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
               icon: Icons.download_rounded,
               label: '下载原文件',
               accent: true,
-              onTap: () => downloadPreviewTarget(context, widget.target),
+              onTap: _downloading ? null : _download,
             ),
           ],
         ),

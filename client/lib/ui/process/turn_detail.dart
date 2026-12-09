@@ -23,6 +23,7 @@ import '../sheets/sheet.dart';
 import '../widgets/bounded_scroll.dart';
 import '../widgets/clamped.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
@@ -692,7 +693,7 @@ class _TurnDetailState extends State<TurnDetail> {
         else if (!p.stepsLoaded && p.error == null)
           const Padding(
             padding: EdgeInsets.all(16),
-            child: Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 1.8))),
+            child: FlowLoading('正在读取本轮步骤'),
           ),
         for (final s in steps)
           if (s.kind == 'narration' || s.kind == 'summary')
@@ -742,7 +743,7 @@ class _TurnDetailState extends State<TurnDetail> {
               children: [
                 widget.room.effectiveBodyOf(m).trim().isEmpty
                     ? Text(m.isStreaming ? '还在思考…' : '（没有正文）', style: TextStyle(fontSize: 13, color: c.textTertiary))
-                    : MarkdownText(widget.room.effectiveBodyOf(m), fontSize: 13.5, caretColor: m.isStreaming ? ink : null),
+                    : MarkdownText(widget.room.effectiveBodyOf(m), room: widget.room, memberId: m.authorId, turnKey: m.processRef?.turnKey, fontSize: 13.5, caretColor: m.isStreaming ? ink : null),
                 if (widget.room.turnReportOf(m) case final report?) ...[
                   const SizedBox(height: 8),
                   TurnReport(text: report),
@@ -983,7 +984,7 @@ class _TurnDetailState extends State<TurnDetail> {
       );
     }
     if (p.filesLoading && p.files.isEmpty) {
-      return const Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 1.8)));
+      return const FlowLoading('正在读取回合过程');
     }
     final files = p.files;
     final changed = [for (final f in files) if (f.changed) f];

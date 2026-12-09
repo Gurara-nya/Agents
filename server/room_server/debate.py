@@ -210,7 +210,7 @@ class DebateMachine:
                 )
                 issue["messageIds"].append(row["reply"])
             else:
-                target = args.get("target")
+                target = self.s.profiles.names(room).one(args.get("target"))
                 if target == member:
                     raise ValueError("不能质询自己")
                 if target not in task["participantIds"]:
@@ -688,7 +688,7 @@ class DebateMachine:
             )
             lines += [
                 "1. 先用一段话复述你最不同意的那个观点的最强版本（steelman），证明你理解了它。",
-                pick + "写明 target（成员 ID）、claim（被质询的原话或论点）、objection（为什么不成立）、evidence（如有）；"
+                pick + "写明 target（席位名）、claim（被质询的原话或论点）、objection（为什么不成立）、evidence（如有）；"
                 "会推翻结论的标 severity=blocking。不得质询自己。",
                 "3. 你之前提出、对方已答辩但你仍不接受的争点，用 debate_challenge 带上 issueId 继续追问；不追问即视为接受答辩。",
                 "4. 如果你的看法变了，用 debate_position 更新立场与置信度，并用 readyToConverge 表明是否可以收敛。",

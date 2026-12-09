@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'workspace_test_support.dart';
+
 void main() {
   Future<void> pumpFor(WidgetTester tester, Duration d) async {
     final steps = d.inMilliseconds ~/ 50;
@@ -63,7 +65,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(const AgentsApp(demo: true));
-    await pumpFor(tester, const Duration(seconds: 3));
+    await waitForWorkspace(tester);
     expect(find.byType(WorkspaceShell), findsOneWidget);
 
     if (find.text('稍后处理').evaluate().isNotEmpty) {
@@ -143,7 +145,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(const AgentsApp(demo: true));
-    await pumpFor(tester, const Duration(seconds: 3));
+    await waitForWorkspace(tester);
     if (find.text('稍后处理').evaluate().isNotEmpty) {
       await tester.tap(find.text('稍后处理'));
       await pumpFor(tester, const Duration(milliseconds: 500));

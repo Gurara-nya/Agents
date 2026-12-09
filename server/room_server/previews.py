@@ -351,6 +351,22 @@ def image_info(path, edge=None):
         return {"width": im.width, "height": im.height, "format": im.format, "frames": getattr(im, "n_frames", 1)}
 
 
+def text_window(value, query):
+    offset = number(query.get("offset"), 0, 0, 5000000, "offset")
+    start_line = value.count("\n", 0, offset) + 1
+    if not offset and "line" in query:
+        target = number(query.get("line"), 1, 1, 5000000, "line")
+        while start_line < target:
+            newline = value.find("\n", offset)
+            if newline < 0:
+                break
+            offset = newline + 1
+            start_line += 1
+    piece = value[offset : offset + PREVIEW_CHARS]
+    end = offset + len(piece)
+    return {"text": piece, "offset": offset, "startLine": start_line, "nextOffset": end if end < len(value) else None}
+
+
 def preview(path, name, query, render=False):
     kind, mime = classify(name)
     page = number(query.get("page"), 0, 0, 100000, "page")
@@ -388,13 +404,9 @@ def preview(path, name, query, render=False):
                     "encoding": enc,
                 }
             else:
-                piece = value[offset : offset + PREVIEW_CHARS]
-                end = offset + len(piece)
                 data = {
-                    "text": piece,
+                    **text_window(value, query),
                     "encoding": enc,
-                    "offset": offset,
-                    "nextOffset": end if end < len(value) else None,
                     "truncated": truncated,
                     "language": Path(name).suffix.lstrip(".").lower(),
                 }

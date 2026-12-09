@@ -17,7 +17,7 @@ PRESETS = {
     "handsOff": ("放手做", "在本桌目录内执行，无交互式权限提升。"),
     "fullAccess": ("完全访问", "不限目录，执行命令和改文件都不再逐项询问（高风险）。"),
 }
-NATIVE_PERMISSION_FIELDS = {"accessMode", "approvalPolicy", "approvalsReviewer", "agyMode", "agyTurbo"}
+NATIVE_PERMISSION_FIELDS = {"accessMode", "approvalPolicy", "approvalsReviewer", "agyMode", "agyTurbo", "dshApprovalPolicy"}
 
 
 def preset_values(vendor, preset, *, supports_turbo=True):
@@ -30,6 +30,8 @@ def preset_values(vendor, preset, *, supports_turbo=True):
             ),
             approvalsReviewer="user",
         )
+    elif vendor == "deepseek":
+        values["dshApprovalPolicy"] = "ask" if preset in ("askFirst", "autoRules") else "never"
     elif vendor == "google":
         values.update(
             agyMode="plan" if preset == "readOnly" else "default",
@@ -49,7 +51,7 @@ def permission_presets(options):
             reason = "人工席位不在本机执行任何操作"
         elif values["accessMode"] not in options.get("accessModes", ACCESS):
             reason = "运行时不支持此访问范围"
-        elif key == "handsOff" and vendor != "openai" and not options.get("supportsTurbo"):
+        elif key == "handsOff" and vendor not in ("openai", "deepseek") and not options.get("supportsTurbo"):
             reason = "此运行时或模型不支持免询问模式"
         elif any(
             values[field] not in options.get(capability, [])
@@ -78,7 +80,7 @@ def legacy_preset(requested):
         return "readOnly"
     if requested["accessMode"] == "danger-full-access":
         return "fullAccess"
-    if requested.get("agyTurbo") or requested.get("approvalPolicy") == "never":
+    if requested.get("agyTurbo") or requested.get("approvalPolicy") == "never" or requested.get("dshApprovalPolicy") == "never":
         return "handsOff"
     return "askFirst"
 
@@ -186,6 +188,8 @@ class AgentSettings:
                 approvalPolicy=(requested["approvalPolicy"] or "untrusted") if can_write else "never",
                 approvalsReviewer=(requested["approvalsReviewer"] or "user") if can_write else "user",
             )
+        elif vendor == "deepseek":
+            effective["dshApprovalPolicy"] = (requested.get("dshApprovalPolicy") or "ask") if access == "workspace-write" else "never"
         else:
             mode = (requested["agyMode"] or "default") if can_write else "plan"
             effective.update(
@@ -251,7 +255,7 @@ class AgentSettings:
         )
         if readonly:
             approval = "只允许只读操作，禁止提升写权限"
-        elif effective.get("agyTurbo") or effective.get("approvalPolicy") == "never":
+        elif effective.get("agyTurbo") or effective.get("approvalPolicy") == "never" or effective.get("dshApprovalPolicy") == "never":
             approval = "执行命令不弹出原生审批"
         elif effective.get("approvalsReviewer") == "auto_review":
             approval = "原生审批由自动审阅器处理"
@@ -277,6 +281,8 @@ class AgentSettings:
                 + " · "
                 + ("免询问" if effective["agyTurbo"] else "保留审批")
             )
+        elif vendor == "deepseek":
+            native = "DeepSeek Harness 原生策略：" + effective["accessMode"] + " · 审批 " + effective["dshApprovalPolicy"]
         elif vendor == "manual":
             native = "人工席位：由你把输入交给外部助手，宿主只发布你粘贴回来的回复"
         else:
@@ -311,6 +317,9 @@ class AgentSettings:
         return {**options, "permissionPresets": permission_presets(options)}
 
     async def native_options(self, vendor, model, refresh=False):
+        if vendor == "deepseek":
+            catalog = await self.f.deepseek_catalog(model, refresh=refresh)
+            return catalog["details"][model]
         if vendor == "manual":
             return {
                 "vendor": vendor,
@@ -440,7 +449,8 @@ class AgentSettings:
             } | (
                 {"approvalPolicy", "approvalsReviewer"}
                 if vendor == "openai"
-                else {"agyMode", "agyTurbo", "agentName"}
+                else {"agyMode", "agyTurbo", "agentName"} if vendor == "google"
+                else {"dshApprovalPolicy"} if vendor == "deepseek" else set()
             )
             if (
                 isinstance(body, dict)
@@ -452,6 +462,8 @@ class AgentSettings:
                 raise ApiError(400, "scribe_read_only", "书记员使用只读工作目录")
             if not isinstance(body, dict) or not body or body.keys() - fields:
                 raise ApiError(400, "unsupported_setting", "设置字段不适用于此运行时")
+            if "dshApprovalPolicy" in body and body["dshApprovalPolicy"] not in ("ask", "never"):
+                raise ApiError(400, "unsupported_setting", "DS 审批策略须为 ask 或 never", field="dshApprovalPolicy")
             source = view["model"]["source"]
             if "model" in body:
                 source = "profile" if body["model"] is None else "seat"

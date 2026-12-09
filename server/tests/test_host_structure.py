@@ -7,12 +7,31 @@ import sys
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from room_server import schema
 from room_server.models import utc_now_iso
 from room_server.storage import SCHEMA_SQL, RoomDatabase
 from room_server.work_state import transition
+
+
+class PortableLauncher(unittest.TestCase):
+    def test_opening_client_reuses_active_host(self):
+        import agents_host
+
+        with (
+            patch.object(Path, "is_file", return_value=True),
+            patch.dict(agents_host.os.environ, LOCALAPPDATA="local"),
+            patch.object(agents_host, "choose_startup"),
+            patch.object(agents_host, "health", return_value={"appId": "agents-host"}),
+            patch.object(agents_host, "startup_check") as start,
+            patch.object(agents_host.subprocess, "Popen") as launch,
+        ):
+            agents_host.launch()
+        start.assert_not_called()
+        launch.assert_called_once()
+        self.assertEqual(Path(launch.call_args.args[0][0]).name, "agents_client.exe")
 
 if __package__:
     from .test_collaboration_platform import Platform as _Platform
@@ -25,6 +44,42 @@ class Structure(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = _Platform.asyncSetUp
     call = _Platform.call
     turn = _Platform.turn
+
+    async def test_codex_idle_context_uses_current_public_names(self):
+        self.s.profiles.patch("astra", {"name": "Luna"}, self.s.profiles.profile("astra")["etag"])
+        with self.s.transaction():
+            self.s.bind("r", "sol", "native-sol", "fixture")
+            self.s.post("r", "astra", "前文", mid="renamed-message")
+        peer = SimpleNamespace(sid="native-sol", inject_public=AsyncMock(), close=AsyncMock())
+        self.host.f.peers["r", "sol"] = (peer, False, None)
+        await self.q.inject_idle("r")
+        messages = peer.inject_public.await_args.args[0]
+        self.assertEqual(next(m for m in messages if m["id"] == "renamed-message")["author"], "Luna")
+        self.assertNotIn("authorId", messages[-1])
+        self.host.f.peers.pop(("r", "sol"))
+
+    async def test_renamed_seat_identity_and_history_on_resumed_turns(self):
+        profile = self.s.profiles
+        self.s.bind("r", "astra", "same-native-session", "fixture")
+        self.s.sql.commit()
+        for index, name in enumerate(("Astra", "Luna", "Luna")):
+            if index == 1:
+                profile.patch("astra", {"name": name}, profile.profile("astra")["etag"])
+            with self.s.transaction():
+                self.s.post("r", "astra", "席位的历史发言", mid=f"history{index}")
+            row = self.turn("astra", f"question{index}")
+            with self.s.transaction():
+                self.q.prompt(row)
+                sections = {s["kind"]: s["text"] for s in self.s.obj("turnContext", "r", row["reply"])["segments"]}
+                self.assertIn(f"「{name}」", sections["seat"])
+                self.assertIn(f"{name} [history{index}]", sections["publicMessages"])
+                self.assertNotIn("astra [", sections["publicMessages"])
+                if index < 2:
+                    self.assertIn({"name": name}, json.loads(sections["roster"]))
+                    self.assertNotIn("toolId", sections["roster"])
+                self.q.commit_context("r", "astra", row["reply"])
+                transition(self.s, row["id"], "done")
+            self.assertEqual(self.s.binding("r", "astra")["native"], "same-native-session")
 
     async def test_versioned_migration_from_wal_and_rollback(self):
         path = Path(self.tmp.name) / "v07" / "room.sqlite3"

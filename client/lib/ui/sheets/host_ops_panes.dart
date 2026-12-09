@@ -9,6 +9,7 @@ import '../../data/backend.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 import '../widgets/segmented_pill.dart';
 
 String _fmtBytes(int bytes) {
@@ -56,6 +57,9 @@ class _HostOpsPaneState extends State<HostOpsPane> {
   final _orchVendorCtrl = TextEditingController();
   final _orchPlanModelCtrl = TextEditingController();
   final _orchRoutineModelCtrl = TextEditingController();
+  final _orchPlanEffortCtrl = TextEditingController();
+  final _orchRoutineEffortCtrl = TextEditingController();
+  bool _readingDs = false;
   final _orchApproveWaitCtrl = TextEditingController();
   int _orchMaxActiveRuns = 1;
   WorktreeMode _orchDefaultWorktree = WorktreeMode.auto;
@@ -77,6 +81,8 @@ class _HostOpsPaneState extends State<HostOpsPane> {
     _orchVendorCtrl.dispose();
     _orchPlanModelCtrl.dispose();
     _orchRoutineModelCtrl.dispose();
+    _orchPlanEffortCtrl.dispose();
+    _orchRoutineEffortCtrl.dispose();
     _orchApproveWaitCtrl.dispose();
     super.dispose();
   }
@@ -92,6 +98,8 @@ class _HostOpsPaneState extends State<HostOpsPane> {
     _orchVendorCtrl.text = oc.vendor;
     _orchPlanModelCtrl.text = oc.planningModel;
     _orchRoutineModelCtrl.text = oc.routineModel;
+    _orchPlanEffortCtrl.text = oc.planningEffort;
+    _orchRoutineEffortCtrl.text = oc.routineEffort;
     _orchApproveWaitCtrl.text = '${oc.approvalWaitWarnMinutes}';
     _orchMaxActiveRuns = oc.maxActiveRunsPerRoom.clamp(1, 3);
     _orchDefaultWorktree = oc.defaultWorktreeMode;
@@ -135,9 +143,30 @@ class _HostOpsPaneState extends State<HostOpsPane> {
     }
   }
 
+  Future<void> _useDeepSeek() async {
+    if (_readingDs || _saving) return;
+    final app = AppScope.read(context);
+    setState(() { _readingDs = true; _error = null; });
+    try {
+      final catalog = await app.modelCatalog(Vendor.deepseek);
+      final picked = catalog.models.where((m) => m == 'deepseek-v4-flash').firstOrNull ?? catalog.models.firstOrNull;
+      if (picked == null) throw const BackendException('DeepSeek Harness 没有返回模型');
+      final options = await app.agentOptions(Vendor.deepseek, picked);
+      if (!mounted) return;
+      _orchVendorCtrl.text = 'deepseek';
+      _orchPlanModelCtrl.text = _orchRoutineModelCtrl.text = picked;
+      _orchPlanEffortCtrl.text = options.defaultReasoningEffort ?? 'default';
+      _orchRoutineEffortCtrl.text = options.reasoningEfforts.contains('low') ? 'low' : _orchPlanEffortCtrl.text;
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = '读取 DS 配置失败：$e');
+    } finally {
+      if (mounted) setState(() => _readingDs = false);
+    }
+  }
+
   Future<void> _saveSettings() async {
     final s = _settings;
-    if (s == null || _saving) return;
+    if (s == null || _saving || _readingDs) return;
     final app = AppScope.read(context);
     int? parsePosInt(String raw, String label, {int min = 1}) {
       final v = int.tryParse(raw.trim());
@@ -187,6 +216,8 @@ class _HostOpsPaneState extends State<HostOpsPane> {
             if (_orchVendorCtrl.text.trim().isNotEmpty) 'vendor': _orchVendorCtrl.text.trim(),
             if (_orchPlanModelCtrl.text.trim().isNotEmpty) 'planningModel': _orchPlanModelCtrl.text.trim(),
             if (_orchRoutineModelCtrl.text.trim().isNotEmpty) 'routineModel': _orchRoutineModelCtrl.text.trim(),
+            if (_orchPlanEffortCtrl.text.trim().isNotEmpty) 'planningEffort': _orchPlanEffortCtrl.text.trim(),
+            if (_orchRoutineEffortCtrl.text.trim().isNotEmpty) 'routineEffort': _orchRoutineEffortCtrl.text.trim(),
             'defaultWorktreeMode': _orchDefaultWorktree.name,
             'maxActiveRunsPerRoom': _orchMaxActiveRuns,
             'approvalWaitWarnMinutes': approveWait,
@@ -216,7 +247,7 @@ class _HostOpsPaneState extends State<HostOpsPane> {
     final app = AppScope.of(context);
     final c = context.colors;
     if (_loading) {
-      return const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+      return const Padding(padding: EdgeInsets.all(40), child: FlowLoading('正在读取主机状态'));
     }
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
@@ -286,9 +317,14 @@ class _HostOpsPaneState extends State<HostOpsPane> {
                 spacing: 10,
                 runSpacing: 10,
                 children: [
-                  _NumField(label: '运行时 (openai/google/acp:...)', controller: _orchVendorCtrl, numeric: false),
+                  if (app.capabilities.deepseekHarness)
+                    TextButton.icon(onPressed: _readingDs || _saving ? null : _useDeepSeek,
+                        icon: const Icon(Icons.tune_rounded), label: Text(_readingDs ? '正在读取 DS 模型…' : '使用 DeepSeek Harness')),
+                  _NumField(label: '运行时标识', controller: _orchVendorCtrl, numeric: false),
                   _NumField(label: '规划/裁决档模型', controller: _orchPlanModelCtrl, numeric: false),
                   _NumField(label: '日常跟进档模型', controller: _orchRoutineModelCtrl, numeric: false),
+                  _NumField(label: '规划思考强度', controller: _orchPlanEffortCtrl, numeric: false),
+                  _NumField(label: '日常思考强度', controller: _orchRoutineEffortCtrl, numeric: false),
                   _NumField(label: '审批久等提醒（分钟）', controller: _orchApproveWaitCtrl),
                 ],
               ),
@@ -504,7 +540,7 @@ class _UsagePaneState extends State<UsagePane> {
           ),
           const SizedBox(height: 12),
           if (_loading)
-            const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
+            const Padding(padding: EdgeInsets.all(32), child: FlowLoading('正在读取用量'))
           else if (_error != null)
             Text(_error!, style: TextStyle(fontSize: 12, color: c.danger))
           else if (r != null) ...[
@@ -763,7 +799,7 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
     final app = AppScope.of(context);
     final c = context.colors;
     if (_loading) {
-      return const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+      return const Padding(padding: EdgeInsets.all(40), child: FlowLoading('正在读取运行时配置'));
     }
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),

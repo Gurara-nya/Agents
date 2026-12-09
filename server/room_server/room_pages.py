@@ -39,9 +39,7 @@ def approval_page(store, room, query, *, compact=False):
     if state:
         if state not in ("pending", "resolved"):
             raise ApiError(400, "invalid_filter", "审批状态无效")
-        where.append(
-            "json_extract(payload,'$.resolvedOptionId') IS " + ("NULL" if state == "pending" else "NOT NULL")
-        )
+        where.append("resolved IS " + ("NULL" if state == "pending" else "NOT NULL"))
     if before := query.get("before"):
         anchor = store.sql.execute(
             "SELECT rowid FROM approvals WHERE room=? AND id=?", (room, before)
@@ -76,13 +74,15 @@ def bounded_extras(store, room):
         WHERE room=? ORDER BY rowid DESC LIMIT 51""",
         (room,),
     ).fetchall()
+    artifacts = []
+    for row in rows[:50]:
+        meta = json.loads(row["meta"])
+        meta.setdefault("diffBytes", row["bytes"] or 0)
+        artifacts.append(meta)
     return {
         "minutes": minutes["entries"],
         "minutesCursor": minutes["nextBefore"],
-        "artifacts": [
-            {**json.loads(r["meta"]), "diffBytes": json.loads(r["meta"]).get("diffBytes", r["bytes"] or 0)}
-            for r in rows[:50]
-        ],
+        "artifacts": artifacts,
         "artifactsNextOffset": 50 if len(rows) > 50 else None,
         "approvals": pending["items"] + resolved["items"],
         "pendingApprovalsCursor": pending["nextBefore"],

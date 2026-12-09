@@ -4,6 +4,8 @@ import 'package:agents_client/ui/shell/workspace_shell.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'workspace_test_support.dart';
+
 /// 冒烟测试：演示模式能连上，并在桌面 / 平板 / 手机三种宽度下无溢出地渲染工作区。
 void main() {
   Future<void> pumpFor(WidgetTester tester, Duration d) async {
@@ -24,7 +26,7 @@ void main() {
       expect(find.text('连接到主机'), findsOneWidget);
 
       await tester.tap(find.text('进入演示模式'));
-      await pumpFor(tester, const Duration(seconds: 3));
+      await waitForWorkspace(tester);
       expect(find.byType(WorkspaceShell), findsOneWidget);
       expect(find.text('重试机制设计'), findsWidgets);
 

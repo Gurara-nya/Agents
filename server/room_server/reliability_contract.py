@@ -127,6 +127,7 @@ def routes(add, paths):
     add("GET", room + "/approvals/{approvalId}", "getRoomApproval", "审批完整详情", ref("Approval"))
     add("GET", "host/diagnostics", "hostDiagnostics", "本机运行时故障、队列与事件循环", ANY)
     paths["/api/v1/" + room]["get"]["parameters"].append(param("shape", enum("v1", "v2")))
+    paths["/api/v1/" + room]["get"]["parameters"].append(param("include", enum("timeline")))
     minutes = paths["/api/v1/" + room + "/minutes"]["get"]
     minutes["parameters"] += [param("before"), param("limit", {**I, "minimum": 1, "maximum": 200})]
     minutes["responses"]["200"]["content"]["application/json"]["schema"] = {

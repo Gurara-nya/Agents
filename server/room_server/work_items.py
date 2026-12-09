@@ -248,7 +248,11 @@ class WorkItems:
                 break
             if i["status"] != "todo" or any(self.get(room, d)["status"] != "done" for d in i["dependsOn"]):
                 continue
-            member = free.pop(0)
+            owner = i.get("ownerId")
+            if owner and owner not in free:
+                continue
+            member = owner or free[0]
+            free.remove(member)
             claimed = self.claim(room, i["id"], member, i["version"])
             self.assign(room, task, claimed, member, "工作项：" + i["title"])
         if task["handoffs"] != initial_handoffs:

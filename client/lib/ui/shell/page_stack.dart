@@ -83,7 +83,7 @@ class _PageStackState extends State<PageStack> with WidgetsBindingObserver, Tick
       _commitPending = false;
       return;
     }
-    final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final reduced = VisualPrefs.reduced(context);
     final pop = widget.pages.length < old.pages.length || (old.pages.contains(top) && !widget.pages.contains(oldTop));
     _covered = null;
     _leaving = null;
@@ -129,7 +129,7 @@ class _PageStackState extends State<PageStack> with WidgetsBindingObserver, Tick
     // 页面上面还压着弹层（详情、菜单、对话框）时，返回手势归弹层。
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return false;
-    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return false;
+    if (VisualPrefs.reduced(context)) return false;
     _gestureGen++;
     setState(() {
       _gestureActive = true;
@@ -181,22 +181,19 @@ class _PageStackState extends State<PageStack> with WidgetsBindingObserver, Tick
   Widget build(BuildContext context) {
     final pages = widget.pages;
     final top = pages.last;
-    final children = <Widget>[];
-    if (_leaving != null) {
-      children
-        ..add(_frame(context, top, _Role.under))
-        ..add(_frame(context, _leaving!, _Role.leaving));
-    } else if (_covered != null) {
-      children
-        ..add(_frame(context, _covered!, _Role.covered))
-        ..add(_frame(context, top, _Role.entering));
+    final roles = <Object, _Role>{top: _Role.idle};
+    if (_leaving case final leaving?) {
+      roles[top] = _Role.under;
+      roles[leaving] = _Role.leaving;
+    } else if (_covered case final covered?) {
+      roles[covered] = _Role.covered;
+      roles[top] = _Role.entering;
     } else if (_gestureActive && pages.length > 1) {
-      children
-        ..add(_frame(context, pages[pages.length - 2], _Role.gestureUnder))
-        ..add(_frame(context, top, _Role.gestureTop));
-    } else {
-      children.add(_frame(context, top, _Role.idle));
+      roles[pages[pages.length - 2]] = _Role.gestureUnder;
+      roles[top] = _Role.gestureTop;
     }
+    final order = [if (_covered != null && !pages.contains(_covered)) _covered!, ...pages,
+      if (_leaving != null && !pages.contains(_leaving)) _leaving!];
     return PopScope(
       canPop: !_canGoBack,
       onPopInvokedWithResult: (didPop, _) {
@@ -204,23 +201,32 @@ class _PageStackState extends State<PageStack> with WidgetsBindingObserver, Tick
       },
       child: ColoredBox(
         color: Colors.transparent,
-        child: Stack(fit: StackFit.expand, children: children),
+        child: Stack(fit: StackFit.expand, children: [for (final page in order) _frame(context, page, roles[page])]),
       ),
     );
   }
 
-  Widget _frame(BuildContext context, Object page, _Role role) {
+  Widget _frame(BuildContext context, Object page, _Role? role) {
     final interactive = role == _Role.idle || role == _Role.entering || role == _Role.under || role == _Role.gestureTop;
     return KeyedSubtree(
       key: ValueKey<Object>(page),
-      child: _PageTransform(
-        nav: _nav,
-        gesture: _gesture,
-        role: role,
-        edge: _edge,
-        exitFrom: _exitFrom,
-        interactive: interactive,
-        child: Builder(builder: (context) => widget.builder(context, page)),
+      child: Offstage(
+        offstage: role == null,
+        child: TickerMode(
+          enabled: role != null,
+          child: ExcludeFocus(
+            excluding: !interactive,
+            child: _PageTransform(
+              nav: _nav,
+              gesture: _gesture,
+              role: role ?? _Role.idle,
+              edge: _edge,
+              exitFrom: _exitFrom,
+              interactive: interactive,
+              child: Builder(builder: (context) => widget.builder(context, page)),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -236,7 +242,7 @@ class _PageTransform extends AnimatedWidget {
     required this.exitFrom,
     required this.interactive,
     required this.child,
-  }) : super(listenable: Listenable.merge([nav, gesture]));
+  }) : super(listenable: role == _Role.idle ? const AlwaysStoppedAnimation<double>(1) : Listenable.merge([nav, gesture]));
 
   final Animation<double> nav;
   final Animation<double> gesture;
@@ -336,7 +342,7 @@ class _PageTransform extends AnimatedWidget {
                 children: [
                   // 页面本身是透明的：移动中的那一页垫一份与窗口对齐的壁纸，盖住下面那一页（槽位固定，页面状态不丢）。
                   if (_opaque) const WallpaperReplica() else const SizedBox.shrink(),
-                  child,
+                  RepaintBoundary(child: child),
                   IgnorePointer(child: ColoredBox(color: Colors.black.withValues(alpha: scrim.clamp(0.0, 1.0)))),
                 ],
               ),

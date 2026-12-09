@@ -9,11 +9,10 @@ import multiprocessing
 import os
 import subprocess
 import sys
-import time
-import urllib.request
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from room_server.host_launcher import health, startup_check
 from room_server.http_api import create_default_server
 from room_server.version import HOST_VERSION
 from room_server.win_process import logon_environment
@@ -49,7 +48,6 @@ def startup_enabled():
     return actual==subprocess.list2cmdline([*executable_args(),"serve"])
 
 def choose_startup(root,ask,configure=startup):
-    import json
     pref=Path(root)/"startup-choice.json"
     if pref.is_file():return json.loads(pref.read_text(encoding="utf8"))["enabled"]
     choice=bool(ask())
@@ -67,34 +65,31 @@ def launch():
     ui = base / "agents_client.exe"
     if not ui.is_file():
         raise FileNotFoundError(f"未找到 Windows 前端 {ui}")
-    choose_startup(Path(os.environ["LOCALAPPDATA"])/"AgentsHost",lambda:ctypes.windll.user32.MessageBoxW(None,"要在每次登录 Windows 时自动启动 AgentsHost 吗？\n\n自动启动后，打开客户端就能直接连上。以后可以在任务栏右下角的 AgentsHost 图标菜单里关闭。","AgentsHost",0x24)==6)
-    env = logon_environment()
-    for key in ("AGENTS_CODEX_EXE", "AGENTS_AGY_EXE"):
-        if key in os.environ:
-            env[key] = os.environ[key]
-    subprocess.Popen([*executable_args(), "serve"], creationflags=subprocess.CREATE_NO_WINDOW, env=env)
-    for _ in range(60):
-        try:
-            with urllib.request.urlopen("http://127.0.0.1:18820/api/v1/health", timeout=0.5) as response:
-                if json.load(response).get("appId") == "agents-host":
-                    break
-        except (OSError, ValueError):
-            pass
-        time.sleep(0.2)
-    else:
-        notify("AgentsHost", "AgentsHost 没有按时启动。\n\n请看看任务栏右下角的 AgentsHost 图标是否已经在运行；也可以从开始菜单打开「AgentsHost → 环境诊断」查看原因。", error=True)
-        return
+    root = Path(os.environ["LOCALAPPDATA"]) / "AgentsHost"
+    choose_startup(root, lambda: ctypes.windll.user32.MessageBoxW(
+        None, "要在每次登录 Windows 时自动启动 AgentsHost 吗？\n\n自动启动后，打开客户端就能直接连上。"
+        "以后可以在任务栏右下角的 AgentsHost 图标菜单里关闭。", "AgentsHost", 0x24
+    ) == 6)
+    if not health(18820):
+        env = logon_environment()
+        for key in ("AGENTS_CODEX_EXE", "AGENTS_AGY_EXE", "AGENTS_DSH_EXE", "DSH_HOME"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        ok, message = startup_check(executable_args(), root, 18820, env=env)
+        if not ok:
+            notify("AgentsHost", message, error=True)
+            return
     subprocess.Popen([str(ui)], cwd=base)
 
 
 def tray(server, loop, done, root):
     import pystray
-    from PIL import Image, ImageDraw
+    from importlib.resources import files
+    from PIL import Image
 
-    im = Image.new("RGBA", (64, 64), (29, 46, 78, 255))
-    d = ImageDraw.Draw(im)
-    d.ellipse((11, 11, 53, 53), outline="white", width=5)
-    d.ellipse((26, 26, 38, 38), fill="#9ae6ce")
+    with files("room_server").joinpath("agents.png").open("rb") as stream:
+        with Image.open(stream) as source:
+            im = source.convert("RGBA")
 
     def pair(*_):
         async def fresh():
@@ -197,7 +192,7 @@ def main():
     parser.add_argument("--pair-file")
     args = parser.parse_args()
     if args.command in ("start", "diagnose"):
-        from room_server.host_launcher import diagnostics, startup_check
+        from room_server.host_launcher import diagnostics
 
         if not 1 <= args.port <= 65535:
             parser.error("--port must be between 1 and 65535")

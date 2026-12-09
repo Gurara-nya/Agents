@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -31,8 +32,15 @@ class RoomController extends ChangeNotifier {
   int _snapshotCursor = 0;
   int _loadGeneration = 0;
   final RoomBackend backend;
+  Completer<void>? _initialReady;
+  int _viewEdits = 0;
+  final _runReads = <String, Future<OrchestratorRun?>>{};
+  final _wantedRunRevision = <String, int>{};
+  final _unversionedRunChanges = <String>{};
+  SendMessageRequest? _unconfirmedSend;
 
   bool loading = true;
+  bool hasSnapshot = false;
   bool loadingOlder = false;
   bool hasMoreHistory = false;
   String? _nextBefore;
@@ -52,6 +60,10 @@ class RoomController extends ChangeNotifier {
   List<RunSummary> runs = const [];
   String? runsNextBefore;
   bool loadingMoreRuns = false;
+  bool loadingRuns = false;
+  int _runListRequest = 0;
+  Object? runListError;
+  final runReadErrors = <String, Object>{};
   final Map<String, OrchestratorRun> runDetails = {};
   final Map<String, List<RunLogEntry>> runLogs = {};
   final Map<String, int?> runLogsNextBefore = {};
@@ -75,8 +87,12 @@ class RoomController extends ChangeNotifier {
   final List<String> _order = [];
   final Map<String, ValueNotifier<Message>> _messages = {};
   final List<BackendEvent> _buffer = [];
+  bool _replaying = false;
+  bool _roundsDirty = false;
   final Map<String, _PendingDelta> _pendingDeltas = {};
+  final _bodyLengths = Expando<int>();
   final Set<String> _resyncingMessages = {};
+  final Set<String> _repeatMessageSync = {};
   bool _deltaFrameScheduled = false;
   Timer? _viewSyncTimer;
   bool _suppressViewSync = false;
@@ -310,6 +326,7 @@ class RoomController extends ChangeNotifier {
 
   void _scheduleViewSync() {
     if (_suppressViewSync || !capabilities.roomsView || _disposed) return;
+    _viewEdits++;
     _viewSyncTimer?.cancel();
     _viewSyncTimer = Timer(const Duration(milliseconds: 450), () {
       if (_disposed) return;
@@ -336,6 +353,10 @@ class RoomController extends ChangeNotifier {
       .length;
 
   void _rebuildRounds() {
+    if (_replaying) {
+      _roundsDirty = true;
+      return;
+    }
     final rounds = <TimelineRound>[];
     final byId = <String, TimelineRound>{};
     _roundOf.clear();
@@ -344,6 +365,7 @@ class RoomController extends ChangeNotifier {
 
     // 预索引：turnKey -> 回合消息 ID、被引用的消息 ID、跨成员交接来源 ID。
     final byTurnKey = <String, String>{};
+    Map<(String, bool, String, String), (int, String)>? legacyParents;
     final repliedTo = <String>{};
     final handoffSources = <String>{};
     for (final id in _order) {
@@ -390,21 +412,12 @@ class RoomController extends ChangeNotifier {
           parentId = parent.id;
         }
       } else if (m.id.startsWith('post_') && m.body.trim().isNotEmpty) {
-        // 兼容未回填 producerTurnKey 的旧宿主记录：仅在同轮同作者且正文一致时折叠。
+        // Old posts match the earliest turn with the same author, body and round or reply parent.
+        legacyParents ??= _legacyParents();
         final norm = _normText(m.body);
-        for (final otherId in _order) {
-          if (otherId == m.id) continue;
-          final other = _messages[otherId]?.value;
-          if (other == null || other.isEvent || other.isUser || other.processRef == null) continue;
-          if (other.authorId != m.authorId) continue;
-          final sameRound = (m.roundId != null && other.roundId == m.roundId) ||
-              (m.replyToId != null && other.replyToId == m.replyToId);
-          if (!sameRound) continue;
-          if (other.body.trim().isNotEmpty && _normText(other.body) == norm) {
-            parentId = other.id;
-            break;
-          }
-        }
+        final byRound = m.roundId == null ? null : legacyParents[(m.authorId, true, m.roundId!, norm)];
+        final byReply = m.replyToId == null ? null : legacyParents[(m.authorId, false, m.replyToId!, norm)];
+        parentId = byRound == null || (byReply != null && byReply.$1 < byRound.$1) ? byReply?.$2 : byRound.$2;
       }
       if (parentId != null) {
         _foldedInto[m.id] = parentId;
@@ -446,6 +459,18 @@ class RoomController extends ChangeNotifier {
       if (parentRound != null) _roundOf[entry.key] = parentRound;
     }
     _rounds = rounds;
+  }
+
+  Map<(String, bool, String, String), (int, String)> _legacyParents() {
+    final result = <(String, bool, String, String), (int, String)>{};
+    for (final (index, id) in _order.indexed) {
+      final m = _messages[id]!.value;
+      if (m.isEvent || m.isUser || m.processRef == null || m.body.trim().isEmpty) continue;
+      final text = _normText(m.body);
+      if (m.roundId case final key?) result.putIfAbsent((m.authorId, true, key, text), () => (index, id));
+      if (m.replyToId case final key?) result.putIfAbsent((m.authorId, false, key, text), () => (index, id));
+    }
+    return result;
   }
 
   // ---------------------------------------------------------------------------
@@ -559,11 +584,30 @@ class RoomController extends ChangeNotifier {
     return out;
   }
 
+  Future<void> open() {
+    if (_initialReady == null) {
+      _initialReady = Completer<void>();
+      unawaited(load());
+    }
+    return _initialReady!.future;
+  }
+
+  void _finishOpening() {
+    final ready = _initialReady;
+    if (ready != null && !ready.isCompleted) ready.complete();
+  }
+
+  void invalidateLoad() {
+    _loadGeneration++;
+    _finishOpening();
+  }
+
   Future<void> load() async {
     final generation = ++_loadGeneration;
+    final viewEdits = _viewEdits;
     loading = true;
     error = null;
-    _pendingDeltas.clear();
+    if (_pendingDeltas.isNotEmpty) flushPendingDeltas();
     _notify();
     try {
       final snap = await backend.loadRoom(roomId, bounded: capabilities.snapshotV2 || capabilities.messagesRounds);
@@ -612,13 +656,15 @@ class RoomController extends ChangeNotifier {
       selectedArtifact.value ??= artifacts.isEmpty ? null : artifacts.first.id;
       _nextBefore = _order.isEmpty ? null : _order.first;
       hasMoreHistory = capabilities.messagesRounds && snap.messages.length >= 80;
+      if (snap.view case final prefs?) {
+        if (_viewEdits == viewEdits) _applyViewPrefs(prefs);
+      }
+      if (snap.roundsPage case final page?) _applyRoundPage(page);
       loading = false;
-      final buffered = List.of(_buffer);
-      _buffer.clear();
-      buffered.forEach(_apply);
-      flushPendingDeltas();
-      if (capabilities.roomsView) unawaited(_loadViewPrefs(generation));
-      if (capabilities.messagesRounds) unawaited(_loadInitialRounds(generation));
+      hasSnapshot = true;
+      _replayBuffered();
+      if (snap.view == null && capabilities.roomsView) unawaited(_loadViewPrefs(generation, viewEdits));
+      if (snap.roundsPage == null && capabilities.messagesRounds) unawaited(_loadInitialRounds(generation));
       if (capabilities.plansGate) unawaited(_loadPlans(generation));
       if (capabilities.reviews) unawaited(_loadReviews(generation));
       if (capabilities.roomsMemory) unawaited(_loadMemoryProposals(generation));
@@ -635,41 +681,50 @@ class RoomController extends ChangeNotifier {
       DiagLog.record('room.load:$roomId', e);
       error = e;
       loading = false;
+      if (hasSnapshot) {
+        _replayBuffered();
+      }
     }
+    _finishOpening();
     _notify();
   }
 
-  Future<void> _loadViewPrefs(int generation) async {
+  void _applyViewPrefs(RoomViewPrefs prefs) {
+    _suppressViewSync = true;
+    try {
+      final filter = prefs.authorFilter.toSet();
+      if (!setEquals(authorFilter.value, filter)) authorFilter.value = filter;
+      showEvents.value = prefs.showEvents;
+      if (!mapEquals(_roundCollapsed, prefs.rounds)) {
+        _roundCollapsed..clear()..addAll(prefs.rounds);
+        foldTick.value++;
+      }
+    } finally {
+      _suppressViewSync = false;
+    }
+  }
+
+  Future<void> _loadViewPrefs(int generation, int viewEdits) async {
     try {
       final prefs = await backend.getRoomView(roomId);
-      if (_disposed || generation != _loadGeneration) return;
-      _suppressViewSync = true;
-      try {
-        if (prefs.authorFilter.isNotEmpty) {
-          authorFilter.value = prefs.authorFilter.toSet();
-        }
-        showEvents.value = prefs.showEvents;
-        if (prefs.rounds.isNotEmpty) {
-          _roundCollapsed.addAll(prefs.rounds);
-          foldTick.value++;
-        }
-      } finally {
-        _suppressViewSync = false;
-      }
+      if (_disposed || generation != _loadGeneration || viewEdits != _viewEdits) return;
+      _applyViewPrefs(prefs);
     } on Object catch (e) {
       DiagLog.record('room.getView', e);
     }
+  }
+
+  void _applyRoundPage(RoundsPage page) {
+    serverRounds = page.items;
+    final loaded = {for (final r in _rounds) r.id};
+    if (page.nextBefore != null || page.items.any((r) => !loaded.contains(r.id))) hasMoreHistory = true;
   }
 
   Future<void> _loadInitialRounds(int generation) async {
     try {
       final page = await backend.listRounds(roomId, limit: 30);
       if (_disposed || generation != _loadGeneration) return;
-      serverRounds = page.items;
-      final loadedRoundIds = {for (final r in _rounds) r.id};
-      if (page.nextBefore != null || page.items.any((r) => !loadedRoundIds.contains(r.id))) {
-        hasMoreHistory = true;
-      }
+      _applyRoundPage(page);
       _notify();
     } on Object catch (e) {
       DiagLog.record('room.listRounds', e);
@@ -714,10 +769,22 @@ class RoomController extends ChangeNotifier {
   Future<void> refreshMemoryProposals() => _loadMemoryProposals(_loadGeneration);
 
   Future<void> _loadRuns(int generation) async {
+    final request = ++_runListRequest;
+    loadingRuns = true;
+    runListError = null;
+    _notify();
+    final before = {for (final run in runs) run.id: run.revision};
     try {
       final page = await backend.listRuns(roomId, limit: 30);
-      if (_disposed || generation != _loadGeneration) return;
-      runs = page.runs;
+      if (_disposed || generation != _loadGeneration || request != _runListRequest) return;
+      final current = {for (final run in runs) run.id: run};
+      final listed = {for (final run in page.runs) run.id};
+      runs = [
+        for (final run in runs)
+          if (!listed.contains(run.id) && before[run.id] != run.revision) run,
+        for (final run in page.runs)
+          if ((current[run.id]?.revision ?? -1) > run.revision) current[run.id]! else run,
+      ];
       runsNextBefore = page.nextBefore;
       final preferred = selectedRunId.value != null && runs.any((r) => r.id == selectedRunId.value)
           ? selectedRunId.value
@@ -734,7 +801,14 @@ class RoomController extends ChangeNotifier {
         }
       }
     } on Object catch (e) {
+      if (_disposed || generation != _loadGeneration || request != _runListRequest) return;
+      runListError = e;
       DiagLog.record('room.listRuns', e);
+    } finally {
+      if (request == _runListRequest) {
+        loadingRuns = false;
+        _notify();
+      }
     }
   }
 
@@ -764,24 +838,59 @@ class RoomController extends ChangeNotifier {
     await Future.wait([refreshRun(runId), refreshRunLogs(runId)]);
   }
 
-  Future<OrchestratorRun?> refreshRun(String runId) async {
+  Future<OrchestratorRun?> refreshRun(String runId, {int? revision}) {
+    if (_disposed) return Future.value();
+    if (revision != null && revision > 0) {
+      final known = runDetails[runId];
+      if (known != null && known.revision >= revision) return Future.value(known);
+      if (revision > (_wantedRunRevision[runId] ?? 0)) _wantedRunRevision[runId] = revision;
+    } else if (revision != null && _runReads.containsKey(runId)) {
+      _unversionedRunChanges.add(runId);
+    }
+    return _runReads.putIfAbsent(runId, () => _readRun(runId).whenComplete(() {
+      _runReads.remove(runId);
+      _wantedRunRevision.remove(runId);
+      _unversionedRunChanges.remove(runId);
+    }));
+  }
+
+  Future<OrchestratorRun?> _readRun(String runId) async {
+    runReadErrors.remove(runId);
+    var retriedRevision = 0;
     try {
-      final full = await backend.getRun(roomId, runId);
-      if (_disposed) return full;
-      _storeRun(full);
-      return full;
+      while (!_disposed) {
+        final full = await backend.getRun(roomId, runId);
+        if (_disposed) return full;
+        _storeRun(full);
+        final wanted = _wantedRunRevision[runId] ?? 0;
+        if (_unversionedRunChanges.remove(runId)) continue;
+        if (wanted > full.revision && wanted > retriedRevision) {
+          retriedRevision = wanted;
+          continue;
+        }
+        return full;
+      }
+      return null;
     } on Object catch (e) {
+      if (!_disposed) {
+        runReadErrors[runId] = e;
+        _notify();
+      }
       DiagLog.record('room.getRun:$runId', e);
       return null;
     }
   }
 
   Future<void> refreshRunLogs(String runId, {int? beforeSeq, String? kind}) async {
+    final atStart = runLogs[runId]?.lastOrNull?.seq ?? 0;
     try {
       final page = await backend.listRunLogs(roomId, runId, beforeSeq: beforeSeq, kind: kind, limit: 100);
       if (_disposed) return;
       if (beforeSeq == null) {
-        runLogs[runId] = page.logs;
+        final last = page.logs.lastOrNull?.seq ?? 0;
+        final newer = (runLogs[runId] ?? const <RunLogEntry>[])
+            .where((entry) => entry.seq > last && entry.seq > atStart && (kind == null || entry.kind == kind));
+        runLogs[runId] = [...page.logs, ...newer];
       } else {
         final existing = {for (final e in runLogs[runId] ?? const <RunLogEntry>[]) e.seq};
         runLogs[runId] = [
@@ -796,15 +905,22 @@ class RoomController extends ChangeNotifier {
     }
   }
 
-  void _storeRun(OrchestratorRun full) {
-    runDetails[full.id] = full;
-    final sum = full.toSummary();
-    final idx = runs.indexWhere((r) => r.id == full.id);
-    if (idx >= 0) {
-      runs = [for (var i = 0; i < runs.length; i++) i == idx ? sum : runs[i]];
-    } else {
+  bool _mergeRunSummary(RunSummary sum) {
+    final idx = runs.indexWhere((r) => r.id == sum.id);
+    if (idx < 0) {
       runs = [sum, ...runs];
+    } else {
+      if (sum.revision <= runs[idx].revision) return false;
+      runs = [for (var i = 0; i < runs.length; i++) i == idx ? sum : runs[i]];
     }
+    return true;
+  }
+
+  void _storeRun(OrchestratorRun full) {
+    final known = runs.where((r) => r.id == full.id).firstOrNull;
+    if (known != null && full.revision < known.revision) return;
+    runDetails[full.id] = full;
+    _mergeRunSummary(full.toSummary());
     selectedRunId.value ??= full.id;
     _notify();
   }
@@ -1149,12 +1265,14 @@ class RoomController extends ChangeNotifier {
       final nextText = d.text.toString();
       final nextThought = d.thought.toString();
       if (nextText.isEmpty && nextThought.isEmpty && d.revision == null) continue;
-      n.value = m.copyWith(
+      final next = m.copyWith(
         body: nextText.isEmpty ? m.body : m.body + nextText,
         thoughts: nextThought.isEmpty ? m.thoughts : m.thoughts + nextThought,
         revision: (d.revision != null && d.revision! > m.revision) ? d.revision : m.revision,
         updatedAt: d.updatedAt ?? m.updatedAt,
       );
+      _bodyLengths[next] = (_bodyLengths[m] ?? m.body.runes.length) + d.codepoints;
+      n.value = next;
     }
   }
 
@@ -1170,19 +1288,25 @@ class RoomController extends ChangeNotifier {
   }
 
   Future<void> _resyncMessage(String messageId) async {
-    if (_disposed || !_resyncingMessages.add(messageId)) return;
+    if (_disposed) return;
+    if (!_resyncingMessages.add(messageId)) {
+      _repeatMessageSync.add(messageId);
+      return;
+    }
     try {
-      final freshMsg = await backend.getMessage(roomId, messageId);
-      if (_disposed) return;
-      _pendingDeltas.remove(messageId);
-      final n = _messages[messageId];
-      if (n != null && freshMsg.revision >= n.value.revision) {
-        n.value = freshMsg;
-      }
+      do {
+        _repeatMessageSync.remove(messageId);
+        final freshMsg = await backend.getMessage(roomId, messageId);
+        if (_disposed) return;
+        flushPendingDeltas();
+        final n = _messages[messageId];
+        if (n != null && freshMsg.revision >= n.value.revision) n.value = freshMsg;
+      } while (_repeatMessageSync.contains(messageId));
     } on Object catch (e) {
       DiagLog.record('room.resyncMessage:$messageId', e);
     } finally {
       _resyncingMessages.remove(messageId);
+      _repeatMessageSync.remove(messageId);
     }
   }
 
@@ -1195,9 +1319,10 @@ class RoomController extends ChangeNotifier {
       final n = _messages[e.messageId];
       if (n == null) return;
       final pending = _pendingDeltas[e.messageId];
-      final currentBodyRunes = n.value.body.runes.length + (pending?.text.toString().runes.length ?? 0);
       var textToAppend = e.text;
       if (e.offset != null && textToAppend.isNotEmpty) {
+        final length = _bodyLengths[n.value] ??= n.value.body.runes.length;
+        final currentBodyRunes = length + (pending?.codepoints ?? 0);
         final off = e.offset!;
         if (off > currentBodyRunes) {
           // 检测到中间缺口：触发单条消息重拉兜底。
@@ -1216,7 +1341,10 @@ class RoomController extends ChangeNotifier {
       }
       if (textToAppend.isEmpty && e.thought.isEmpty && e.revision == null) return;
       final acc = _pendingDeltas.putIfAbsent(e.messageId, _PendingDelta.new);
-      if (textToAppend.isNotEmpty) acc.text.write(textToAppend);
+      if (textToAppend.isNotEmpty) {
+        acc.text.write(textToAppend);
+        acc.codepoints += textToAppend.runes.length;
+      }
       if (e.thought.isNotEmpty) acc.thought.write(e.thought);
       if (e.revision != null && (acc.revision == null || e.revision! > acc.revision!)) {
         acc.revision = e.revision;
@@ -1400,26 +1528,26 @@ class RoomController extends ChangeNotifier {
       case AcpProfileUpdated():
         break;
       case RunCreatedEvent(:final run):
-        final idx = runs.indexWhere((r) => r.id == run.id);
-        runs = idx >= 0
-            ? [for (var i = 0; i < runs.length; i++) i == idx ? run : runs[i]]
-            : [run, ...runs];
-        selectedRunId.value = run.id;
+        if (!_mergeRunSummary(run)) break;
+        selectedRunId.value ??= run.id;
         unawaited(refreshRun(run.id));
         unawaited(refreshRunLogs(run.id));
         _notify();
-      case RunUpdatedEvent(:final runId):
-      case RunPlanUpdatedEvent(:final runId):
-      case RunTaskUpdatedEvent(:final runId):
-      case RunChannelUpdatedEvent(:final runId):
-      case RunCheckRecordedEvent(:final runId):
-      case RunWorktreeConflictEvent(:final runId):
-      case RunUserItemUpdatedEvent(:final runId):
-        unawaited(refreshRun(runId));
+      case RunUpdatedEvent(:final runId, :final revision):
+      case RunPlanUpdatedEvent(:final runId, :final revision):
+      case RunTaskUpdatedEvent(:final runId, :final revision):
+      case RunChannelUpdatedEvent(:final runId, :final revision):
+      case RunCheckRecordedEvent(:final runId, :final revision):
+      case RunWorktreeConflictEvent(:final runId, :final revision):
+      case RunUserItemUpdatedEvent(:final runId, :final revision):
+        unawaited(refreshRun(runId, revision: revision));
       case RunLogAppendedEvent(:final runId, :final entry):
         final list = runLogs[runId] ?? const <RunLogEntry>[];
-        if (!list.any((e) => e.seq == entry.seq)) {
+        if (list.isEmpty || list.last.seq < entry.seq) {
           runLogs[runId] = [...list, entry];
+          _notify();
+        } else if (!list.any((e) => e.seq == entry.seq)) {
+          runLogs[runId] = [...list, entry]..sort((a, b) => a.seq.compareTo(b.seq));
           _notify();
         }
       case OrchestratorHabitsUpdatedEvent():
@@ -1585,13 +1713,15 @@ class RoomController extends ChangeNotifier {
     Json? orchestrate,
     DebateOptions? discussion,
   }) async {
-    final req = SendMessageRequest(
-      clientMessageId: newId('msg'),
+    final reply = replyTo.value;
+    final selectedBefore = selectedRunId.value;
+    SendMessageRequest request(String id) => SendMessageRequest(
+      clientMessageId: id,
       roomId: roomId,
       body: body,
       mode: mode,
       recipients: recipients,
-      replyToId: replyTo.value?.id,
+      replyToId: reply?.id,
       handoffLimit: handoffLimit,
       doneWhen: doneWhen,
       attachmentIds: attachmentIds,
@@ -1599,43 +1729,62 @@ class RoomController extends ChangeNotifier {
       orchestrate: orchestrate,
       discussion: mode == SendMode.discuss ? discussion : null,
     );
+    // A retry after a lost acknowledgement must address the same host transaction.
+    final pending = _unconfirmedSend;
+    final req = pending != null &&
+            jsonEncode(request(pending.clientMessageId).toJson()) == jsonEncode(pending.toJson())
+        ? pending
+        : request(newId('msg'));
     final wakes = mode != SendMode.group && mode != SendMode.orchestrate;
     final firstHop = req.firstWake;
     _apply(MessageCreated(Message(
       id: req.clientMessageId,
       roomId: roomId,
       authorId: userId,
-      to: wakes ? firstHop : const [],
+      to: req.recipients,
       replyToId: req.replyToId,
       createdAt: DateTime.now(),
       body: body,
+      revision: 0,
       deliveries: {if (wakes) for (final m in firstHop) m: DeliveryState.queued},
       deliveryRecords: {if (wakes) for (final m in firstHop) m: const DeliveryRecord(state: 'queued')},
       attachmentIds: attachmentIds,
       meta: {'mode': mode.name},
     )));
-    replyTo.value = null;
     try {
-      await backend.sendMessage(req);
-    } on BackendException catch (e) {
-      if (_disposed) rethrow;
-      if (e.code == 'run_limit') {
-        final removed = _messages.remove(req.clientMessageId);
-        if (removed != null) {
-          _order.remove(req.clientMessageId);
-          removed.dispose();
-          _rebuildRounds();
-          _notify();
+      final receipt = await backend.sendMessage(req);
+      if (_disposed) return;
+      if (receipt.message case final message?) _apply(MessageCreated(message));
+      if (receipt.run case final run?) {
+        final changed = _mergeRunSummary(run);
+        if (selectedRunId.value == selectedBefore) selectedRunId.value = run.id;
+        if (changed) {
+          unawaited(refreshRun(run.id));
+          unawaited(refreshRunLogs(run.id));
         }
-        rethrow;
-      }
-      final record = _messages[req.clientMessageId];
-      if (record != null) {
-        record.value = record.value.copyWith(state: e.status == null ? MessageState.uncertain : MessageState.failed);
         _notify();
       }
-      rethrow;
+    } on BackendException catch (e) {
+      if (_disposed) rethrow;
+      final record = _messages[req.clientMessageId];
+      // The socket may already have delivered the committed message before HTTP timed out.
+      if (record == null || record.value.revision == 0) {
+        if (e.status == null || e.status! >= 500) {
+          _unconfirmedSend = req;
+          if (record != null) record.value = record.value.copyWith(state: MessageState.uncertain);
+        } else {
+          if (identical(_unconfirmedSend, req)) _unconfirmedSend = null;
+          _messages.remove(req.clientMessageId)?.dispose();
+          _order.remove(req.clientMessageId);
+          fresh.remove(req.clientMessageId);
+          _rebuildRounds();
+        }
+        _notify();
+        rethrow;
+      }
     }
+    if (identical(_unconfirmedSend, req)) _unconfirmedSend = null;
+    if (identical(replyTo.value, reply)) replyTo.value = null;
   }
 
   Future<void> relay(RelayCommand command) => backend.relayControl(roomId, command);
@@ -1685,13 +1834,30 @@ class RoomController extends ChangeNotifier {
     highlight.value = resolvedId;
   }
 
+  void _replayBuffered() {
+    _replaying = true;
+    try {
+      final buffered = List.of(_buffer);
+      _buffer.clear();
+      buffered.forEach(_apply);
+      flushPendingDeltas();
+    } finally {
+      _replaying = false;
+      if (_roundsDirty) {
+        _roundsDirty = false;
+        _rebuildRounds();
+      }
+    }
+  }
+
   void _notify() {
-    if (!_disposed) notifyListeners();
+    if (!_disposed && !_replaying) notifyListeners();
   }
 
   @override
   void dispose() {
     _disposed = true;
+    invalidateLoad();
     _viewSyncTimer?.cancel();
     _pendingDeltas.clear();
     for (final n in _messages.values) {
@@ -1712,6 +1878,7 @@ class RoomController extends ChangeNotifier {
 }
 
 class _PendingDelta {
+  int codepoints = 0;
   final StringBuffer text = StringBuffer();
   final StringBuffer thought = StringBuffer();
   int? revision;

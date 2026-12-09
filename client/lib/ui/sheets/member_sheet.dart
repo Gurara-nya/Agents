@@ -5,6 +5,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../members/agent_page.dart';
 import '../widgets/common.dart';
+import '../widgets/flow_loading.dart';
 import 'member_admin.dart';
 import 'sheet.dart';
 
@@ -121,7 +122,7 @@ class _WorktreeMergeDialogState extends State<_WorktreeMergeDialog> {
           ),
           const SizedBox(height: 12),
           if (_loading)
-            const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
+            const Padding(padding: EdgeInsets.all(24), child: FlowLoading('正在读取成员'))
           else if (p != null) ...[
             SheetRow(label: '分支', icon: Icons.account_tree_outlined, child: Text(p.branch, style: monoStyle(context, size: 12))),
             if (p.baseCommit != null && p.baseCommit!.isNotEmpty)

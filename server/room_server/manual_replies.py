@@ -79,7 +79,7 @@ class ManualReplies:
         if override is not None:
             if not isinstance(override, dict):
                 raise ApiError(400, "invalid_request", "交付参数无效", field="handoff")
-            names = strings(override.get("to") or [], "handoff.to")
+            names = strings(override["to"], "handoff.to") if "to" in override else (request or {}).get("names", [])
             # 只改了收件人或方式、没写说明时，沿用回复里交付块写的说明。
             note = (
                 override["note"].strip()

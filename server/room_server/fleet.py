@@ -2,7 +2,9 @@
 
 import asyncio
 import logging
+import os
 import secrets
+import subprocess
 import time
 import uuid
 from collections import defaultdict
@@ -16,7 +18,7 @@ from .file_store import ApiError
 from .google_desktop import GoogleDesktop, folder_path
 from .ledger import digest
 from .models import utc_now_iso
-from .native import adapter, executable
+from .native import RpcRejected, adapter, executable
 from .native_projects import NativeProjects, attach_codex, verify_codex
 
 
@@ -252,8 +254,6 @@ class Fleet:
                 with self.store.transaction():
                     self.store.bind(room, member, native_id, model)
         token = secrets.token_urlsafe(32) if member != "scribe" else None
-        if token:
-            self.store.db.register_member_token(token=token, room_id=room, member_id=member)
         peer = (
             self.profiles.peer(vendor, cwd, self.url, token, settings)
             if vendor.startswith("acp:")
@@ -262,10 +262,12 @@ class Fleet:
         peer.launch_cwd = cwd
         peer.on_limits = lambda value: self.record_limits(vendor, value)
         peer.settings = settings
-        if vendor == "google":
+        if vendor in ("google", "deepseek"):
             peer.on_applied_change = lambda: self.applied_changed(room, member, peer)
         peer.project_id = desktop
         peer.desktop_store = bool(desktop)
+        if token:
+            self.store.db.register_member_token(token=token, room_id=room, member_id=member)
         self.peers[key] = (peer, writable, token)
         try:
             await peer.start()
@@ -290,9 +292,18 @@ class Fleet:
                 native_id = result["thread"]["id"]
                 with self.store.transaction():
                     self.store.bind(room, member, native_id, model)
-            if desktop and vendor == "openai" and native_id:
-                await attach_codex(peer, native_id, desktop, cwd, mapping.get("previousNativeProjectIds", []))
-            sid = await peer.setup(native_id, model, writable)
+            try:
+                if desktop and vendor == "openai" and native_id:
+                    await attach_codex(peer, native_id, desktop, cwd, mapping.get("previousNativeProjectIds", []))
+                sid = await peer.setup(native_id, model, writable)
+            except RpcRejected as exc:
+                if vendor != "openai" or not native_id or str(exc) != f"no rollout found for thread id {native_id}":
+                    raise
+                if self.store.obj("unstartedCodexThread", *key) != native_id:
+                    raise ApiError(409, "native_session_unavailable", "Codex 找不到该历史会话，请核对原生会话绑定。") from exc
+                # app-server can keep a new thread in memory until the first turn.
+                native_id = None
+                sid = await peer.setup(None, model, writable)
             if native_id and native_id != sid:
                 raise Conflict("运行时返回了不同的会话 ID")
             if desktop and vendor == "openai":
@@ -318,6 +329,15 @@ class Fleet:
                 raise Conflict("原生会话报告的工作目录与成员配置不一致")
             with self.store.transaction():
                 self.store.bind(room, member, sid, model)
+                if vendor == "openai" and not native_id:
+                    self.store.save("unstartedCodexThread", *key, sid)
+                if vendor == "openai" and self.store.obj("unstartedCodexThread", *key) == sid:
+                    def before_first_turn():
+                        with self.store.transaction():
+                            if self.store.obj("unstartedCodexThread", *key) == sid:
+                                self.store.save("unstartedCodexThread", *key, None)
+
+                    peer.before_first_turn = before_first_turn
                 self.settings.observed(room, member, peer)
                 if desktop:
                     self.native.record(
@@ -409,12 +429,18 @@ class Fleet:
 
     async def runtimes(self):
         async def describe(vendor):
-            info = {"id": vendor, "name": "Codex" if vendor == "openai" else "Agy", "instances": []}
+            info = {"id": vendor, "name": {"openai": "Codex", "google": "Agy", "deepseek": "DeepSeek Harness"}[vendor], "instances": []}
             try:
                 if vendor not in self.versions:
                     path = await asyncio.to_thread(executable, vendor)
+                    args, env = [path, "--version"], None
+                    if vendor == "deepseek":
+                        from .deepseek import launch_args
+
+                        args, env = launch_args(path, ["--version"])
                     p = await asyncio.create_subprocess_exec(
-                        path, "--version", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+                        *args, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                     )
                     try:
                         raw, _ = await asyncio.wait_for(p.communicate(), 8)
@@ -422,6 +448,8 @@ class Fleet:
                         p.kill()
                         await p.wait()
                         raise
+                    if p.returncode:
+                        raise RuntimeError(f"{info['name']} 版本查询失败，退出码 {p.returncode}")
                     self.versions[vendor] = (str(path), raw.decode(errors="replace").strip())
                 info["path"], info["version"] = self.versions[vendor]
                 info["available"] = True
@@ -445,7 +473,7 @@ class Fleet:
                     )
             return info
 
-        native = await asyncio.gather(describe("openai"), describe("google"))
+        native = await asyncio.gather(describe("openai"), describe("google"), describe("deepseek"))
         return native + [
             {
                 "id": p["vendor"],
@@ -471,7 +499,7 @@ class Fleet:
                 ],
                 "nextCursor": None,
             }
-        if vendor not in ("openai", "google"):
+        if vendor not in ("openai", "google", "deepseek"):
             raise ValueError("未知运行时")
         peer = self.factory(vendor, self.root)
         try:
@@ -589,7 +617,50 @@ class Fleet:
             self.store.save("catalog", "", "google", state)
         return setup
 
+    async def deepseek_catalog(self, model=None, *, refresh=False):
+        vendor = "deepseek"
+        async with self.catalog_locks[vendor]:
+            cached = self.store.obj("catalog", "", vendor, {})
+            if not refresh and cached.get("models") and (model is None or model in cached.get("details", {})):
+                return cached
+            directory = self.root / "model-catalog" / vendor
+            directory.mkdir(parents=True, exist_ok=True)
+            peer = self.factory(vendor, directory)
+            peer.settings = {"accessMode": "read-only"}
+            try:
+                await peer.start()
+                sid = cached.get("catalogSessionId")
+                if sid:
+                    from agy_acp.client import AcpRpcError
+
+                    try:
+                        options = await peer.open_native(sid)
+                    except AcpRpcError as exc:
+                        if not exc.is_not_found and "not found" not in str(exc).casefold():
+                            raise
+                        # This session belongs exclusively to model discovery.
+                        options = await peer.open_native(None)
+                else:
+                    options = await peer.open_native(None)
+                if model is not None:
+                    options = await peer.select_options(options, model)
+                metadata, selected = peer.catalog_data(options)
+                models = [m["id"] for m in metadata]
+                details = {} if refresh else {k: v for k, v in cached.get("details", {}).items() if k in models}
+                details[selected["model"]] = selected
+                value = {"catalogSessionId": peer.sid, "models": models, "modelDetails": metadata,
+                         "details": details, "checkedAt": utc_now_iso()}
+                with self.store.transaction():
+                    self.store.save("catalog", "", vendor, value)
+                self.options[vendor] = models
+                return value
+            finally:
+                await peer.close()
+
     async def refresh_catalog(self, vendor):
+        if vendor == "deepseek":
+            await self.deepseek_catalog(refresh=True)
+            return self.model_catalog(vendor)
         if vendor.startswith("acp:") or vendor == "manual":
             return self.model_catalog(vendor)
         async with self.catalog_locks[vendor]:
