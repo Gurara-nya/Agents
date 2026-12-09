@@ -45,6 +45,24 @@ class Structure(unittest.IsolatedAsyncioTestCase):
     call = _Platform.call
     turn = _Platform.turn
 
+    async def test_ds_seat_prepares_in_normal_desktop_mode_with_other_runtimes_offline(self):
+        await self.call("POST", "members", {"id": "ds-test", "name": "Luna", "vendor": "deepseek", "model": "ds"}, code=201)
+        room = (await self.call("POST", "projects/p/rooms", {"name": "DS", "memberIds": ["ds-test"]}, code=201))["id"]
+        self.s.bind(room, "ds-test", "dsh-session", "ds")
+        self.s.sql.commit()
+        native = self.host.f.native
+        with (
+            patch.object(native, "enabled", True),
+            patch.object(native, "ensure", AsyncMock(side_effect=OSError("desktop fixture offline"))) as desktop,
+            patch.object(self.host.f, "ensure", AsyncMock(return_value=SimpleNamespace(sid="dsh-session"))) as runtime,
+        ):
+            status = await self.call("POST", f"rooms/{room}/start", {"openCodex": False})
+        result = next(m for m in status["members"] if m["memberId"] == "ds-test")
+        self.assertEqual((result["status"], result["nativeVisibility"], result["sessionId"]), ("ready", "runtimeManaged", "dsh-session"))
+        self.assertEqual((await self.call("GET", f"rooms/{room}/members/ds-test/native"))["sessionId"], "dsh-session")
+        runtime.assert_awaited_once_with(room, "ds-test")
+        self.assertTrue(all(call.args[1] in ("openai", "google") for call in desktop.await_args_list))
+
     async def test_codex_idle_context_uses_current_public_names(self):
         self.s.profiles.patch("astra", {"name": "Luna"}, self.s.profiles.profile("astra")["etag"])
         with self.s.transaction():

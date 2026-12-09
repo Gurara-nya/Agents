@@ -28,7 +28,7 @@ def types(s):
         status=enum("pending", "ready", "error"),
         sessionId=NS,
         nativeProjectId=NS,
-        nativeVisibility=enum("listed", "afterFirstMessage"),
+        nativeVisibility=enum("listed", "afterFirstMessage", "runtimeManaged"),
         desktopAssignment=NS,
         desktopLink=NS,
         checkedAt=S,

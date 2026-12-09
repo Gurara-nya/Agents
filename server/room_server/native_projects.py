@@ -209,6 +209,8 @@ class NativeProjects:
         )
 
     async def ensure(self, project, vendor, refresh=False):
+        if vendor not in ("openai", "google"):
+            raise ApiError(400, "unknown_vendor", "此运行时使用席位工作目录，无需登记桌面项目")
         key = project.id, vendor
         async with self.locks[key]:
             saved = self.mapping(*key)
@@ -341,7 +343,14 @@ class NativeProjects:
             raise ApiError(409, "workspace_unavailable", "成员工作目录不可用")
         profile = self.f.store.profiles.profile(mid)
         vendor = profile["vendor"]
-        if vendor.startswith("acp:") or vendor == "manual":return self.record(room,mid,status="ready",nativeVisibility="runtimeManaged")
+        if vendor == "deepseek":
+            peer = await self.f.ensure(room, mid)
+            return self.record(
+                room, mid, status="ready", nativeVisibility="runtimeManaged",
+                sessionId=peer.sid, nativeProjectId=None, code=None, error=None,
+            )
+        if vendor.startswith("acp:") or vendor == "manual":
+            return self.record(room, mid, status="ready", nativeVisibility="runtimeManaged")
         if self.f.store.obj("forkNative",room,mid) and not (self.f.store.binding(room,mid) or {"native":None})["native"]:
             await self.f.ensure(room,mid)
         mapping = await self.ensure(project, vendor)

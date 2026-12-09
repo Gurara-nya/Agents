@@ -17,7 +17,7 @@ AgentsHost 0.6.0 使用 `http://127.0.0.1:18820/api/v1`。前端复用配对设�
 | `desktopProjectId` | 当前桌面认识的项目 ID。Windows Codex 会给同一项目分配独立的侧栏 ID |
 | `desktopStatus` | `registered` 表示桌面项目登记已核实。`awaitingDesktopRegistration` 表示运行时已有项目，当前 Windows 客户端尚待登记 |
 | `sessionId` | 该席位独立的原生会话 ID |
-| `nativeVisibility` | `listed` 表示原生项目历史返回了该会话。Codex 新建的空会话可能为 `afterFirstMessage`，第一条真实消息后再次核验 |
+| `nativeVisibility` | `listed` 表示原生项目历史返回了该会话。Codex 新建的空会话可能为 `afterFirstMessage`。DS 席位使用 `runtimeManaged`，在席位的工作目录启动或恢复 Harness 会话，并返回原生 `sessionId` |
 | `desktopAssignment` | 已观察到的桌面显式归属 ID。Codex 也可以按原生项目自动归组，此时单个席位的显式回执可为空 |
 | `desktopLink` | Codex 的本机会话深链，适合在用户点击“打开原生会话”时使用 |
 

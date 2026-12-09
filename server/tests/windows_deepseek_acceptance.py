@@ -10,6 +10,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 from urllib.parse import quote
 
 from aiohttp import ClientSession, web
@@ -202,13 +203,33 @@ async def check(live):
                     "GET",
                     f"host/runtimes/deepseek/models/{quote(model, safe='')}/options",
                 )
-                patch = {"permissionPreset": "readOnly"}
+                changes = {"permissionPreset": "readOnly"}
                 if "off" in opts["reasoningEfforts"]:
-                    patch["reasoningEffort"] = "off"
-                saved = await api("PATCH", settings, patch, {"If-Match": seat["etag"]})
+                    changes["reasoningEffort"] = "off"
+                saved = await api(
+                    "PATCH", settings, changes, {"If-Match": seat["etag"]}
+                )
                 assert saved["applied"]["accessMode"] == "read-only"
                 sid = host.s.binding(room, "ds-native")["native"]
                 await host.f.retire(room, "ds-native")
+                # Exercise the desktop start endpoint without opening unrelated vendor desktops.
+                with (
+                    patch.object(host.f.native, "enabled", True),
+                    patch.object(
+                        host.f.native,
+                        "ensure",
+                        AsyncMock(side_effect=OSError("desktop fixture offline")),
+                    ),
+                ):
+                    started = await api("POST", path + "/start", {"openCodex": False})
+                native_seat = next(
+                    m for m in started["members"] if m["memberId"] == "ds-native"
+                )
+                assert (
+                    native_seat["status"],
+                    native_seat["nativeVisibility"],
+                    native_seat["sessionId"],
+                ) == ("ready", "runtimeManaged", sid)
                 sent = await api(
                     "POST",
                     path + "/messages",

@@ -3522,7 +3522,8 @@
           "nativeVisibility": {
             "enum": [
               "listed",
-              "afterFirstMessage"
+              "afterFirstMessage",
+              "runtimeManaged"
             ],
             "type": "string"
           },
