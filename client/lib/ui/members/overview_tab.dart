@@ -12,6 +12,7 @@ import '../sheets/member_sheet.dart';
 import '../sheets/sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/fit_text.dart';
 
 /// 成员单页「概况」标签：状态、当前回合操作、模型/权限一行摘要、会话与工作目录、系统席位摘要。
 class OverviewTab extends StatelessWidget {
@@ -226,7 +227,7 @@ class OverviewTab extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  child: Text(session, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 11.5)),
+                  child: FitText(session, style: monoStyle(context, size: 11.5)),
                 ),
                 IconAction(
                   icon: Icons.content_copy_rounded,
@@ -632,13 +633,7 @@ class _QuickSummaryRow extends StatelessWidget {
             Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.textSecondary)),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.right,
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text),
-              ),
+              child: FitText(value, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text), textAlign: TextAlign.right),
             ),
             if (badge != null) ...[
               const SizedBox(width: 8),
@@ -683,16 +678,11 @@ class _PastSessionRowState extends State<_PastSessionRow> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(shortId(s.sessionId, keep: 22), style: monoStyle(context, size: 11.5, color: c.text)),
-                Text(
-                  [
+                FitText([
                     s.model,
                     if (s.workspace != null) s.workspace!.shownCwd,
                     if (s.endedAt != null) '${relativeLabel(s.endedAt!)}结束',
-                  ].join(' · '),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, height: 1.45, color: c.textTertiary),
-                ),
+                  ].join(' · '), style: TextStyle(fontSize: 11, height: 1.45, color: c.textTertiary), maxLines: 2),
               ],
             ),
           ),

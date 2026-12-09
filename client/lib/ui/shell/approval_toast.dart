@@ -9,6 +9,8 @@ import '../../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 新的原生权限请求从顶部滑入；处理后或超时自动收起。
 class ApprovalToastHost extends StatefulWidget {
@@ -137,7 +139,7 @@ class _ToastState extends State<_Toast> {
     } on Object catch (e) {
       if (!mounted) return;
       setState(() => _busy = null);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('提交失败：$e')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('提交失败：$e'));
     }
   }
 
@@ -167,22 +169,12 @@ class _ToastState extends State<_Toast> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      '${app.nameOf(a.memberId)} 请求${a.action}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.text, height: 1.3),
-                    ),
-                    Text(
-                      () {
+                    FitText('${app.nameOf(a.memberId)} 请求${a.action}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.text, height: 1.3)),
+                    FitText(() {
                         final lines = '\n'.allMatches(a.detail.trim()).length + 1;
                         final flat = a.detail.replaceAll('\n', ' ').trim();
                         return lines > 1 ? '[$lines 行 · 点此展开] $flat' : flat;
-                      }(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: monoStyle(context, size: 11.5, color: c.textSecondary),
-                    ),
+                      }(), style: monoStyle(context, size: 11.5, color: c.textSecondary)),
                   ],
                 ),
               ),

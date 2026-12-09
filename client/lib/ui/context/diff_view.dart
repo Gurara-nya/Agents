@@ -100,9 +100,12 @@ List<_SplitRow> _toSplitRows(List<_Line> lines) {
 
 /// F17-FE 差异查看器：支持统一（Unified）/ 并排（Split）切换、改动块（Hunk）上下跳转导航、双行号与语法高亮。
 class DiffView extends StatefulWidget {
-  const DiffView({super.key, required this.diff, this.initialSplit = false});
+  const DiffView({super.key, required this.diff, this.initialSplit = false, this.fileName});
   final String diff;
   final bool initialSplit;
+
+  /// 改动的文件名，用于选择语法高亮的语言；不传时从差异头（+++ b/路径）里找。
+  final String? fileName;
 
   @override
   State<DiffView> createState() => _DiffViewState();
@@ -110,6 +113,19 @@ class DiffView extends StatefulWidget {
 
 class _DiffViewState extends State<DiffView> {
   late bool _split = widget.initialSplit;
+  late String? _language = _languageOf(widget);
+
+  static String? _languageOf(DiffView w) {
+    if (w.fileName != null && w.fileName!.isNotEmpty) return w.fileName;
+    final m = RegExp(r'^\+\+\+ (?:b/)?(\S+)', multiLine: true).firstMatch(w.diff);
+    return m?.group(1);
+  }
+
+  @override
+  void didUpdateWidget(covariant DiffView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.diff != widget.diff || oldWidget.fileName != widget.fileName) _language = _languageOf(widget);
+  }
   int _activeHunk = 0;
   final Map<int, GlobalKey> _hunkKeys = {};
 
@@ -158,7 +174,7 @@ class _DiffViewState extends State<DiffView> {
             SizedBox(width: 22, child: Text(sign, textAlign: TextAlign.center, style: mono.copyWith(color: signColor))),
             Padding(
               padding: const EdgeInsets.only(right: 16),
-              child: Text.rich(TextSpan(children: highlightCode(context, l.text)), softWrap: false, style: mono),
+              child: Text.rich(TextSpan(children: highlightCode(context, l.text, language: _language)), softWrap: false, style: mono),
             ),
           ],
         ),
@@ -191,7 +207,7 @@ class _DiffViewState extends State<DiffView> {
               child: Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: Text.rich(
-                  TextSpan(children: highlightCode(context, l.text)),
+                  TextSpan(children: highlightCode(context, l.text, language: _language)),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: mono,

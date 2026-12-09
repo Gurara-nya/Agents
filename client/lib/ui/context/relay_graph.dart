@@ -8,6 +8,7 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/fit_text.dart';
 
 /// 接力图：成员围成一圈，每次交接是一条带方向的弧线，
 /// 最近一次交接上有光点沿弧线流动，当前持棒者发光。
@@ -131,16 +132,11 @@ class _Node extends StatelessWidget {
             ? avatar(null)
             : ValueListenableBuilder<Member>(valueListenable: member!, builder: (context, m, _) => avatar(m.status)),
         const SizedBox(height: 4),
-        Text(
-          name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
+        FitText(name, style: TextStyle(
             fontSize: 11,
             fontWeight: holder ? FontWeight.w500 : FontWeight.w500,
             color: holder ? style.ink(c.isDark) : c.textSecondary,
-          ),
-        ),
+          )),
       ],
     );
   }

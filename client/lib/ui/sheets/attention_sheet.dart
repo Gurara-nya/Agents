@@ -16,6 +16,8 @@ import '../widgets/question_card.dart';
 import '../widgets/user_action_card.dart';
 import 'memory_sheet.dart';
 import 'sheet.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// F9 / B29：全局统一注意力收件箱（Ctrl+Shift+A）：
 /// 聚合跨圆桌待审批、待回答模型提问、待批准执行计划、记忆修订提案、完成审阅与失败/阻塞事项；
@@ -152,7 +154,7 @@ class _AttentionBodyState extends State<_AttentionBody> {
   void _runInboxAction(Future<Object?> Function() action) {
     unawaited(action().catchError((Object e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('操作失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('操作失败：$e'));
       }
       return null;
     }));
@@ -453,7 +455,7 @@ class _MemoryProposalInboxCardState extends State<_MemoryProposalInboxCard> {
       await app.resolveMemoryProposal(widget.proposal.roomId, widget.proposal.id, decision: decision);
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('处理记忆提案失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('处理记忆提案失败：$e'));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -488,7 +490,7 @@ class _MemoryProposalInboxCardState extends State<_MemoryProposalInboxCard> {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(color: c.codeBg, borderRadius: BorderRadius.circular(8)),
-                    child: Text(p.diff, maxLines: 5, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 11)),
+                    child: FitText(p.diff, style: monoStyle(context, size: 11), maxLines: 5),
                   ),
                 ],
               ],
@@ -607,12 +609,7 @@ class _AttentionMessageRow extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  message.body.trim().isEmpty ? '（空内容）' : message.body.replaceAll('\n', ' '),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: c.textSecondary),
-                ),
+                FitText(message.body.trim().isEmpty ? '（空内容）' : message.body.replaceAll('\n', ' '), style: TextStyle(fontSize: 12, color: c.textSecondary), maxLines: 2),
               ],
             ),
           ),

@@ -400,14 +400,31 @@ Windows 0.2.0 的连接、全机目录、会话移交、持久化与真实模型
 - **人工席位**：转交面板第 ③ 步交给成员时可以选方式（交流 / 质疑 / 求助），按钮随之变为“提交并质疑 / 提交并求助”；默认按回复里交付块的 `intent:`。
 - **演示模式**：消息里写“反驳 / 质疑 / 求助 / 交流”时，成员按消息里的说法点名：“Carbon 去反驳 Astra”是 Carbon 质疑 Astra，单独问 Astra 时写“拿不准就向 Sol 求助”是 Astra 向 Sol 求助（各自作答没写名字时由第一位点名第二位），走完点名 → 回应 → 跟进三步。回归测试：`test/member_calls_test.dart`；主机 `tests/test_member_calls.py`。
 
+## 1.9：文件补全、快速打开、预览与界面统一（2026-12-10 · 路径补全与快速打开的全项目搜索需要主机 1.9.0，能力位 `files.search`）
+
+起因：长名字、路径和状态经常被“悄悄截断”；回复里的文件引用识别不全；输入框里写项目路径全靠手打；预览只有行号没有高亮；各处提示条风格不一，宽屏上横跨整个窗口。
+
+- **输入框路径补全**（[path_completion.dart](client/lib/ui/chat/path_completion.dart)）：光标前的片段含 `/` 或 `\`（`src/sy`、`./docs/`、`lib\ui\`）时按目录列出项目里的文件和文件夹，名称前缀优先、命中字符高亮；`@名字` 没有同名成员时在整个项目里模糊搜索。中文紧贴路径（“修改src/sy”）从英文处开始补。↑↓ 选择，Tab / Enter 补全，目录补全后继续往下列，文件补全后补一个空格；Esc 只关列表不动草稿。列表打开时暂停行内补全，结果缓存 20 秒，沿用用户的分隔符。主机没有 `files.search` 时 `@` 搜索退回根目录筛选。
+- **项目文件 / 快速打开**（[file_finder_sheet.dart](client/lib/ui/sheets/file_finder_sheet.dart)，Ctrl+P、顶栏文件夹按钮、侧栏项目菜单「浏览项目文件…」、手机在「视图选项」里）：搜索框为空时是目录浏览（面包屑、根目录顶部列出最近修改的 5 个文件），输入后在整个项目里搜索；Enter 预览、打开文件夹，Ctrl+Enter 把路径插入输入框（通过 `AppController.composerInsert`），Backspace 回上一级，右键 / 长按有预览、下载、打开所在位置、复制路径。多项目时可以切换项目。
+- **主机搜索接口**（`server/room_server/file_search.py`，`GET /api/v1/projects/{id}/files/search`）：广度优先扫描，跳过 Git 内部目录、嵌套仓库、链接与重解析点、依赖与构建目录，遵守 `.gitignore`；单次最多 40,000 项或 2.5 秒，结果缓存 8 秒，经接口写入后失效。客户端的 [fuzzy.dart](client/lib/core/fuzzy.dart) 与主机的排序规则一致，演示模式（[mock_files.dart](client/lib/data/mock_files.dart)）也能完整体验。
+- **预览**（[code_viewer.dart](client/lib/ui/widgets/code_viewer.dart)）：源码、文本、Markdown 源码和 PDF 提取文本统一用代码查看器：语言标签与行数、按语言高亮、Ctrl+F 查找（大小写开关、计数、Enter / Shift+Enter / F3 跳转、命中高亮）、Ctrl+G 跳到行、Alt+Z 自动换行。源码默认不换行（每行等高，跳转精确），文本默认换行。引用行加左侧色条并滚到视口上三分之一处。
+- **语法高亮**（[syntax.dart](client/lib/core/syntax.dart)）：按扩展名或代码块语言选择 Python、Dart、JS/TS、C 系、Shell、PowerShell、SQL、JSON、YAML、TOML/INI、CSS、HTML/XML、Markdown、Diff；逐行扫描并保留块注释与多行字符串状态。消息代码块按 ```lang 着色，差异视图从 `+++ b/路径` 推断语言。
+- **文件识别**：夹在中文里的 ASCII 路径（含 `:行号`、`#L行号`）识别为文件；正文里的 Node.js、Vue.js 等框架名不再当成文件；文件胶囊在文件名前用淡色显示所在目录，放不下时从中间省略。
+- **不再悄悄截断**（[fit_text.dart](client/lib/ui/widgets/fit_text.dart)）：`FitText` 在排版后检查是否真的被省略，只有被省略时才挂全文提示（桌面悬停、触屏长按；嵌套提示只显示最内层；没有 Overlay 的画中画小窗不挂提示）。全部 136 处带省略号的文字改用它。`PathText` 是自绘的中间省略路径，始终保留文件名，可放在需要固有尺寸的布局里。侧栏成员的状态标签移到名字同一行、活动说明最多两行；共享 Git 卡片的分支名单独一行；工作过程卡头部在窄于 520 时把摘要换到第二行；待处理卡片窄屏时把类型标签和按钮移到标题上方；手机输入框提示语可占两行；系统事件行在手机上用满宽度，“交接 3”用不换行空格连在一起。
+- **统一的操作反馈**（[toast.dart](client/lib/ui/widgets/toast.dart)）：78 处提示条统一为 `toastBar` / `showToast`：图标按成功 / 提醒 / 失败 / 信息着色（不指定时按文案判断），失败停留 5 秒，宽屏收窄为 460 居中。
+- **键盘优先**：工作区持有自己的焦点节点，刚进入工作区或关掉弹层后 Ctrl+K / Ctrl+P / Ctrl+B 等立即可用；新增 Ctrl+/（[快捷键一览](client/lib/ui/sheets/shortcuts_sheet.dart)，补全键位读自设置）与 Ctrl+,（设置）。设置顶栏有「本版新功能」与「键盘快捷键」入口。
+- **新功能说明**（[whats_new_sheet.dart](client/lib/ui/sheets/whats_new_sheet.dart)）：偏好里记 `lastSeenVersion`；升级后第一次进入工作区展示一次，全新安装只记版本不打扰，测试环境不弹。
+- 回归测试：`test/files_190_test.dart`（路径片段识别与补全文本、模糊排序、演示文件树、PathText / FitText、提示条分类、中文紧贴路径与框架名、多语言高亮、代码查看器查找与换行、演示模式端到端的路径补全与 Ctrl+P）；主机 `tests/test_file_search.py`。界面审计脚本 `client/test_audit/ui_audit_test.dart`（不进 CI）用真实字体在桌面、浅色、平板、手机四种尺寸截图，并列出溢出和被截断的文字及其所属组件。
+
 ## 代码结构
 
 ```
 client/
   lib/
     core/      主题令牌、动效令牌、格式化 · adaptive（系统栏留白、折叠屏折痕）· decor_ticker（装饰动画的低帧率节拍）
+               syntax（多语言语法高亮）· fuzzy（文件名 / 路径模糊匹配，与主机一致）· file_links（文件引用识别与解析）
     data/      models（数据模型）· orchestrator_models（指挥编排模型）· events（事件）· backend（接口）
-               mock_backend / mock_process / mock_members / mock_orchestrator（演示模拟）· remote_backend（HTTPS + WSS）
+               mock_backend / mock_process / mock_members / mock_orchestrator / mock_files（演示模拟）· remote_backend（HTTPS + WSS）
     state/     AppController（连接、选择、按圆桌记忆视图与发言方式、成员档案、工作目录、跨群审批）
                RoomController（时间线、轮次、筛选、折叠、指挥运行状态）· TurnProcess（单个回合的工作过程）
     ui/        connect · shell · sidebar · chat · context · members · orchestrator · sheets · widgets
@@ -418,6 +435,10 @@ client/
                widgets/bounded_scroll（触屏下不嵌套滚动的终端 / 差异区域）· widgets/sidebar_glyph（侧栏开关图标）
                sheets/member_admin（邀请成员与目录总览）· sheets/member_sheet（Worktree 合并与路由兼容）
                chat/member_call_views（成员互相点名的点名块与标签；数据在 data/call_models）
+               chat/path_completion（输入框路径补全）· sheets/file_finder_sheet（Ctrl+P 项目文件）
+               sheets/shortcuts_sheet（Ctrl+/ 快捷键）· sheets/whats_new_sheet（本版新功能）
+               widgets/fit_text（FitText 截断才提示全文、PathText 中间省略路径）· widgets/toast（统一提示条）
+               widgets/code_viewer（预览里的代码查看器：高亮、查找、跳行、换行）
   docs/API.md               客户端 ↔ 主机接口契约
   docs/BACKEND_REQUESTS.md  需要后端补充的接口
   test/        冒烟测试 · 时间线测试 · 流程视图测试 · 成员与目录测试 · 0.9 指挥编排测试 · delivery_1129_test（F1/F2 全量验收）

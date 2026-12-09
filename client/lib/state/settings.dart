@@ -63,6 +63,15 @@ class AppSettings extends ChangeNotifier {
   /// 前端 Tab 输入补全快捷键组合。
   AutocompleteShortcuts autocompleteShortcuts = const AutocompleteShortcuts();
 
+  /// 上次看过“新功能”说明的客户端版本；升级后第一次进入工作区时展示一次。
+  String? lastSeenVersion;
+
+  /// 偏好文件在启动前就存在（是升级而不是全新安装）。
+  bool hadPrefs = false;
+
+  /// 偏好会落盘（测试环境不落盘，也不弹“新功能”）。
+  bool get persistent => _store.enabled;
+
   String serverUrl = 'http://127.0.0.1:18820/';
   List<String> recentHosts = const [];
   String deviceName;
@@ -70,6 +79,8 @@ class AppSettings extends ChangeNotifier {
   void _loadFromStore() {
     final data = _store.readSync();
     if (data.isEmpty) return;
+    hadPrefs = true;
+    if (data['lastSeenVersion'] is String) lastSeenVersion = data['lastSeenVersion'] as String;
     final tm = data['themeMode'];
     if (tm is String) {
       themeMode = ThemeMode.values.asNameMap()[tm] ?? themeMode;
@@ -151,6 +162,7 @@ class AppSettings extends ChangeNotifier {
         'serverUrl': serverUrl,
         'recentHosts': recentHosts,
         'deviceName': deviceName,
+        'lastSeenVersion': ?lastSeenVersion,
       };
 
   void _scheduleSave() {

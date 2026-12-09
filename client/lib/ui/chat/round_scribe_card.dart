@@ -7,6 +7,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../members/agent_page.dart';
+import '../widgets/fit_text.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
@@ -241,26 +242,20 @@ class _ScribeNoteItem extends StatelessWidget {
                   children: [
                     Expanded(
                       child: onJump == null
-                          ? Text(
+                          ? FitText(
                               entry.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              maxLines: compact ? 1 : 2,
                               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text, height: 1.3),
                             )
                           : Pressable(
                               onTap: onJump,
-                              tooltip: '跳到关联消息',
-                              builder: (context, hi, _) => Text(
-                                entry.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
+                              tooltip: '跳到关联消息：${entry.title}',
+                              builder: (context, hi, _) => FitText(entry.title, style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
                                   color: hi ? c.accent : c.text,
                                   height: 1.3,
-                                ),
-                              ),
+                                ), maxLines: compact ? 1 : 2),
                             ),
                     ),
                     const SizedBox(width: 6),

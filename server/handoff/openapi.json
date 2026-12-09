@@ -13574,7 +13574,7 @@
   "info": {
     "description": "API v1，路径均在 Windows 宿主上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
     "title": "AgentsHost Windows Local API",
-    "version": "1.5.0"
+    "version": "1.9.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -19267,6 +19267,142 @@
           "projects"
         ],
         "x-capability": "files.revealLocal"
+      }
+    },
+    "/api/v1/projects/{projectId}/files/search": {
+      "get": {
+        "operationId": "searchFiles",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "空格分隔多个关键词时需全部命中；含 / 时按路径匹配",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "只在这个项目相对目录下搜索",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "enum": [
+                "file",
+                "directory"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 40,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/Entry"
+                      },
+                      "type": "array"
+                    },
+                    "mode": {
+                      "enum": [
+                        "match",
+                        "recent"
+                      ],
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "query": {
+                      "type": "string"
+                    },
+                    "scanned": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "query",
+                    "path",
+                    "mode",
+                    "items",
+                    "total",
+                    "scanned",
+                    "truncated"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "按名称或路径模糊搜索项目文件（输入框路径补全、快速打开）。q 为空时按修改时间返回最近的文件；跳过 Git 内部目录、嵌套仓库、依赖与构建目录，并遵守 .gitignore",
+        "tags": [
+          "projects"
+        ]
       }
     },
     "/api/v1/projects/{projectId}/files/text": {

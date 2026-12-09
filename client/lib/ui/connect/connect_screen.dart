@@ -15,6 +15,7 @@ import '../widgets/common.dart';
 import '../widgets/flow_loading.dart';
 import '../widgets/glass.dart';
 import '../widgets/orbit_logo.dart';
+import '../widgets/fit_text.dart';
 
 /// 首次启动：连接本机服务并配对，或直接进入演示模式。
 class ConnectScreen extends StatefulWidget {
@@ -406,12 +407,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
                   ),
                   const SizedBox(width: 6),
                   Flexible(
-                    child: Text(
-                      '不用安装主机，先看看怎么用',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                    ),
+                    child: FitText('不用安装主机，先看看怎么用', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
                   ),
                 ],
               ),

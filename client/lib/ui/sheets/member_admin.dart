@@ -14,6 +14,8 @@ import '../widgets/segmented_pill.dart';
 import 'host_folder_picker.dart';
 import 'member_sheet.dart';
 import 'sheet.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 成员管理：邀请（已有角色 / 新建角色）、换工作目录、目录总览；成员编辑统一跳转单页成员管理。
 ///
@@ -160,7 +162,7 @@ class _InviteBodyState extends State<_InviteBody> {
       if (!mounted) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
       Navigator.of(context).maybePop();
-      messenger?.showSnackBar(SnackBar(content: Text('${m.name} 已加入「${room?.name ?? '本桌'}」')));
+      messenger?.showSnackBar(toastBar('${m.name} 已加入「${room?.name ?? '本桌'}」'));
     } on Object catch (e) {
       if (mounted) setState(() { _busy = false; _error = describeMemberError(e); });
     }
@@ -325,12 +327,7 @@ class _DefaultDirRow extends StatelessWidget {
           Icon(Icons.folder_rounded, size: 17, color: c.textTertiary),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              project?.path ?? '圆桌项目',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: monoStyle(context, size: 12, color: c.textSecondary),
-            ),
+            child: PathText(project?.path ?? '圆桌项目', style: monoStyle(context, size: 12, color: c.textSecondary)),
           ),
           TextButton(onPressed: onChange, child: const Text('选择子目录…')),
         ],
@@ -426,7 +423,7 @@ class _ProfileRowState extends State<_ProfileRow> {
       await app.updateProfile(widget.profile, {'archived': false});
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(describeMemberError(e))));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar(describeMemberError(e)));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -462,16 +459,11 @@ class _ProfileRowState extends State<_ProfileRow> {
                   Row(
                     children: [
                       Flexible(
-                        child: Text(
-                          p.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                        child: FitText(p.name, style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w500,
                             color: widget.archivedRow ? c.textSecondary : c.text,
-                          ),
-                        ),
+                          )),
                       ),
                       const SizedBox(width: 6),
                       Text(
@@ -481,12 +473,7 @@ class _ProfileRowState extends State<_ProfileRow> {
                     ],
                   ),
                   if (p.description.isNotEmpty)
-                    Text(
-                      p.description,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: c.textSecondary, height: 1.4),
-                    ),
+                    FitText(p.description, style: TextStyle(fontSize: 12, color: c.textSecondary, height: 1.4)),
                 ],
               ),
             ),
@@ -1200,8 +1187,7 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
                         Icon(Icons.inventory_2_outlined, size: 15, color: c.textSecondary),
                         const SizedBox(width: 6),
                         Flexible(
-                          child: Text(project?.name ?? '选择项目', maxLines: 1, overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text)),
+                          child: FitText(project?.name ?? '选择项目', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text)),
                         ),
                         Icon(Icons.expand_more_rounded, size: 16, color: c.textTertiary),
                       ],
@@ -1292,12 +1278,7 @@ class _DirectoryPickerState extends State<DirectoryPicker> {
                 Icon(Icons.subdirectory_arrow_right_rounded, size: 14, color: c.accent),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    _absolute(),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: monoStyle(context, size: 11.5, color: c.text),
-                  ),
+                  child: FitText(_absolute(), style: monoStyle(context, size: 11.5, color: c.text), maxLines: 2),
                 ),
               ],
             ),
@@ -1353,7 +1334,7 @@ class _DirRow extends StatelessWidget {
             Icon(icon, size: 16, color: icon == Icons.folder_rounded ? c.accent.withValues(alpha: 0.85) : c.textTertiary),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: c.text)),
+              child: FitText(label, style: TextStyle(fontSize: 12.5, color: c.text)),
             ),
             if (icon == Icons.folder_rounded) Icon(Icons.chevron_right_rounded, size: 16, color: c.textTertiary),
           ],
@@ -1421,7 +1402,7 @@ class _WorkspaceEditorState extends State<_WorkspaceEditor> {
       if (!mounted) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
       Navigator.of(context).maybePop();
-      messenger?.showSnackBar(SnackBar(content: Text('$name 的工作目录已更新，下一轮在新目录启动')));
+      messenger?.showSnackBar(toastBar('$name 的工作目录已更新，下一轮在新目录启动'));
     } on BackendException catch (e) {
       if (!mounted) return;
       if (e.code == 'session_rebind_required' && newSession != true) {
@@ -1531,12 +1512,7 @@ class WorkspaceSummary extends StatelessWidget {
       children: [
         Tooltip(
           message: w.shownCwd,
-          child: Text(
-            w.shownCwd,
-            maxLines: dense ? 1 : 2,
-            overflow: TextOverflow.ellipsis,
-            style: monoStyle(context, size: dense ? 11.5 : 12, color: w.available ? c.text : c.danger),
-          ),
+          child: FitText(w.shownCwd, style: monoStyle(context, size: dense ? 11.5 : 12, color: w.available ? c.text : c.danger), maxLines: dense ? 1 : 2),
         ),
         const SizedBox(height: 5),
         Wrap(
@@ -1763,17 +1739,12 @@ class _OverviewRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  scribe ? '轻量书记员' : app.nameOf(w.memberId),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                FitText(scribe ? '轻量书记员' : app.nameOf(w.memberId), style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
                     color: c.text,
                     decoration: hi ? TextDecoration.underline : null,
-                  ),
-                ),
+                  )),
                 Text(
                   scribe ? '只读 · 圆桌项目根目录' : (w.assigned ? '指定目录' : '圆桌项目根目录'),
                   style: TextStyle(fontSize: 11, color: c.textTertiary),
@@ -1847,14 +1818,9 @@ class _SheetHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.textStyles.titleMedium),
+                FitText(title, style: context.textStyles.titleMedium),
                 if (subtitle != null)
-                  Text(
-                    subtitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: c.textTertiary, height: 1.4),
-                  ),
+                  FitText(subtitle!, style: TextStyle(fontSize: 12, color: c.textTertiary, height: 1.4)),
               ],
             ),
           ),
@@ -1897,12 +1863,7 @@ class _FieldLabel extends StatelessWidget {
           if (trailing != null) ...[
             const SizedBox(width: 8),
             Flexible(
-              child: Text(
-                trailing!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-              ),
+              child: FitText(trailing!, style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
             ),
           ],
         ],

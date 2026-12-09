@@ -9,6 +9,7 @@ import 'autocomplete_models.dart';
 import 'backend.dart';
 import 'events.dart';
 import 'mock_autocomplete.dart';
+import 'mock_files.dart';
 import 'mock_host_folders.dart';
 import 'mock_process.dart';
 import 'mock_seed.dart';
@@ -1732,7 +1733,7 @@ class MockBackend implements RoomBackend {
 
   String _mockFileBody(String path) {
     final norm = path.replaceAll('\\', '/');
-    if (norm.endsWith('retry.py')) {
+    if (norm.endsWith('retry.py') && !norm.endsWith('test_retry.py')) {
       return 'import asyncio\nimport uuid\n\nfrom .ledger import WriteLedger\n\n\n'
           'class RetryExhausted(RuntimeError):\n    pass\n\n\n'
           'async def send_with_retry(client, payload, ledger: WriteLedger, attempts=5):\n'
@@ -1752,7 +1753,7 @@ class MockBackend implements RoomBackend {
           '            await asyncio.sleep(min(2 ** i, 30))\n'
           '    raise RetryExhausted(request_id)\n';
     }
-    if (norm.endsWith('ledger.py')) {
+    if (norm.endsWith('ledger.py') && !norm.endsWith('test_ledger.py')) {
       return 'import json\nimport sqlite3\n\n\n'
           'class WriteLedger:\n'
           '    def __init__(self, path: str = ":memory:"):\n'
@@ -1780,6 +1781,59 @@ class MockBackend implements RoomBackend {
           '    assert ack["ok"] is True\n'
           '    assert flaky_client.server_writes == 1\n'
           '    assert flaky_client.lookups == 1\n';
+    }
+    if (norm == 'README.md') {
+      return '# file-sync\n\n'
+          '断网也不丢写入的文件同步工具。客户端把每次写入登记进本地台账（`WriteLedger`），'
+          '重连后先按请求编号查询服务端，再决定是否重发。\n\n'
+          '## 快速开始\n\n'
+          '```bash\npip install -e .\npython -m sync.cli push ./notes --server https://sync.example.com\n```\n\n'
+          '## 目录\n\n'
+          '| 路径 | 说明 |\n| --- | --- |\n'
+          '| `src/sync/retry.py` | 指数退避重试与请求编号 |\n'
+          '| `src/sync/ledger.py` | 写入台账（SQLite） |\n'
+          '| `tests/test_retry.py` | 断网前、回执丢失两种场景 |\n'
+          '| `docs/retry-policy.md` | 退避策略与上限 |\n\n'
+          '## 设计要点\n\n'
+          '- 每次写入先生成 `request_id` 并登记为 pending。\n'
+          '- 超时后不盲目重发：先 `lookup(request_id)`，服务端已写入就直接补记结果。\n'
+          '- 最多重试 5 次，单次等待上限 30 秒，见 [退避策略](docs/retry-policy.md)。\n';
+    }
+    if (norm.endsWith('retry-policy.md')) {
+      return '# 退避策略\n\n'
+          '采用 decorrelated jitter：初始 0.5 秒，每次在 `[base, prev * 3]` 之间随机，上限 30 秒。\n\n'
+          '1. 连接错误与超时会重试；4xx 不重试。\n'
+          '2. 服务端返回 `429` 时按 `Retry-After` 等待。\n'
+          '3. 连续 5 次失败抛出 `RetryExhausted`，由上层决定是否排队。\n\n'
+          '> 实现位置：`src/sync/retry.py:11`，测试：`tests/test_retry.py`。\n';
+    }
+    if (norm.endsWith('pyproject.toml')) {
+      return '[project]\nname = "file-sync"\nversion = "0.4.0"\nrequires-python = ">=3.11"\n'
+          'dependencies = ["httpx>=0.27", "websockets>=12"]\n\n'
+          '[project.optional-dependencies]\ntest = ["pytest>=8", "pytest-asyncio>=0.23"]\n\n'
+          '[tool.pytest.ini_options]\nasyncio_mode = "auto"\ntestpaths = ["tests"]\n';
+    }
+    if (norm.endsWith('conftest.py')) {
+      return 'import pytest\n\nfrom tests.fixtures.flaky_server import FlakyClient\nfrom sync.ledger import WriteLedger\n\n\n'
+          '@pytest.fixture\ndef flaky_client():\n    return FlakyClient()\n\n\n'
+          '@pytest.fixture\ndef memory_ledger(tmp_path):\n    ledger = WriteLedger(tmp_path / "ledger.sqlite3")\n'
+          '    yield ledger\n    ledger.close()\n';
+    }
+    if (norm.endsWith('simulate_drop_ack.py')) {
+      return '"""Run N rounds with the first ack dropped and count duplicate writes."""\n'
+          'import argparse\nimport asyncio\n\nfrom sync.retry import send_with_retry\n'
+          'from tests.fixtures.flaky_server import FlakyClient\n\n\n'
+          'async def main(rounds: int) -> None:\n    duplicates = 0\n    for _ in range(rounds):\n'
+          '        client = FlakyClient()\n        client.drop_first_ack()\n'
+          '        await send_with_retry(client, {"op": "put"}, client.ledger)\n'
+          '        duplicates += client.server_writes > 1\n'
+          '    print(f"{duplicates}/{rounds} rounds wrote twice")\n\n\n'
+          'if __name__ == "__main__":\n    parser = argparse.ArgumentParser()\n'
+          '    parser.add_argument("--rounds", type=int, default=50)\n'
+          '    asyncio.run(main(parser.parse_args().rounds))\n';
+    }
+    if (norm.endsWith('.csv')) {
+      return 'round,dropped_ack,duplicates,latency_ms\n1,yes,0,812\n2,no,0,95\n3,yes,0,1204\n4,yes,0,766\n5,no,0,88\n';
     }
     return '# 演示项目文件：$norm\n# 当前处于本地演示模式，连接真实 AgentsHost 后将直接读取项目磁盘原文。\n';
   }
@@ -3804,15 +3858,28 @@ class MockBackend implements RoomBackend {
   }
 
   @override
-  Future<DirListing> listDirectory(String projectId, String path, {int offset = 0, int limit = 200, String? type}) async {
+  Future<DirListing> listDirectory(String projectId, String path,
+      {int offset = 0, int limit = 200, String? type, String? query}) async {
     await _sleep(50);
     final listing = _roster.listDirectory(projectId, path);
-    final end = min(offset + limit, listing.items.length);
+    final items = type == 'directory' && (query == null || query.isEmpty)
+        ? listing.items
+        : demoDirectoryEntries(projectId, listing.path, _roster.directories(projectId), type: type, query: query);
+    final end = min(offset + limit, items.length);
     return DirListing(
       path: listing.path,
-      items: listing.items.skip(offset).take(limit).toList(),
-      nextOffset: end < listing.items.length ? end : null,
+      items: items.skip(offset).take(limit).toList(),
+      nextOffset: end < items.length ? end : null,
+      total: items.length,
     );
+  }
+
+  @override
+  Future<FileSearchResult> searchProjectFiles(String projectId, String query,
+      {String? path, String? type, int limit = 50}) async {
+    await _sleep(30);
+    _roster.listDirectory(projectId, path ?? '');
+    return demoSearch(projectId, _roster.directories(projectId), query, path: path, type: type, limit: limit);
   }
 
   @override

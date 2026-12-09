@@ -33,6 +33,7 @@ from .file_store import (
     project_root,
     relative,
 )
+from .file_search import ProjectSearch
 from .file_transport import io_job, receive, send_bytes, send_stream
 from .previews import (
     DOCUMENT_LIMIT,
@@ -142,6 +143,7 @@ class FileApi:
     def __init__(self, host, *, reveal_launcher=None):
         self.h = host
         self.fs = WorkspaceFiles()
+        self.search = ProjectSearch()
         self.reveal_launcher = launch_explorer if reveal_launcher is None else reveal_launcher
         self.attachments = Attachments(host.s, host.f.root)
         self.home = Path(
@@ -253,6 +255,7 @@ class FileApi:
                     "workspaces.restoreSession",
                     "project.init",
                     "files.browse",
+                    "files.search",
                     "files.edit",
                     "files.trash",
                     "preview.raster",
@@ -539,6 +542,7 @@ class FileApi:
                     {"projectId": pid, "operation": operation, "paths": hints or [result.get("path", "")]},
                 )
                 self.h.s.sql.execute("DELETE FROM file_pending_ops WHERE id=?", (opid,))
+            self.search.invalidate()
             await self.h.board.refresh_git_status(pid)
             return result
 
@@ -666,6 +670,17 @@ class FileApi:
                     q.get("q", ""),
                     q.get("type"),
                 )
+            )
+        if sub == ["search"] and method == "GET":
+            base = q.get("path", "")
+            if base:
+                folder = relative(root, base)
+                if not folder.is_dir():
+                    raise ApiError(404, "directory_not_found", "目录不存在")
+            limit = number(q.get("limit"), 50, 1, 200, "limit")
+            text, kind = q.get("q", "")[:200], q.get("type") or None
+            return web.json_response(
+                await io_job(lambda: self.search.search(root, text, limit=limit, entry_type=kind, base=base))
             )
         match = req.headers.get("If-Match")
         none = req.headers.get("If-None-Match")

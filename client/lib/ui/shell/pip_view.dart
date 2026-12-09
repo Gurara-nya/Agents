@@ -6,6 +6,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/orbit_logo.dart';
+import '../widgets/fit_text.dart';
 
 /// 画中画（悬浮窗）时只显示这张小卡片；平时原样显示应用。
 ///
@@ -103,13 +104,7 @@ class PipStatusView extends StatelessWidget {
                         Text('Agents', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text)),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
-                            app.room?.name ?? '',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.end,
-                            style: TextStyle(fontSize: 13, color: c.textSecondary),
-                          ),
+                          child: FitText(app.room?.name ?? '', style: TextStyle(fontSize: 13, color: c.textSecondary), textAlign: TextAlign.end),
                         ),
                       ],
                     ),
@@ -136,12 +131,7 @@ class PipStatusView extends StatelessWidget {
                                         Text(m.name, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.text)),
                                         const SizedBox(width: 8),
                                         Expanded(
-                                          child: Text(
-                                            (m.activity?.trim().isNotEmpty ?? false) ? m.activity!.trim() : m.status.label,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(fontSize: 13, color: c.textSecondary),
-                                          ),
+                                          child: FitText((m.activity?.trim().isNotEmpty ?? false) ? m.activity!.trim() : m.status.label, style: TextStyle(fontSize: 13, color: c.textSecondary)),
                                         ),
                                       ],
                                     ),

@@ -12,6 +12,7 @@ import '../../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/segmented_pill.dart';
 import 'sheet.dart';
+import '../widgets/fit_text.dart';
 
 /// 设置页 · Tab 输入补全配置面板（严格前后端分离：保存/拉取模型/测试连接均由后端完成）。
 class AutocompleteSettingsPane extends StatefulWidget {
@@ -542,12 +543,7 @@ class _AutocompleteSettingsPaneState extends State<AutocompleteSettingsPane> {
                       const SizedBox(width: 8),
                       if (_testResult != null && _testResult!.ok)
                         Expanded(
-                          child: Text(
-                            '成功 · ${_testResult!.latencyMs} ms',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.success),
-                          ),
+                          child: FitText('成功 · ${_testResult!.latencyMs} ms', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.success)),
                         ),
                     ],
                   ),

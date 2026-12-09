@@ -247,12 +247,20 @@ int? fileReferenceLine(String raw) {
   return line != null && line > 0 ? line : null;
 }
 
+const _techNames = {
+  'node.js', 'vue.js', 'next.js', 'nuxt.js', 'react.js', 'three.js', 'chart.js', 'd3.js', 'express.js', 'nest.js',
+  'ember.js', 'backbone.js', 'angular.js', 'knockout.js', 'p5.js', 'anime.js', 'moment.js', 'day.js', 'lodash.js',
+  'jquery.js', 'socket.io', 'asp.net', 'vb.net', 'ado.net', 'solid.js', 'alpine.js', 'deno.js', 'bun.js', 'htmx.js',
+};
+
 /// Plain prose needs a stronger signal than an explicit Markdown link.
 bool looksLikeFileReference(String raw, {bool delimited = false}) {
   final path = cleanRawFileDestination(raw);
   if (path.isEmpty || !isFileLinkDestination(raw) || path.contains('\n')) return false;
   final name = path.split(RegExp(r'[\\/]')).last.toLowerCase();
   if (const {'readme', 'license', 'makefile', 'dockerfile', '.gitignore', '.gitattributes'}.contains(name)) return true;
+  // 正文里的框架名（Node.js、Vue.js…）不是文件；带目录的路径照常识别。
+  if (!delimited && !path.contains('/') && !path.contains(r'\') && _techNames.contains(name)) return false;
   if (!delimited && path.contains(' ') && !path.contains('/') && !path.contains(r'\')) return false;
   return fileVisualOf(name).category != 'other' || RegExp(r'\.(?:cxx|hpp|hxx|ipynb|jsonl|ndjson|ini|cfg|rst|properties|cmake|cu|m|f90|bib|log|out|dat|toml|lock)$').hasMatch(name);
 }

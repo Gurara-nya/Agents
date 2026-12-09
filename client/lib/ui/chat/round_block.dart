@@ -13,6 +13,7 @@ import '../widgets/member_avatar.dart';
 import 'message_tile.dart';
 import 'process_card.dart' show fmtDuration;
 import 'round_scribe_card.dart';
+import '../widgets/fit_text.dart';
 
 String excerpt(String body, {int max = 80}) {
   var cleaned = body.replaceAllMapped(RegExp(r':[\w-]*file-citation\{([^}\n]+)\}'), (m) {
@@ -189,13 +190,7 @@ class _RootContext extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
           Flexible(
-            child: Text(
-              '你 · ${clockLabel(root.createdAt)}　${excerpt(root.body, max: 60)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.right,
-              style: TextStyle(fontSize: 12, color: c.textTertiary),
-            ),
+            child: FitText('你 · ${clockLabel(root.createdAt)}　${excerpt(root.body, max: 60)}', style: TextStyle(fontSize: 12, color: c.textTertiary), textAlign: TextAlign.right),
           ),
           ?trailing,
         ],
@@ -248,19 +243,9 @@ class _RoundSummary extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        head,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.textSecondary),
-                      ),
+                      FitText(head, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.textSecondary)),
                       if (last != null && room.effectiveBodyOf(last).isNotEmpty)
-                        Text(
-                          '${app.nameOf(last.authorId)}：${excerpt(room.effectiveBodyOf(last))}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: c.textTertiary),
-                        ),
+                        FitText('${app.nameOf(last.authorId)}：${excerpt(room.effectiveBodyOf(last))}', style: TextStyle(fontSize: 12, color: c.textTertiary)),
                     ],
                   ),
                 ),

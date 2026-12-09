@@ -10,6 +10,8 @@ import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 接力 / 讨论状态条：谁在发言（讨论协议下是本阶段的全体发言人）、进度，以及暂停 / 继续 / 停止 / 取消当前回合。
 class RelayBar extends StatelessWidget {
@@ -88,25 +90,20 @@ class _Strip extends StatelessWidget {
 
     Widget title(Member? m) {
       final name = holder == null ? '' : app.nameOf(holder);
-      return Text(
-        debate != null
+      return FitText(debate != null
             ? debateTitle(debate)
             : switch (task.status) {
                 RelayStatus.running => '$label进行中 · $name ${m?.status.label ?? ''}',
                 RelayStatus.paused => '已暂停 · $name 说完这一轮就停下',
                 RelayStatus.awaitingUser => '$label完成 · 最后一位的回复就是结果；想继续就直接发消息，不需要了点「结束」',
                 _ => task.status.label,
-              },
-        maxLines: compact ? 2 : 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text),
-      );
+              }, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text), maxLines: compact ? 2 : 1);
     }
 
     void runAction(Future<void> Function() fn) {
       unawaited(fn().catchError((Object e) {
         if (context.mounted) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('操作失败：$e')));
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('操作失败：$e'));
         }
       }));
     }

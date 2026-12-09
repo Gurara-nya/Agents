@@ -5,6 +5,7 @@ import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import 'common.dart';
+import 'fit_text.dart';
 import 'member_avatar.dart';
 
 enum UserActionTone { accent, info, warning, danger, success }
@@ -72,39 +73,63 @@ class UserActionCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              leading,
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: dense ? 13 : 13.5, fontWeight: FontWeight.w600, color: c.text),
+          // 窄（手机）时类型标签和右侧按钮移到标题上方，标题、副标题用满整行，不再被挤成省略号。
+          LayoutBuilder(builder: (context, box) {
+            final narrow = box.maxWidth < 440;
+            final titleText = FitText(
+              title,
+              maxLines: narrow ? 3 : 2,
+              style: TextStyle(fontSize: dense ? 13 : 13.5, fontWeight: FontWeight.w600, color: c.text),
+            );
+            final subtitleText = subtitle != null && subtitle!.isNotEmpty
+                ? FitText(subtitle!, style: TextStyle(fontSize: 11.5, color: c.textTertiary))
+                : null;
+            final badge = Tag(badgeLabel, color: tint, filled: true, icon: badgeIcon);
+            if (narrow) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  leading,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(children: [
+                          badge,
+                          const Spacer(),
+                          ?headerTrailing,
+                        ]),
+                        const SizedBox(height: 5),
+                        titleText,
+                        ?subtitleText,
+                      ],
                     ),
-                    if (subtitle != null && subtitle!.isNotEmpty)
-                      Text(
-                        subtitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                      ),
-                  ],
+                  ),
+                ],
+              );
+            }
+            return Row(
+              children: [
+                leading,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [titleText, ?subtitleText],
+                  ),
                 ),
-              ),
-              if (headerTrailing != null) ...[
+                if (headerTrailing != null) ...[
+                  const SizedBox(width: 6),
+                  headerTrailing!,
+                ],
                 const SizedBox(width: 6),
-                headerTrailing!,
+                badge,
               ],
-              const SizedBox(width: 6),
-              Tag(badgeLabel, color: tint, filled: true, icon: badgeIcon),
-            ],
-          ),
+            );
+          }),
           if (tags.isNotEmpty) ...[
             const SizedBox(height: 8),
             Wrap(spacing: 6, runSpacing: 4, children: tags),

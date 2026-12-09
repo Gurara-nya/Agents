@@ -15,6 +15,7 @@ import '../../state/settings.dart';
 import '../members/agent_page.dart';
 import '../orchestrator/orchestrator_console.dart';
 import '../orchestrator/orchestrator_sheets.dart';
+import '../sheets/file_finder_sheet.dart';
 import '../sheets/attention_sheet.dart';
 import '../sheets/member_sheet.dart';
 import '../sheets/memory_sheet.dart';
@@ -34,6 +35,8 @@ import 'composer.dart';
 import 'flow_view.dart';
 import 'round_block.dart';
 import 'relay_bar.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 中栏（Liquid Glass 布局）：消息列表铺满，标题栏与输入区浮在列表之上，
 /// 消息从玻璃下方滚过；输入区的实际高度决定列表底部留白。
@@ -478,16 +481,22 @@ class _ChatHeader extends StatelessWidget {
             // 顶栏按可用宽度逐级收纳，保证圆桌名与副标题可读（标题列至少留 130px）：
             // 先省掉副标题里的分支名（侧栏顶部已有），再把成员头像筛选条收进「视图选项」菜单，
             // 最后才把「时间线 / 流程图 / 指挥台 / 待处理」的文字收成只剩图标。
-            const minTitle = 140.0, branchTitle = 280.0, restWithLabel = 500.0, restNoLabel = 332.0;
+            // 1.9 的「项目文件」按钮（36px）放不下时先收进「视图选项」，再考虑收起视图文字。
+            const minTitle = 140.0, branchTitle = 280.0, restWithLabel = 500.0, restNoLabel = 332.0, filesW = 36.0;
             final w = cons.maxWidth - (onToggleSidebar != null ? 46 : 0);
             final filterW = 56.0 + (r.memberIds.length + 1) * 29;
             var inlineFilter = !compact;
             var showLabel = true;
-            double titleSpace() => w - (inlineFilter ? filterW : 0) - (showLabel ? restWithLabel : restNoLabel);
+            var showFiles = !compact;
+            double titleSpace() =>
+                w - (inlineFilter ? filterW : 0) - (showLabel ? restWithLabel : restNoLabel) - (showFiles ? filesW : 0);
             if (inlineFilter && titleSpace() < minTitle) inlineFilter = false;
+            if (showFiles && titleSpace() < minTitle) showFiles = false;
             if (titleSpace() < minTitle) showLabel = false;
+            if (!showFiles && !compact && titleSpace() - filesW >= minTitle) showFiles = true;
             final showBranch = !compact && titleSpace() >= branchTitle;
-            return _row(context, app, r, project, inlineFilter: inlineFilter, showLabel: showLabel, showBranch: showBranch);
+            return _row(context, app, r, project,
+                inlineFilter: inlineFilter, showLabel: showLabel, showBranch: showBranch, showFiles: showFiles);
           },
         ),
       ),
@@ -502,6 +511,7 @@ class _ChatHeader extends StatelessWidget {
     required bool inlineFilter,
     required bool showLabel,
     required bool showBranch,
+    bool showFiles = true,
   }) {
     final c = context.colors;
     final subtitle = [
@@ -511,22 +521,12 @@ class _ChatHeader extends StatelessWidget {
     ].join(' · ');
     Widget sub(Set<String> f) {
       if (f.isEmpty) {
-        return Text(
-          subtitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 12, color: c.textTertiary, height: 1.35),
-        );
+        return FitText(subtitle, style: TextStyle(fontSize: 12, color: c.textTertiary, height: 1.35));
       }
       return Row(
         children: [
           Flexible(
-            child: Text(
-              '只看 ${f.map(app.nameOf).join('、')} · ${room.countBy(f)} 条发言',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: c.accent, height: 1.35),
-            ),
+            child: FitText('只看 ${f.map(app.nameOf).join('、')} · ${room.countBy(f)} 条发言', style: TextStyle(fontSize: 12, color: c.accent, height: 1.35)),
           ),
           const SizedBox(width: 8),
           Pressable(
@@ -558,18 +558,13 @@ class _ChatHeader extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    r.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
+                  FitText(r.name, style: TextStyle(
                       fontSize: compact ? 16 : 19,
                       fontWeight: FontWeight.w600,
                       letterSpacing: -0.3,
                       color: c.text,
                       height: 1.25,
-                    ),
-                  ),
+                    )),
                   ValueListenableBuilder<Set<String>>(
                     valueListenable: room.authorFilter,
                     builder: (context, f, _) => sub(f),
@@ -608,6 +603,16 @@ class _ChatHeader extends StatelessWidget {
                 tooltip: '搜索本圆桌（Ctrl+K）',
                 onTap: () => showRoomSearchSheet(context, room),
               ),
+              const SizedBox(width: 2),
+            ],
+            if (!compact && showFiles) ...[
+              IconAction(
+                icon: Icons.folder_copy_outlined,
+                size: 34,
+                iconSize: 18,
+                tooltip: '项目文件：搜索、浏览和预览（Ctrl+P）',
+                onTap: () => showFileFinder(context),
+              ),
               const SizedBox(width: 4),
             ],
             if (compact) _LayoutMenu(room: room) else _LayoutToggle(room: room, compact: compact, showLabel: showLabel),
@@ -617,6 +622,7 @@ class _ChatHeader extends StatelessWidget {
               memberIds: r.memberIds,
               filterInMenu: !inlineFilter,
               searchInMenu: compact && (app.capabilities.roomsSearch || app.isDemo),
+              filesInMenu: compact || !showFiles,
             ),
             SizedBox(width: compact ? 4 : 8),
             if (onToggleContext != null)
@@ -960,13 +966,22 @@ class _FilterAvatar extends StatelessWidget {
 
 /// 视图选项：轮次折叠、系统事件，以及顶栏放不下头像筛选条时的成员筛选。
 class _ViewMenu extends StatelessWidget {
-  const _ViewMenu({required this.room, required this.memberIds, required this.filterInMenu, this.searchInMenu = false});
+  const _ViewMenu({
+    required this.room,
+    required this.memberIds,
+    required this.filterInMenu,
+    this.searchInMenu = false,
+    this.filesInMenu = false,
+  });
   final RoomController room;
   final List<String> memberIds;
   final bool filterInMenu;
 
   /// 手机宽度：顶栏放不下搜索按钮时，搜索放在菜单第一项。
   final bool searchInMenu;
+
+  /// 顶栏放不下「项目文件」按钮时放进菜单。
+  final bool filesInMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -977,14 +992,19 @@ class _ViewMenu extends StatelessWidget {
       builder: (context, _) => MenuAnchor(
         alignmentOffset: const Offset(-140, 6),
         menuChildren: [
-          if (searchInMenu) ...[
+          if (searchInMenu)
             MenuItemButton(
               leadingIcon: const Icon(Icons.search_rounded, size: 16),
               onPressed: () => showRoomSearchSheet(context, room),
               child: const Text('搜索本圆桌…'),
             ),
-            const Divider(height: 9),
-          ],
+          if (filesInMenu)
+            MenuItemButton(
+              leadingIcon: const Icon(Icons.folder_copy_outlined, size: 16),
+              onPressed: () => showFileFinder(context),
+              child: const Text('项目文件…'),
+            ),
+          if (searchInMenu || filesInMenu) const Divider(height: 9),
           MenuItemButton(
             leadingIcon: const Icon(Icons.unfold_less_rounded, size: 16),
             onPressed: room.collapseEarlier,
@@ -1030,11 +1050,11 @@ class _ViewMenu extends StatelessWidget {
                   if (!context.mounted) return;
                   final ready = results.where((x) => x.state == 'ready').length;
                   ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                    SnackBar(content: Text('已提前启动 $ready/${results.length} 位成员，第一次回复会更快')),
+                    toastBar('已提前启动 $ready/${results.length} 位成员，第一次回复会更快'),
                   );
                 } on Object catch (e) {
                   if (context.mounted) {
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('提前启动失败：$e')));
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('提前启动失败：$e'));
                   }
                 }
               },
@@ -1118,12 +1138,7 @@ class _HistoryTopBanner extends StatelessWidget {
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.textSecondary),
                           ),
                           if (s.lastExcerpt != null && s.lastExcerpt!.isNotEmpty)
-                            Text(
-                              '${s.lastAuthorId == null ? '' : '${app.nameOf(s.lastAuthorId!)}：'}${s.lastExcerpt}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                            ),
+                            FitText('${s.lastAuthorId == null ? '' : '${app.nameOf(s.lastAuthorId!)}：'}${s.lastExcerpt}', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
                         ],
                       ),
                     ),

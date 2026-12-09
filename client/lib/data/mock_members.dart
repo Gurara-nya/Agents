@@ -876,6 +876,9 @@ class _MockRoster {
     return next;
   }
 
+  /// 项目内全部目录（项目相对路径），供演示的文件浏览与搜索使用。
+  Set<String> directories(String projectId) => Set.of(_dirs[projectId] ?? const <String>{});
+
   DirListing listDirectory(String projectId, String path) {
     _project(projectId);
     final dirs = _dirs[projectId] ?? const <String>{};

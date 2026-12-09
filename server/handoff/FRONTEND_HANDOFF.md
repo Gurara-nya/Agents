@@ -81,6 +81,17 @@ console.log(project.path, tree.items);
 
 文件写入采用临时文件与同卷替换。大于 2 MiB 的原文件不接受文本整页保存，可改用完整文件上传。文本新建默认 UTF-8，编辑时默认沿用可识别的原编码。接口原样写入提交的换行，编辑器可依据预览文本保留 CRLF。二进制上传使用流式请求，单文件上限为 256 MiB。文本编辑上限为编码后 2 MiB，JSON 编辑请求另有大小上限。复制总量上限为 512 MiB，目录操作最多检查 10,000 个后代。目录 ETag 反映直接子项的元数据；要编辑子文件，应使用该文件自己的 ETag。
 
+### 项目文件搜索（主机 1.9，能力位 `files.search`）
+
+GET `projects/{p}/files/search?q=retry&limit=50` 在整个项目里按名称或路径模糊搜索，供输入框路径补全和快速打开使用。返回 `{query, path, mode, items, total, scanned, truncated}`，`items` 与目录列表的条目同构（`etag` 为 null，带 `previewKind`）。
+
+- **排序**：完全同名 > 去掉扩展名同名 > 名称前缀 > 名称包含 > 路径包含 > 名称子序列 > 路径子序列，同分时文件在前、路径短的在前。`q` 含 `/` 时按路径匹配（`src/sync`），空格分隔的多个关键词须全部命中（`sync retry`）。
+- **最近文件**：`q` 为空时 `mode` 为 `recent`，按修改时间返回最近的文件。
+- **范围**：`path=src` 只在该目录下搜，`type=file|directory` 只要文件或只要目录。跳过 Git 内部目录、嵌套仓库、链接与重解析点、依赖与构建目录（`node_modules`、`.venv`、`__pycache__`、`.dart_tool` 等）和其他隐藏目录（`.github`、`.vscode` 等除外），并遵守 `.gitignore`。
+- **规模**：单次最多扫描 40,000 项或 2.5 秒，超出时 `truncated` 为 true。结果缓存约 8 秒，经接口写入文件后立即失效。
+
+没有这个能力位的旧主机，客户端退回用 `files?path=…&q=…` 在当前目录里按名称筛选。
+
 0.6 支持共享写入。设备可直接保存文件、暂存和提交；成员按自己的访问策略工作。前端在 capabilities.features 包含 `projects.sharedWrites` 时移除申请、释放写锁的按钮，使用 `workspace.writable` 显示该成员能否编辑。文件保存继续携带最新 ETag，Git 操作继续携带 expectedHead 和 indexVersion。
 
 ## 4. 预览器怎样选择

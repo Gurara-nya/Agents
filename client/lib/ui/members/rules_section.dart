@@ -5,6 +5,7 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../widgets/common.dart';
 import '../widgets/segmented_pill.dart';
+import '../widgets/fit_text.dart';
 
 /// 嵌入在成员单页「权限」标签中的审批规则与固定守卫区块。
 class RulesSection extends StatefulWidget {
@@ -297,12 +298,7 @@ class _RuleRow extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              rule.patternLabel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: monoStyle(context, size: 12, color: c.text),
-            ),
+            child: FitText(rule.patternLabel, style: monoStyle(context, size: 12, color: c.text)),
           ),
           const SizedBox(width: 6),
           Tag(decLabel, color: decColor, filled: true),

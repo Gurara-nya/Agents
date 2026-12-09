@@ -7,11 +7,14 @@ import 'package:flutter/services.dart';
 
 import '../../core/file_links.dart';
 import '../../core/motion.dart';
+import '../../core/syntax.dart';
 import '../../core/theme.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../sheets/file_preview_sheet.dart';
 import 'common.dart';
+import 'fit_text.dart';
+import 'toast.dart';
 
 /// 轻量 Markdown：段落、标题、列表、勾选项、引用、行内代码、加粗、文件/网页链接胶囊和带高亮的代码块。
 /// 流式输出时传入 [caretColor]，在文字末尾显示闪烁光标。
@@ -240,7 +243,21 @@ class _MarkdownBody extends StatelessWidget {
       for (final match in _plainPaths.allMatches(value)) {
         final token = match.group(0)!;
         final path = match.group(1) ?? token.replaceFirst(RegExp(r'[.:]+$'), '');
-        if (!looksLikeFileReference(path, delimited: match.group(1) != null) && hostFileLink(path, base: host) == null) continue;
+        if (!looksLikeFileReference(path, delimited: match.group(1) != null) && hostFileLink(path, base: host) == null) {
+          // 中文紧贴着路径（“请修改src/sync/retry.py的第3行”）：在词里找出 ASCII 路径。
+          if (match.group(1) == null && _cjkChar.hasMatch(token)) {
+            for (final m in _embeddedPath.allMatches(token)) {
+              final p = m.group(0)!.replaceFirst(RegExp(r'[.:]+$'), '');
+              if (!looksLikeFileReference(p)) continue;
+              final at = match.start + m.start;
+              if (at < offset) continue;
+              if (at > offset) spans.add(TextSpan(text: value.substring(offset, at)));
+              spans.add(file(p));
+              offset = at + p.length;
+            }
+          }
+          continue;
+        }
         if (match.start > offset) spans.add(TextSpan(text: value.substring(offset, match.start)));
         spans.add(file(path));
         offset = match.group(1) != null ? match.end : match.start + path.length;
@@ -323,6 +340,13 @@ final _inlineTokens = RegExp(
   r'(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(!?\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\n]|\([^()\n]*\))+))\))|(:[\w-]*file-citation\{([^}\n]+)\})|【F:([^†】\n]+)(?:†L(\d+(?:-L?\d+)?))?】',
 );
 final _linkTitle = RegExp(r'''[\t ]+["'][^"'\n]*["']$''');
+final _cjkChar = RegExp(r'[㐀-鿿豈-﫿　-〿＀-￯]');
+
+/// 夹在中文里的 ASCII 路径：可带 ./ 或盘符前缀、多级目录、扩展名，以及 :行号 或 #L行号。
+final _embeddedPath = RegExp(
+  r'(?<![A-Za-z0-9_./\\-])(?:[A-Za-z]:[\\/]|\.{1,2}/)?[A-Za-z0-9_\-][A-Za-z0-9_.\-]*(?:[\\/][A-Za-z0-9_.\-]+)*'
+  r'\.[A-Za-z][A-Za-z0-9]{0,7}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?',
+);
 final _plainPaths = RegExp(
   r'''[A-Za-z][A-Za-z\d+.-]*://[^\s<>、，。；）】]+|["“'‘]([^"'”’\n]+)["”'’]|'''
   r'''(?:[A-Za-z]:[/\\]|[/\\]{2}|/|\.\.?[/\\])[^<>"'‘’“”【】、，。；！？\n\t|]*?\.[A-Za-z][A-Za-z0-9]{0,8}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?(?=$|[\s"'’”\])>,;.!?、，。；）】])|'''
@@ -425,7 +449,7 @@ class _MarkdownFileChipState extends State<MarkdownFileChip> {
       unawaited(showFilePreviewSheet(context, target, fallback: fallback));
     } else {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('无法解析文件预览路径：${ref.rawPath}')),
+        toastBar('无法解析文件预览路径：${ref.rawPath}'),
       );
     }
   }
@@ -478,16 +502,16 @@ class _MarkdownFileChipState extends State<MarkdownFileChip> {
                 Icon(visual.icon, size: 14.5, color: tint),
                 const SizedBox(width: 5),
                 Flexible(
-                  child: Text(
-                    displayTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: _ChipPath(
+                    folder: widget.label.isEmpty ? _folderOf(cleaned) : '',
+                    name: displayTitle,
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w500,
                       color: c.text,
                       height: 1.25,
                     ),
+                    folderColor: c.textTertiary,
                   ),
                 ),
                 if (purposeText != null) ...[
@@ -530,6 +554,48 @@ class _MarkdownFileChipState extends State<MarkdownFileChip> {
   }
 }
 
+/// 路径里文件名之前的部分（含结尾的分隔符）；只有文件名时为空串。
+String _folderOf(String path) {
+  final cut = path.lastIndexOf(RegExp(r'[\\/]'));
+  if (cut <= 0) return '';
+  var folder = path.substring(0, cut + 1);
+  if (folder.startsWith('./')) folder = folder.substring(2);
+  return folder;
+}
+
+/// 文件胶囊里的“目录（淡色，可从中间省略）+ 文件名（完整显示）”。
+class _ChipPath extends StatelessWidget {
+  const _ChipPath({required this.folder, required this.name, required this.style, required this.folderColor});
+  final String folder;
+  final String name;
+  final TextStyle style;
+  final Color folderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    if (folder.isEmpty) return FitText(name, style: style);
+    final folderStyle = style.copyWith(color: folderColor, fontWeight: FontWeight.w400);
+    final scaler = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(builder: (context, box) {
+      final p = TextPainter(text: TextSpan(text: name, style: style), maxLines: 1, textDirection: TextDirection.ltr, textScaler: scaler)
+        ..layout();
+      final nameWidth = p.width;
+      p.dispose();
+      final room = box.maxWidth - nameWidth;
+      final shown = room < 36 ? '' : PathText.fit(folder, folderStyle, room, scaler: scaler);
+      return Text.rich(
+        TextSpan(children: [
+          if (shown.isNotEmpty && shown != '…') TextSpan(text: shown, style: folderStyle),
+          TextSpan(text: name),
+        ]),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    });
+  }
+}
+
 class _WebLinkChip extends StatefulWidget {
   const _WebLinkChip({required this.label, required this.url});
   final String label;
@@ -551,7 +617,7 @@ class _WebLinkChipState extends State<_WebLinkChip> {
         ? uri.toString()
         : null;
     if (safeUrl == null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('不支持打开此链接格式')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('不支持打开此链接格式'));
       return;
     }
     if (Platform.isWindows) {
@@ -561,7 +627,7 @@ class _WebLinkChipState extends State<_WebLinkChip> {
         onError: (Object _) {
           Clipboard.setData(ClipboardData(text: safeUrl));
           if (context.mounted) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已复制链接：$safeUrl')));
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制链接：$safeUrl'));
           }
         },
       ));
@@ -571,19 +637,19 @@ class _WebLinkChipState extends State<_WebLinkChip> {
           if (opened == true) return;
           Clipboard.setData(ClipboardData(text: safeUrl));
           if (context.mounted) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('没有可用的浏览器，已复制链接：$safeUrl')));
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('没有可用的浏览器，已复制链接：$safeUrl'));
           }
         },
         onError: (Object _) {
           Clipboard.setData(ClipboardData(text: safeUrl));
           if (context.mounted) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已复制链接：$safeUrl')));
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制链接：$safeUrl'));
           }
         },
       ));
     } else {
       Clipboard.setData(ClipboardData(text: safeUrl));
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已复制链接：$safeUrl')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制链接：$safeUrl'));
     }
   }
 
@@ -607,7 +673,7 @@ class _WebLinkChipState extends State<_WebLinkChip> {
     } else if (choice == 'copy') {
       await Clipboard.setData(ClipboardData(text: widget.url));
       if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('已复制链接')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制链接'));
       }
     }
   }
@@ -672,7 +738,7 @@ class _CodeBlock extends StatelessWidget {
                   onTap: () {
                     Clipboard.setData(ClipboardData(text: code));
                     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      const SnackBar(content: Text('已复制代码'), duration: Duration(milliseconds: 1400)),
+                      toastBar('已复制代码', duration: Duration(milliseconds: 1400)),
                     );
                   },
                 ),
@@ -682,7 +748,7 @@ class _CodeBlock extends StatelessWidget {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(14, 2, 14, 12),
-            child: Text.rich(TextSpan(children: highlightCode(context, code)), style: monoStyle(context, size: 12.5)),
+            child: Text.rich(TextSpan(children: highlightCode(context, code, language: lang)), style: monoStyle(context, size: 12.5)),
           ),
         ],
       ),
@@ -690,33 +756,9 @@ class _CodeBlock extends StatelessWidget {
   }
 }
 
-/// 极简语法高亮：注释、字符串、关键字、数字。
-List<TextSpan> highlightCode(BuildContext context, String code) {
-  final c = context.colors;
-  final comment = TextStyle(color: c.textTertiary, fontStyle: FontStyle.italic);
-  final string = TextStyle(color: c.isDark ? const Color(0xFF8FE3B0) : const Color(0xFF0A7F4F));
-  final keyword = TextStyle(color: c.isDark ? const Color(0xFFC9A7FF) : const Color(0xFF7C3AED), fontWeight: FontWeight.w500);
-  final number = TextStyle(color: c.isDark ? const Color(0xFFFFC27A) : const Color(0xFFB45309));
-  final re = RegExp(
-    r'''(#[^\n]*|//[^\n]*)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\b(def|async|await|return|if|elif|else|is|not|and|or|None|True|False|import|from|class|for|in|while|try|except|raise|with|as|lambda|yield|pass|self|const|final|var|let|function|new|null|true|false)\b|\b(\d+(?:\.\d+)?)\b''',
-  );
-  final out = <TextSpan>[];
-  var last = 0;
-  for (final m in re.allMatches(code)) {
-    if (m.start > last) out.add(TextSpan(text: code.substring(last, m.start)));
-    final style = m.group(1) != null
-        ? comment
-        : m.group(2) != null
-            ? string
-            : m.group(3) != null
-                ? keyword
-                : number;
-    out.add(TextSpan(text: m.group(0), style: style));
-    last = m.end;
-  }
-  if (last < code.length) out.add(TextSpan(text: code.substring(last)));
-  return out;
-}
+/// 语法高亮（按代码块标注的语言；没有标注时用通用规则）。差异视图与消息代码块共用。
+List<TextSpan> highlightCode(BuildContext context, String code, {String? language}) =>
+    highlightSource(context.colors, code, language: language);
 
 sealed class _Block {
   const _Block();

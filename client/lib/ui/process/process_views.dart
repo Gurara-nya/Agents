@@ -17,6 +17,8 @@ import '../chat/member_call_views.dart' show callIcon;
 import '../context/diff_view.dart';
 import '../widgets/bounded_scroll.dart';
 import '../widgets/common.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 工作过程的通用渲染：终端输出（ANSI 颜色）、逐文件差异、步骤图标与一行摘要、用量。
 /// 时间线里的“工作过程”卡、流程视图的成员卡片和详情面板共用。
@@ -166,14 +168,9 @@ class _TerminalBlockState extends State<TerminalBlock> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          w.command,
-                          maxLines: _open ? 6 : 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: monoStyle(context, size: 12, color: c.text),
-                        ),
+                        FitText(w.command, style: monoStyle(context, size: 12, color: c.text), maxLines: _open ? 6 : 1),
                         if (w.cwd != null && w.cwd!.isNotEmpty)
-                          Text(w.cwd!, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 10.5, color: c.textTertiary)),
+                          PathText(w.cwd!, style: monoStyle(context, size: 10.5, color: c.textTertiary)),
                       ],
                     ),
                   ),
@@ -297,7 +294,7 @@ class _DiffFilesViewState extends State<DiffFilesView> {
               child: _open.contains(i) && files[i].patch.isNotEmpty
                   ? Container(
                       margin: const EdgeInsets.fromLTRB(6, 0, 6, 6),
-                      child: BoundedScrollArea(maxHeight: widget.maxDiffHeight, child: DiffView(diff: files[i].patch)),
+                      child: BoundedScrollArea(maxHeight: widget.maxDiffHeight, child: DiffView(diff: files[i].patch, fileName: files[i].path)),
                     )
                   : const SizedBox(width: double.infinity),
             ),
@@ -654,7 +651,7 @@ class ApprovalActions extends StatelessWidget {
           return Pressable(
             onTap: () => unawaited(AppScope.read(context).resolveApproval(a, o.id).catchError((Object e) {
               if (context.mounted) {
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('提交失败：$e')));
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('提交失败：$e'));
               }
             })),
             pressScale: 0.94,
@@ -733,9 +730,9 @@ class _StopTurnButtonState extends State<StopTurnButton> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await app.cancelTurn(widget.memberId, roomId: widget.roomId, turnKey: widget.turnKey);
-      messenger?.showSnackBar(SnackBar(content: Text('已让 ${app.nameOf(widget.memberId)} 停止这一轮回复')));
+      messenger?.showSnackBar(toastBar('已让 ${app.nameOf(widget.memberId)} 停止这一轮回复'));
     } on Object catch (e) {
-      messenger?.showSnackBar(SnackBar(content: Text('停止失败：$e')));
+      messenger?.showSnackBar(toastBar('停止失败：$e'));
     } finally {
       if (mounted) setState(() => _stopping = false);
     }

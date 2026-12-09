@@ -142,7 +142,8 @@ class _PagedFolders extends MockBackend {
   final offsets = <int>[];
 
   @override
-  Future<DirListing> listDirectory(String projectId, String path, {int offset = 0, int limit = 200, String? type}) async {
+  Future<DirListing> listDirectory(String projectId, String path,
+      {int offset = 0, int limit = 200, String? type, String? query}) async {
     expect(type, 'directory');
     offsets.add(offset);
     if (path.isNotEmpty) return DirListing(path: path);

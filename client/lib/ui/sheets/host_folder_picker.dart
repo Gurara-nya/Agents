@@ -13,6 +13,7 @@ import '../../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/flow_loading.dart';
 import 'sheet.dart';
+import '../widgets/fit_text.dart';
 
 /// 选主机上的目录（项目目录、新项目的父目录、工作目录）。
 ///
@@ -297,12 +298,7 @@ class _HostFolderPickerState extends State<HostFolderPicker> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      roots ? '未选择' : l.path,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: monoStyle(context, size: 12, color: c.text),
-                    ),
+                    PathText(roots ? '未选择' : l.path, style: monoStyle(context, size: 12, color: c.text)),
                     const SizedBox(height: 2),
                     Text(status, style: TextStyle(fontSize: 11.5, color: tone)),
                   ],
@@ -418,14 +414,9 @@ class _FolderRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, color: c.text)),
+                  FitText(title, style: TextStyle(fontSize: 13.5, color: c.text)),
                   if (subtitle != null)
-                    Text(
-                      subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: monoStyle(context, size: 11, color: c.textTertiary),
-                    ),
+                    FitText(subtitle!, style: monoStyle(context, size: 11, color: c.textTertiary)),
                 ],
               ),
             ),

@@ -11,6 +11,7 @@ import '../widgets/common.dart';
 import '../widgets/segmented_pill.dart';
 import 'host_folder_picker.dart';
 import 'sheet.dart';
+import '../widgets/fit_text.dart';
 
 enum ProjectSheetTab {
   open('打开项目'),
@@ -259,14 +260,9 @@ class _ProjectSheetBodyState extends State<_ProjectSheetBody> {
                   children: [
                     Text(isCreate ? '新建项目' : '打开项目', style: context.textStyles.titleLarge),
                     const SizedBox(height: 1),
-                    Text(
-                      app.isDemo
+                    FitText(app.isDemo
                           ? '演示模式 · 完整体验项目切换与新建流程'
-                          : '主机：${app.host?.name ?? '本机'} · 共享 Git 工作副本',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                    ),
+                          : '主机：${app.host?.name ?? '本机'} · 共享 Git 工作副本', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
                   ],
                 ),
               ),
@@ -683,12 +679,7 @@ class _ProjectQuickTile extends StatelessWidget {
                   Row(
                     children: [
                       Flexible(
-                        child: Text(
-                          project.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.text),
-                        ),
+                        child: FitText(project.name, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.text)),
                       ),
                       const SizedBox(width: 8),
                       Tag(project.git.branch, color: c.accent, icon: Icons.account_tree_outlined),
@@ -699,12 +690,7 @@ class _ProjectQuickTile extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  Text(
-                    '${project.path}  ·  ${project.rooms.length} 个圆桌',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: monoStyle(context, size: 10.5, color: c.textTertiary),
-                  ),
+                  FitText('${project.path}  ·  ${project.rooms.length} 个圆桌', style: monoStyle(context, size: 10.5, color: c.textTertiary)),
                 ],
               ),
             ),

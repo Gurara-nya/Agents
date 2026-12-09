@@ -1840,6 +1840,12 @@ class HostCapabilities {
   bool get detailGeneration => has('turns.detailGeneration');
   bool get autocomplete => has('autocomplete');
   bool get revealLocal => has('files.revealLocal');
+
+  /// 项目文件模糊搜索（GET /projects/{id}/files/search）：输入框路径补全、快速打开。
+  bool get filesSearch => has('files.search');
+
+  /// 列出项目目录（含文件），老主机也都有。
+  bool get filesBrowse => has('files.browse');
   bool get turnsPhase => has('turns.phase');
   bool get cancelQueued => has('turns.cancelQueued');
   bool get projectInit => has('project.init');
@@ -3123,32 +3129,87 @@ class ModelCatalog {
       );
 }
 
-/// 项目内的一个目录项（目录选择器用）。
+/// 项目内的一个目录项（目录选择器、文件浏览、路径补全共用）。
 @immutable
 class DirEntry {
-  const DirEntry({required this.path, required this.name, this.isDirectory = true});
+  const DirEntry({
+    required this.path,
+    required this.name,
+    this.isDirectory = true,
+    this.size,
+    this.modifiedAt,
+    this.previewKind,
+  });
   final String path;
   final String name;
   final bool isDirectory;
+
+  /// 文件字节数；目录为 null。
+  final int? size;
+  final DateTime? modifiedAt;
+
+  /// 主机按扩展名与内容给出的预览类别（code / markdown / image / pdf / directory …）。
+  final String? previewKind;
+
+  /// 父目录的项目相对路径（根目录下为空串）。
+  String get parent {
+    final i = path.lastIndexOf('/');
+    return i < 0 ? '' : path.substring(0, i);
+  }
 
   factory DirEntry.fromJson(Json j) => DirEntry(
         path: j['path'] as String? ?? '',
         name: j['name'] as String? ?? '',
         isDirectory: j['type'] == 'directory',
+        size: (j['size'] as num?)?.toInt(),
+        modifiedAt: j['modifiedAt'] is String ? DateTime.tryParse(j['modifiedAt'] as String)?.toLocal() : null,
+        previewKind: j['previewKind'] as String?,
       );
 }
 
 @immutable
 class DirListing {
-  const DirListing({required this.path, this.items = const [], this.nextOffset});
+  const DirListing({required this.path, this.items = const [], this.nextOffset, this.total});
   final String path;
   final List<DirEntry> items;
   final int? nextOffset;
+  final int? total;
 
   factory DirListing.fromJson(Json j) => DirListing(
         path: j['path'] as String? ?? '',
         items: _maps(j['items']).map(DirEntry.fromJson).toList(),
         nextOffset: (j['nextOffset'] as num?)?.toInt(),
+        total: (j['total'] as num?)?.toInt(),
+      );
+}
+
+/// 项目文件搜索结果（GET /projects/{id}/files/search）。[recent] 为 true 时是“最近修改的文件”。
+@immutable
+class FileSearchResult {
+  const FileSearchResult({
+    required this.query,
+    this.path = '',
+    this.recent = false,
+    this.items = const [],
+    this.total = 0,
+    this.truncated = false,
+  });
+  final String query;
+  final String path;
+  final bool recent;
+  final List<DirEntry> items;
+  final int total;
+
+  /// 项目太大，扫描在上限处停下，结果可能不全。
+  final bool truncated;
+
+  factory FileSearchResult.fromJson(Json j) => FileSearchResult(
+        query: j['query'] as String? ?? '',
+        path: j['path'] as String? ?? '',
+        recent: j['mode'] == 'recent',
+        items: _maps(j['items']).map(DirEntry.fromJson).toList(),
+        total: (j['total'] as num?)?.toInt() ?? 0,
+        truncated: j['truncated'] == true,
       );
 }
 

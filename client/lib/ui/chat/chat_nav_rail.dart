@@ -11,6 +11,7 @@ import '../../state/room_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/fit_text.dart';
 import 'round_block.dart' show excerpt;
 
 /// 聊天页面右侧浮动导航条（对话视图 & 流程视图通用）：
@@ -349,17 +350,12 @@ class _ChatNavRailState extends State<ChatNavRail> {
                       ],
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      _roundTitle(r, i),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                    FitText(_roundTitle(r, i), style: TextStyle(
                         fontSize: 12,
                         fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                         color: active ? c.text : c.textSecondary,
                         height: 1.3,
-                      ),
-                    ),
+                      )),
                     if (authors.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Row(

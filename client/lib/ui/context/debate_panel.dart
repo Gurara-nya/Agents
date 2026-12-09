@@ -6,6 +6,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/fit_text.dart';
 
 /// 会议桌 · 讨论：裁决、各方立场与置信度变化、争点台账（DISCUSSION_DESIGN.md §7）。
 class DebatePanel extends StatefulWidget {
@@ -178,12 +179,7 @@ class _VerdictCard extends StatelessWidget {
             Text(verdict.recommendation, style: TextStyle(fontSize: 12.5, height: 1.45, color: c.text)),
             if (verdict.rationale.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text(
-                verdict.rationale,
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11.5, height: 1.4, color: c.textSecondary),
-              ),
+              FitText(verdict.rationale, style: TextStyle(fontSize: 11.5, height: 1.4, color: c.textSecondary), maxLines: 4),
             ],
             for (final x in verdict.consensus) bullet('共识：$x'),
             for (final x in verdict.dissent) bullet('保留分歧（${app.nameOf(x.member)}）：${x.argument}', color: c.warning),
@@ -243,12 +239,7 @@ class _PositionRow extends StatelessWidget {
                   Row(
                     children: [
                       Flexible(
-                        child: Text(
-                          app.nameOf(memberId),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
-                        ),
+                        child: FitText(app.nameOf(memberId), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text)),
                       ),
                       if (ready) ...[
                         const SizedBox(width: 5),
@@ -279,12 +270,7 @@ class _PositionRow extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 4),
-                  Text(
-                    p == null ? '尚未立论' : p.stance,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, height: 1.4, color: p == null ? c.textTertiary : c.textSecondary),
-                  ),
+                  FitText(p == null ? '尚未立论' : p.stance, style: TextStyle(fontSize: 11.5, height: 1.4, color: p == null ? c.textTertiary : c.textSecondary), maxLines: 3),
                   if (trend != null) ...[
                     const SizedBox(height: 3),
                     Text('置信度 $trend', style: monoStyle(context, size: 10, color: c.textTertiary)),
@@ -352,28 +338,13 @@ class _IssueRow extends StatelessWidget {
             ),
             if (i.claim.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text(
-                '“${i.claim}”',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11.5, height: 1.4, fontStyle: FontStyle.italic, color: c.textTertiary),
-              ),
+              FitText('“${i.claim}”', style: TextStyle(fontSize: 11.5, height: 1.4, fontStyle: FontStyle.italic, color: c.textTertiary), maxLines: 2),
             ],
             const SizedBox(height: 3),
-            Text(
-              i.objection,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, height: 1.4, color: c.text),
-            ),
+            FitText(i.objection, style: TextStyle(fontSize: 12, height: 1.4, color: c.text), maxLines: 3),
             if (answer != null) ...[
               const SizedBox(height: 4),
-              Text(
-                '${app.nameOf(i.target)}${answer.outcome.label}：${answer.explanation}',
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11.5, height: 1.4, color: c.textSecondary),
-              ),
+              FitText('${app.nameOf(i.target)}${answer.outcome.label}：${answer.explanation}', style: TextStyle(fontSize: 11.5, height: 1.4, color: c.textSecondary), maxLines: 3),
             ],
           ],
         ),

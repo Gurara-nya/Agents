@@ -20,6 +20,8 @@ import 'board_tab.dart';
 import 'diff_view.dart';
 import 'minutes_tab.dart';
 import 'plan_card.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 右栏「协作面板」：任务、纪要、产物与差异、权限审批。
 class ContextPanel extends StatelessWidget {
@@ -92,12 +94,7 @@ class ContextPanel extends StatelessWidget {
                       Icon(Icons.hub_rounded, size: 15, color: c.accent),
                       const SizedBox(width: 7),
                       Expanded(
-                        child: Text(
-                          '${top.title} · ${top.state.label}${live.length > 1 ? ' (+${live.length - 1})' : ''}',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        child: FitText('${top.title} · ${top.state.label}${live.length > 1 ? ' (+${live.length - 1})' : ''}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                       ),
                       const SizedBox(width: 6),
                       Text('打开指挥台 →', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.accent)),
@@ -295,12 +292,7 @@ class _ArtifactsAndDiffTab extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          active.path ?? active.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: monoStyle(context, size: 12, weight: FontWeight.w500),
-                        ),
+                        child: PathText(active.path ?? active.title, style: monoStyle(context, size: 12, weight: FontWeight.w500)),
                       ),
                       if (active.additions > 0 || active.deletions > 0) ...[
                         Text('+${active.additions}', style: monoStyle(context, size: 11.5, color: c.success)),
@@ -347,7 +339,7 @@ class _ArtifactsAndDiffTab extends StatelessWidget {
                   ),
                   if (active.diff != null) ...[
                     const SizedBox(height: 8),
-                    DiffView(diff: active.diff!),
+                    DiffView(diff: active.diff!, fileName: active.path ?? active.title),
                   ] else if (active.kind == ArtifactKind.patch) ...[
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
@@ -453,12 +445,7 @@ class _CompactArtifactCard extends StatelessWidget {
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            a.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: monoStyle(context, size: 12, weight: FontWeight.w500),
-                          ),
+                          child: FitText(a.title, style: monoStyle(context, size: 12, weight: FontWeight.w500)),
                         ),
                         const SizedBox(width: 6),
                         Text('+${a.additions}', style: monoStyle(context, size: 11, color: c.success)),
@@ -472,12 +459,7 @@ class _CompactArtifactCard extends StatelessWidget {
                         MemberAvatar(memberId: a.authorId, size: 15, ring: false),
                         const SizedBox(width: 5),
                         Expanded(
-                          child: Text(
-                            a.summary ?? app.nameOf(a.authorId),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, color: c.textSecondary),
-                          ),
+                          child: FitText(a.summary ?? app.nameOf(a.authorId), style: TextStyle(fontSize: 11, color: c.textSecondary)),
                         ),
                         if (a.status != null) ...[
                           const SizedBox(width: 6),
@@ -666,12 +648,12 @@ Future<void> _showRequestReviewDialog(
     await room.refreshReviews();
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('已指派 ${app.nameOf(reviewer)} 审阅「${artifact.title}」')),
+        toastBar('已指派 ${app.nameOf(reviewer)} 审阅「${artifact.title}」'),
       );
     }
   } on Object catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('发起审阅失败：$e')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('发起审阅失败：$e'));
     }
   }
 }
@@ -752,7 +734,7 @@ class _ArtifactReviewSectionState extends State<_ArtifactReviewSection> {
       await _loadComments();
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('发布批注失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('发布批注失败：$e'));
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -767,11 +749,11 @@ class _ArtifactReviewSectionState extends State<_ArtifactReviewSection> {
       if (mounted) {
         final count = _selectedIds.length;
         setState(() => _selectedIds.clear());
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('已将 $count 条批注转发给作者修改')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已将 $count 条批注转发给作者修改'));
       }
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('转发失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('转发失败：$e'));
       }
     } finally {
       if (mounted) setState(() => _forwarding = false);

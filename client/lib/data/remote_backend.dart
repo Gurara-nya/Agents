@@ -830,9 +830,28 @@ class RemoteBackend implements RoomBackend {
       );
 
   @override
-  Future<DirListing> listDirectory(String projectId, String path, {int offset = 0, int limit = 200, String? type}) async {
-    final q = Uri(queryParameters: {'path': path, 'offset': '$offset', 'limit': '$limit', 'type': ?type}).query;
+  Future<DirListing> listDirectory(String projectId, String path,
+      {int offset = 0, int limit = 200, String? type, String? query}) async {
+    final q = Uri(queryParameters: {
+      'path': path,
+      'offset': '$offset',
+      'limit': '${limit.clamp(1, 500)}',
+      'type': ?type,
+      if (query != null && query.isNotEmpty) 'q': query,
+    }).query;
     return DirListing.fromJson(await _send('GET', 'api/v1/projects/${_e(projectId)}/files?$q'));
+  }
+
+  @override
+  Future<FileSearchResult> searchProjectFiles(String projectId, String query,
+      {String? path, String? type, int limit = 50}) async {
+    final q = Uri(queryParameters: {
+      'q': query,
+      'limit': '${limit.clamp(1, 200)}',
+      if (path != null && path.isNotEmpty) 'path': path,
+      'type': ?type,
+    }).query;
+    return FileSearchResult.fromJson(await _send('GET', 'api/v1/projects/${_e(projectId)}/files/search?$q'));
   }
 
   @override

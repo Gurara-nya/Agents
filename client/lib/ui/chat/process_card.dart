@@ -14,6 +14,7 @@ import '../context/approval_card.dart';
 import '../process/process_views.dart';
 import '../process/turn_detail.dart';
 import '../windows/app_windows.dart';
+import '../widgets/fit_text.dart';
 import '../widgets/bounded_scroll.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
@@ -181,12 +182,7 @@ class _ProcessCardState extends State<ProcessCard> {
                 if (parts.isNotEmpty) ...[
                   const SizedBox(width: 8),
                   Flexible(
-                    child: Text(
-                      parts.join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: c.textTertiary),
-                    ),
+                    child: FitText(parts.join(' · '), style: TextStyle(fontSize: 12, color: c.textTertiary)),
                   ),
                 ],
                 const SizedBox(width: 8),
@@ -233,7 +229,9 @@ class _ProcessCardState extends State<ProcessCard> {
             // 窄（手机小窗、分屏）时：进行中的回合不再显示计时（状态已经说明在进行），状态文字可以省略，避免整行溢出。
             child: LayoutBuilder(builder: (context, box) {
               final tight = box.maxWidth < 360;
-              return Row(
+              // 不够一行放下时，摘要（几个工具、几处变更）换到第二行完整显示，而不是被状态和按钮挤成省略号。
+              final twoLine = box.maxWidth < 520 && summary.isNotEmpty;
+              final header = Row(
               children: [
                 AnimatedRotation(
                   turns: open ? 0.25 : 0,
@@ -246,7 +244,7 @@ class _ProcessCardState extends State<ProcessCard> {
                   '工作过程',
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: hi ? c.text : c.textSecondary),
                 ),
-                if (summary.isNotEmpty) ...[
+                if (summary.isNotEmpty && !twoLine) ...[
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text.rich(
@@ -258,16 +256,12 @@ class _ProcessCardState extends State<ProcessCard> {
                   ),
                 ],
                 const SizedBox(width: 8),
+                if (twoLine) const Spacer(),
                 if (liveStatus != null) ...[
                   SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.5, color: liveStatus.$2)),
                   const SizedBox(width: 6),
                   Flexible(
-                    child: Text(
-                      liveStatus.$1,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: liveStatus.$2),
-                    ),
+                    child: FitText(liveStatus.$1, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: liveStatus.$2)),
                   ),
                   const SizedBox(width: 6),
                   StopTurnButton(
@@ -295,6 +289,23 @@ class _ProcessCardState extends State<ProcessCard> {
                   },
                 ),
               ],
+              );
+              if (!twoLine) return header;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  header,
+                  Padding(
+                    padding: const EdgeInsets.only(left: 18, top: 1),
+                    child: Text.rich(
+                      TextSpan(children: summary),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: c.textTertiary),
+                    ),
+                  ),
+                ],
               );
             }),
           ),
@@ -368,14 +379,9 @@ class _LiveLine extends StatelessWidget {
                 _StatusIcon(status: cur.status, ink: ink, size: 13),
                 const SizedBox(width: 7),
                 Flexible(
-                  child: Text(
-                    cur.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: cur.group == 'tools'
+                  child: FitText(cur.title, style: cur.group == 'tools'
                         ? monoStyle(context, size: 11.5, color: c.textSecondary)
-                        : TextStyle(fontSize: 12, color: c.textSecondary),
-                  ),
+                        : TextStyle(fontSize: 12, color: c.textSecondary)),
                 ),
                 if (cur.group == 'approvals') ...[
                   const SizedBox(width: 6),
@@ -474,7 +480,7 @@ class _RunMeta extends StatelessWidget {
         children: [
           Text(bits.join(' · '), style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
           if (cwd != null && cwd.isNotEmpty)
-            Text(cwd, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 10.5, color: c.textTertiary)),
+            PathText(cwd, style: monoStyle(context, size: 10.5, color: c.textTertiary)),
         ],
       ),
     );
@@ -744,10 +750,8 @@ class _StepRow extends StatelessWidget {
                 _StatusIcon(status: s.status, ink: ink, size: 13),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
+                  child: FitText(
                     s.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: mono
                         ? monoStyle(context, size: 11.5, color: c.text)
                         : TextStyle(fontSize: 12.5, color: c.text),

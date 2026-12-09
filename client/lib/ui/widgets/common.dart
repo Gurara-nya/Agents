@@ -7,6 +7,7 @@ import '../../core/decor_ticker.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import 'glass.dart';
+import 'fit_text.dart';
 
 /// 可点击区域：悬停 / 键盘焦点高亮、按下回弹，Enter / 空格可触发。
 class Pressable extends StatefulWidget {
@@ -199,14 +200,9 @@ class Tag extends StatelessWidget {
         children: [
           if (icon != null) ...[Icon(icon, size: 11.5, color: fg), const SizedBox(width: 4)],
           Flexible(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: mono
+            child: FitText(text, style: mono
                   ? monoStyle(context, size: 11, color: fg, weight: FontWeight.w500)
-                  : TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: fg, height: 1.3),
-            ),
+                  : TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: fg, height: 1.3)),
           ),
         ],
       ),

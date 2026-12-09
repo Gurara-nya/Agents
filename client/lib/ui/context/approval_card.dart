@@ -11,6 +11,8 @@ import '../widgets/bounded_scroll.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/user_action_card.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 审批长文本自动折叠盒：超过 [maxCollapsedLines] 行或 [collapseChars] 字符时默认收起，支持展开查看与复制。
 class CollapsibleApprovalText extends StatefulWidget {
@@ -214,7 +216,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
       await AppScope.read(context).resolveApproval(widget.approval, o.id, prefix: customPrefix);
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('提交失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('提交失败：$e'));
       }
     } finally {
       if (mounted) setState(() => _busy = null);
@@ -270,7 +272,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
                 Icon(Icons.folder_outlined, size: 13, color: c.textTertiary),
                 const SizedBox(width: 5),
                 Expanded(
-                  child: Text(a.cwd!, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 11, color: c.textTertiary)),
+                  child: PathText(a.cwd!, style: monoStyle(context, size: 11, color: c.textTertiary)),
                 ),
               ],
             ),
@@ -298,12 +300,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
                         Icon(Icons.tune_rounded, size: 13, color: c.accent),
                         const SizedBox(width: 4),
                         Flexible(
-                          child: Text(
-                            _editingPrefix ? '收起自定义前缀' : '自定义允许前缀：${_prefixCtrl.text}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: monoStyle(context, size: 11, color: c.accent),
-                          ),
+                          child: FitText(_editingPrefix ? '收起自定义前缀' : '自定义允许前缀：${_prefixCtrl.text}', style: monoStyle(context, size: 11, color: c.accent)),
                         ),
                       ],
                     ),
@@ -410,12 +407,7 @@ class _BatchApprovalBarState extends State<BatchApprovalBar> {
                     Icon(Icons.playlist_add_check_rounded, size: 16, color: c.accent),
                     const SizedBox(width: 6),
                     Flexible(
-                      child: Text(
-                        '${app.nameOf(batch.first.memberId)} · ${batch.first.detail.trim().split(RegExp(r'\s+')).take(2).join(' ')} (${batch.length} 项)',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text),
-                      ),
+                      child: FitText('${app.nameOf(batch.first.memberId)} · ${batch.first.detail.trim().split(RegExp(r'\s+')).take(2).join(' ')} (${batch.length} 项)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text)),
                     ),
                     const SizedBox(width: 8),
                     FilledButton(
@@ -442,7 +434,7 @@ class _BatchApprovalBarState extends State<BatchApprovalBar> {
                                 }
                                 if (failed > 0 && mounted) {
                                   messenger?.showSnackBar(
-                                    SnackBar(content: Text('批量放行完成，其中 $failed 项失败或已过期')),
+                                    toastBar('批量放行完成，其中 $failed 项失败或已过期'),
                                   );
                                 }
                               } finally {
@@ -478,12 +470,7 @@ class ResolvedApprovalRow extends StatelessWidget {
           MemberAvatar(memberId: approval.memberId, size: 24, ring: false),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              '${app.nameOf(approval.memberId)} · ${approval.detail.replaceAll('\n', ' ')}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: monoStyle(context, size: 11.5, color: c.textSecondary),
-            ),
+            child: FitText('${app.nameOf(approval.memberId)} · ${approval.detail.replaceAll('\n', ' ')}', style: monoStyle(context, size: 11.5, color: c.textSecondary)),
           ),
           const SizedBox(width: 8),
           Tag(o?.label ?? '已处理', color: allowed ? c.success : c.danger, filled: true),

@@ -97,6 +97,9 @@ class AppController extends ChangeNotifier {
     ..addListener(() => settings.rememberPanels(sidebar: sidebarOpen.value));
   final contextReveal = ValueNotifier<int>(0);
 
+  /// 请当前圆桌的输入框在光标处插入一段文字（快速打开里的「插入到输入框」）；输入框处理后置回 null。
+  final composerInsert = ValueNotifier<String?>(null);
+
   final Map<String, ValueNotifier<Member>> _members = {};
   final Map<String, Room> _rooms = {};
   final Map<String, RoomController> _controllers = {};
@@ -442,6 +445,9 @@ class AppController extends ChangeNotifier {
   /// 项目内目录（目录选择器；F7 支持传 `type: 'directory'` 只列子目录）。
   Future<DirListing> listDirectory(String projectId, String path, {int offset = 0, String? type}) =>
       backend.listDirectory(projectId, path, offset: offset, type: type);
+
+  /// 能按名称模糊搜索项目文件（主机 1.9 起；演示模式也有）。
+  bool get canSearchFiles => isDemo || capabilities.filesSearch;
   Future<String> makeDirectory(String projectId, String path) => backend.makeDirectory(projectId, path);
 
   /// 能在这台设备上浏览主机的文件夹（手机、远程电脑选择项目 / 工作目录）。
@@ -1258,6 +1264,7 @@ class AppController extends ChangeNotifier {
     contextOpen.dispose();
     sidebarOpen.dispose();
     contextReveal.dispose();
+    composerInsert.dispose();
     presenceTick.dispose();
     profiles.dispose();
     workspacesTick.dispose();

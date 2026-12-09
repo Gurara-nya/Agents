@@ -300,7 +300,10 @@ abstract interface class RoomBackend {
   // ---------------------------------------------------------------------------
 
   /// 列出项目内某个目录（path 为项目相对路径，空串为根目录；F7 支持 type='directory' 只列目录）。
-  Future<DirListing> listDirectory(String projectId, String path, {int offset = 0, int limit = 200, String? type});
+  Future<DirListing> listDirectory(String projectId, String path, {int offset = 0, int limit = 200, String? type, String? query});
+
+  /// 按名称或路径模糊搜索项目文件（能力位 files.search）。[query] 为空时返回最近修改的文件。
+  Future<FileSearchResult> searchProjectFiles(String projectId, String query, {String? path, String? type, int limit = 50});
 
   /// 新建项目内目录，返回其项目相对路径。
   Future<String> makeDirectory(String projectId, String path);

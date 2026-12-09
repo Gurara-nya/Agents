@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/decor_ticker.dart';
@@ -8,6 +9,7 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../members/agent_page.dart';
+import '../sheets/file_finder_sheet.dart';
 import '../sheets/attention_sheet.dart';
 import '../sheets/host_management.dart';
 import '../sheets/member_admin.dart';
@@ -15,6 +17,7 @@ import '../sheets/member_sheet.dart';
 import '../sheets/project_sheet.dart';
 import '../sheets/settings_sheet.dart';
 import '../sheets/sheet.dart';
+import '../widgets/fit_text.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 
@@ -132,6 +135,13 @@ class _ProjectButton extends StatelessWidget {
             ),
           ),
         if (app.projects.isNotEmpty) const Divider(height: 9),
+        if (project != null)
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.folder_copy_outlined, size: 16),
+            shortcut: const SingleActivator(LogicalKeyboardKey.keyP, control: true),
+            onPressed: () => showFileFinder(context, projectId: project.id),
+            child: const Text('浏览项目文件…'),
+          ),
         MenuItemButton(
           leadingIcon: const Icon(Icons.folder_open_rounded, size: 16),
           onPressed: () => showProjectSheet(context, initialTab: ProjectSheetTab.open),
@@ -182,19 +192,14 @@ class _ProjectButton extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      project?.name ?? '选择项目',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text, height: 1.25),
-                    ),
+                    FitText(project?.name ?? '选择项目', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text, height: 1.25)),
                     if (project != null)
-                      Text(
+                      FitText(
                         project.git.dirtyCount > 0
                             ? '${project.git.branch} · ${project.git.dirtyCount} 处改动'
                             : project.git.branch,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        tooltip: '${project.path}\n分支 ${project.git.branch}'
+                            '${project.git.dirtyCount > 0 ? ' · ${project.git.dirtyCount} 处未提交的改动' : ''}',
                         style: TextStyle(fontSize: 11, color: c.textTertiary, height: 1.3),
                       ),
                   ],
@@ -400,17 +405,12 @@ class _RoomRow extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                room.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
+              child: FitText(room.name, style: TextStyle(
                   fontSize: 13.5,
                   height: 1.2,
                   fontWeight: selected || room.unread > 0 ? FontWeight.w500 : FontWeight.w500,
                   color: selected || room.unread > 0 ? c.text : c.textSecondary,
-                ),
-              ),
+                )),
             ),
             AnimatedSwitcher(
               duration: Motion.medium,
@@ -638,32 +638,37 @@ class _MemberRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    m.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text, height: 1.2),
-                  ),
+                  // 状态标签和名字同一行，下面的活动说明就能用满整行宽度（最多两行，再长悬停看全文）。
+                  Row(children: [
+                    Expanded(
+                      child: FitText(
+                        m.name,
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: c.text, height: 1.2),
+                      ),
+                    ),
+                    AnimatedSwitcher(
+                      duration: Motion.medium,
+                      transitionBuilder: (child, a) => FadeTransition(opacity: a, child: child),
+                      child: label == null
+                          ? const SizedBox.shrink(key: ValueKey('idle'))
+                          : Padding(
+                              key: ValueKey(label),
+                              padding: const EdgeInsets.only(left: 6),
+                              child: Text(label, style: TextStyle(fontSize: 11.5, color: dot, fontWeight: FontWeight.w500)),
+                            ),
+                    ),
+                  ]),
                   if (hasActivityLine)
-                    Text(
-                      m.activity!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10.5, color: dot, height: 1.3),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: FitText(
+                        m.activity!,
+                        maxLines: 2,
+                        style: TextStyle(fontSize: 10.5, color: dot, height: 1.3),
+                      ),
                     ),
                 ],
               ),
-            ),
-            AnimatedSwitcher(
-              duration: Motion.medium,
-              transitionBuilder: (child, a) => FadeTransition(opacity: a, child: child),
-              child: label == null
-                  ? const SizedBox.shrink(key: ValueKey('idle'))
-                  : Text(
-                      label,
-                      key: ValueKey(label),
-                      style: TextStyle(fontSize: 11.5, color: dot, fontWeight: FontWeight.w500),
-                    ),
             ),
             const SizedBox(width: 7),
             _StatusDot(color: dot, pulse: m.status.isBusy || m.status == MemberStatus.awaitingApproval),
@@ -817,12 +822,7 @@ class _Footer extends StatelessWidget {
                     PulseDot(color: ms == null ? c.warning : c.success, size: 6, animate: ms == null),
                     const SizedBox(width: 6),
                     Flexible(
-                      child: Text(
-                        app.isDemo ? '演示模式' : (app.host?.name ?? '主机'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: c.textSecondary, fontWeight: FontWeight.w500),
-                      ),
+                      child: FitText(app.isDemo ? '演示模式' : (app.host?.name ?? '主机'), style: TextStyle(fontSize: 12, color: c.textSecondary, fontWeight: FontWeight.w500)),
                     ),
                     const SizedBox(width: 6),
                     Text(ms == null ? '重连中' : '$ms ms', style: monoStyle(context, size: 10.5, color: c.textTertiary)),
@@ -957,12 +957,7 @@ class _CreateRoomDialogBodyState extends State<_CreateRoomDialogBody> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('新建专题圆桌', style: context.textStyles.titleMedium),
-                    Text(
-                      '${project.name} · 共用分支 ${project.git.branch}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                    ),
+                    FitText('${project.name} · 共用分支 ${project.git.branch}', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
                   ],
                 ),
               ),

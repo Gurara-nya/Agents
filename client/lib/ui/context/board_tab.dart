@@ -8,10 +8,12 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
+import '../widgets/fit_text.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import 'debate_panel.dart';
 import 'relay_graph.dart';
+import '../widgets/toast.dart';
 
 /// 会议桌 · 跟踪面板：
 /// 项目共享 Git 实况 + 5 态交互式进度 KPI + 原子跟踪卡片流 + 圆桌关系图 + 完成条件。
@@ -58,7 +60,7 @@ class _BoardTabState extends State<BoardTab> {
       setState(() => _adding = false);
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('保存工作项失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('保存工作项失败：$e'));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -266,7 +268,7 @@ class _BoardTabState extends State<BoardTab> {
                           } on Object catch (e) {
                             if (context.mounted) {
                               ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                SnackBar(content: Text('更新失败（可能存在并发修改）：$e')),
+                                toastBar('更新失败（可能存在并发修改）：$e'),
                               );
                             }
                           }
@@ -278,7 +280,7 @@ class _BoardTabState extends State<BoardTab> {
                             );
                           } on Object catch (e) {
                             if (context.mounted) {
-                              ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$e')));
+                              ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('$e'));
                             }
                           }
                         },
@@ -414,28 +416,28 @@ class _SharedGitCard extends StatelessWidget {
               Icon(Icons.account_tree_rounded, size: 14, color: c.accent),
               const SizedBox(width: 6),
               Expanded(
-                child: Text(
-                  '共享 Git · ${git.branch}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: monoStyle(context, size: 12, weight: FontWeight.w500),
-                ),
+                child: FitText('共享 Git', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text)),
               ),
               if (git.lastCommit.isNotEmpty) ...[
-                Tag(git.lastCommit, mono: true),
+                Flexible(child: Tag(git.lastCommit, mono: true)),
                 const SizedBox(width: 5),
               ],
               Tag('${git.dirtyCount} 改动', color: git.dirtyCount > 0 ? c.warning : c.textTertiary, mono: true),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
+          // 分支名单独一行：长分支名（feature/xxx-yyy）也能完整看到，再长就悬停看全文。
+          Row(children: [
+            Icon(Icons.commit_rounded, size: 13, color: c.textTertiary),
+            const SizedBox(width: 6),
+            Expanded(child: FitText(git.branch, style: monoStyle(context, size: 12, weight: FontWeight.w500))),
+          ]),
+          const SizedBox(height: 6),
           Row(
             children: [
               Expanded(
-                child: Text(
+                child: FitText(
                   '$projectName 下 $roomCount 个专题圆桌共用此仓库',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 11, color: c.textTertiary),
                 ),
               ),
@@ -861,12 +863,12 @@ class _DependencySummaryStrip extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 3),
               child: Row(
                 children: [
-                  Flexible(child: Text(from, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: c.textSecondary))),
+                  Flexible(child: FitText(from, style: TextStyle(fontSize: 11.5, color: c.textSecondary))),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 5),
                     child: Icon(Icons.arrow_forward_rounded, size: 12, color: c.accent),
                   ),
-                  Flexible(child: Text(to, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: c.text))),
+                  Flexible(child: FitText(to, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: c.text))),
                 ],
               ),
             ),

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
+import '../widgets/fit_text.dart';
 
 /// 回合小结：成员用 send_message 发了正文后，最终答复里“已发送 / 已完成……”的说明，默认收起。
 class TurnReport extends StatefulWidget {
@@ -40,12 +41,7 @@ class _TurnReportState extends State<TurnReport> {
                 Text('回合小结', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.textSecondary)),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    _open ? '' : line,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                  ),
+                  child: FitText(_open ? '' : line, style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
                 ),
                 Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 16, color: c.textTertiary),
               ],

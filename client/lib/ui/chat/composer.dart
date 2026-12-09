@@ -24,6 +24,9 @@ import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
 import 'ghost_text_controller.dart';
+import 'path_completion.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 final _mentionPattern = RegExp(r'@([\w一-龥]*)$');
 
@@ -100,6 +103,9 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   String? _mention;
   bool _hadText = false;
 
+  /// 光标前的路径片段补全（`src/sy`、`./docs/`、`@retry`）。
+  final _paths = PathCompletionController();
+
   /// 草稿被清空（发出或删光）、换圆桌时递增，输入框据此回到自然高度。
   int _draftEpoch = 0;
   bool _sending = false;
@@ -129,6 +135,63 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     widget.intentNotifier?.addListener(_onIntent);
     _ghostFade.addListener(_paintGhostOverlay);
     _acceptFlash.addListener(_paintAcceptFlash);
+    _paths.addListener(_onPathsChanged);
+  }
+
+  bool _pathsShown = false;
+
+  /// 在光标处插入外部请求的文字（例如快速打开里选中的文件路径），前后自动补空格。
+  void _onInsertRequest() {
+    final app = _app;
+    final insert = app?.composerInsert.value;
+    if (!mounted || app == null || insert == null || insert.isEmpty) return;
+    app.composerInsert.value = null;
+    final value = _text.value;
+    final sel = value.selection;
+    final start = sel.isValid ? sel.start.clamp(0, value.text.length) : value.text.length;
+    final end = sel.isValid ? sel.end.clamp(start, value.text.length) : value.text.length;
+    final before = value.text.substring(0, start);
+    final after = value.text.substring(end);
+    final lead = before.isEmpty || RegExp(r'\s$').hasMatch(before) ? '' : ' ';
+    final trail = after.startsWith(' ') || after.startsWith('\n') ? '' : ' ';
+    final text = '$before$lead$insert$trail$after';
+    final cursor = before.length + lead.length + insert.length + trail.length;
+    _text.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: cursor));
+    _paths.dismiss();
+    _focus.requestFocus();
+  }
+
+  void _onPathsChanged() {
+    if (!mounted) return;
+    if (_paths.visible != _pathsShown) {
+      _pathsShown = _paths.visible;
+      if (_pathsShown) _app?.autocomplete.clearSuggestion();
+    }
+    setState(() {});
+  }
+
+  String? get _projectId => _app?.roomById(widget.room.roomId)?.projectId;
+
+  void _updatePathToken() {
+    final app = _app;
+    if (app == null) return;
+    final value = _text.value;
+    final sel = value.selection;
+    final composing = value.isComposingRangeValid && !value.composing.isCollapsed;
+    final cursor = sel.isValid && sel.isCollapsed ? sel.baseOffset : -1;
+    final token = composing || cursor < 0
+        ? null
+        : pathTokenAt(value.text, cursor, allowFuzzy: _suggestions().isEmpty);
+    _paths.update(app, _projectId, token);
+  }
+
+  void _pickPath(DirEntry entry) {
+    final token = _paths.token;
+    if (token == null) return;
+    final next = applyPathCompletion(_text.text, token, entry);
+    _text.value = TextEditingValue(text: next.text, selection: TextSelection.collapsed(offset: next.cursor));
+    if (!entry.isDirectory) _paths.dismiss();
+    _focus.requestFocus();
   }
 
   @override
@@ -196,8 +259,11 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     final app = AppScope.read(context);
     if (!identical(app, _app)) {
       _app?.autocomplete.removeListener(_onAutocompleteChanged);
+      _app?.composerInsert.removeListener(_onInsertRequest);
       _app = app;
       app.autocomplete.addListener(_onAutocompleteChanged);
+      app.composerInsert.addListener(_onInsertRequest);
+      if (app.composerInsert.value != null) scheduleMicrotask(_onInsertRequest);
     }
     if (!_modeInitialized && _to.isEmpty) {
       final members = _members;
@@ -225,11 +291,15 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   void dispose() {
     final autocomplete = _app?.autocomplete;
     autocomplete?.removeListener(_onAutocompleteChanged);
+    _app?.composerInsert.removeListener(_onInsertRequest);
     // 切换圆桌时新旧输入框在同一帧交替：旧输入框在元素树锁定（finalizeTree）期间销毁，
     // 此时同步清空会通知新输入框重建而触发断言，因此推迟到本帧结束后再清空。
     if (autocomplete != null) scheduleMicrotask(autocomplete.clearSuggestion);
     widget.room.replyTo.removeListener(_onReply);
     widget.intentNotifier?.removeListener(_onIntent);
+    _paths
+      ..removeListener(_onPathsChanged)
+      ..dispose();
     _ghostFade.dispose();
     _acceptFlash.dispose();
     _text.dispose();
@@ -316,7 +386,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       replyToId: widget.room.replyTo.value?.id,
       composing: composing,
       caretAtEnd: caretAtEnd,
-      mentionOpen: _suggestions().isNotEmpty,
+      mentionOpen: _suggestions().isNotEmpty || _paths.visible,
       force: force,
     );
   }
@@ -369,6 +439,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         _hadText = hasText;
       });
     }
+    _updatePathToken();
     if (!_suppressDraftTrigger) {
       _schedulePredict();
     }
@@ -506,11 +577,11 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     try {
       await action();
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(okText)));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar(okText));
       }
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('操作失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('操作失败：$e'));
       }
     } finally {
       if (mounted) setState(() => _orchControlBusy = false);
@@ -543,13 +614,13 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     final room = widget.room;
     if (!app.capabilities.messagesAttachments && !app.isDemo) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('当前主机未启用附件上传能力（messages.attachments）')),
+        toastBar('当前主机未启用附件上传能力（messages.attachments）'),
       );
       return;
     }
     if (_attachments.length >= _maxAttachments) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('单条消息最多附加 16 个文件')),
+        toastBar('单条消息最多附加 16 个文件'),
       );
       return;
     }
@@ -562,17 +633,17 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       } on MissingPluginException {
         if (!mounted) return;
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('当前运行环境无原生文件选择器')),
+          toastBar('当前运行环境无原生文件选择器'),
         );
         return;
       } on Object catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('打开文件选择器失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('打开文件选择器失败：$e'));
         return;
       }
     } else {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('当前平台还不能选择本地文件，请用 Windows 或 Android 客户端')),
+        toastBar('当前平台还不能选择本地文件，请用 Windows 或 Android 客户端'),
       );
       return;
     }
@@ -585,7 +656,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         if (!mounted || widget.room != room) return;
         if (size > _maxAttachmentBytes) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(content: Text('$name 超过 25 MB 上限，已跳过')),
+            toastBar('$name 超过 25 MB 上限，已跳过'),
           );
           continue;
         }
@@ -594,7 +665,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         await _uploadBytes(name, bytes);
       } on Object catch (e) {
         if (!mounted || widget.room != room) return;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('读取 $name 失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('读取 $name 失败：$e'));
       }
     }
   }
@@ -605,12 +676,12 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     final room = widget.room;
     if (!app.capabilities.messagesAttachments && !app.isDemo) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('当前主机未启用附件上传能力（messages.attachments）')),
+        toastBar('当前主机未启用附件上传能力（messages.attachments）'),
       );
       return;
     }
     if (_attachments.length >= _maxAttachments) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('单条消息最多附加 16 个文件')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('单条消息最多附加 16 个文件'));
       return;
     }
     try {
@@ -619,7 +690,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       if (bytes == null || bytes.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            const SnackBar(content: Text('剪贴板里当前没有图片')),
+            toastBar('剪贴板里当前没有图片'),
           );
         }
         return;
@@ -629,12 +700,12 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     } on MissingPluginException {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('当前运行环境不支持剪贴板图片读取')),
+          toastBar('当前运行环境不支持剪贴板图片读取'),
         );
       }
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('读取剪贴板图片失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('读取剪贴板图片失败：$e'));
       }
     }
   }
@@ -643,7 +714,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     final room = widget.room;
     if (_attachments.length >= _maxAttachments) return;
     if (bytes.length > _maxAttachmentBytes) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$filename 超过 25 MB 上限')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('$filename 超过 25 MB 上限'));
       return;
     }
     final localId = newId('draft');
@@ -798,11 +869,11 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         _runLimitNotice = '当前圆桌已有进行中的 Run，已达并发上限。请先结束当前 Run，或在主机设置里调高并发上限。';
       } else {
         final action = e.status == null || e.status! >= 500 ? '送达待确认，可重试' : '发送失败';
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$action：${e.message}')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('$action：${e.message}'));
       }
     } on Object catch (e) {
       if (!mounted || widget.room != room) return;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('发送失败：$e')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('发送失败：$e'));
     } finally {
       if (mounted && widget.room == room) setState(() => _sending = false);
     }
@@ -822,6 +893,21 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       }
       if (key == LogicalKeyboardKey.escape) {
         setState(() => _mention = null);
+        return KeyEventResult.handled;
+      }
+    }
+    if (_paths.visible) {
+      if (key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.arrowUp) {
+        _paths.move(key == LogicalKeyboardKey.arrowDown ? 1 : -1);
+        return KeyEventResult.handled;
+      }
+      final current = _paths.current;
+      if (current != null && (key == LogicalKeyboardKey.tab || (enter && !HardwareKeyboard.instance.isShiftPressed))) {
+        _pickPath(current);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.escape) {
+        _paths.dismiss();
         return KeyEventResult.handled;
       }
     }
@@ -895,8 +981,9 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     // 主机支持成员互相点名时，对话里的成员可以自己找别人交流、质疑、求助。
     final calls = app.capabilities.membersCalls || app.isDemo;
     return switch (_mode) {
+      // 上方的运行条已经写着是哪一次运行，这里只说能说什么。
       SendMode.orchestrate => targetRun != null
-          ? '对「${targetRun.title}」的指挥者说（如：进展如何、调整分工、换人）…'
+          ? '对指挥者说（如：进展如何、调整分工、换人）…'
           : '说出目标和要求，指挥者会先拟好分工请你确认…',
       SendMode.group => '只发到群里，不请任何成员回答（点上面的成员可以请 TA 回答）',
       SendMode.direct => names.isEmpty
@@ -1098,12 +1185,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
                   Container(width: 7, height: 7, decoration: BoxDecoration(color: stateColor, shape: BoxShape.circle)),
                   const SizedBox(width: 7),
                   Expanded(
-                    child: Text(
-                      '对「${target.title}」说话',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
-                    ),
+                    child: FitText('对「${target.title}」说话', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text)),
                   ),
                   const SizedBox(width: 6),
                   PopupMenuButton<String>(
@@ -1128,7 +1210,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
                         CheckedPopupMenuItem<String>(
                           value: r.id,
                           checked: r.id == target.id,
-                          child: Text('${r.title}（${r.state.label}）', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          child: FitText('${r.title}（${r.state.label}）'),
                         ),
                       const PopupMenuDivider(),
                       PopupMenuItem<String>(
@@ -1223,12 +1305,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
               Icon(Icons.hub_outlined, size: 14, color: c.accent),
               const SizedBox(width: 6),
               Expanded(
-                child: Text(
-                  _orchAutoStart ? '已选直接开始：发送后将直接执行' : '指挥者会先拟定安排给你确认',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                ),
+                child: FitText(_orchAutoStart ? '已选直接开始：发送后将直接执行' : '指挥者会先拟定安排给你确认', style: TextStyle(fontSize: 11.5, color: c.textSecondary)),
               ),
               if (_orchObserveOnly) ...[
                 const SizedBox(width: 6),
@@ -1514,6 +1591,21 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
             duration: Motion.medium,
             curve: Motion.emphasized,
             alignment: Alignment.topCenter,
+            child: !_paths.visible || suggestions.isNotEmpty
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: PathSuggestPanel(
+                      controller: _paths,
+                      projectName: app.projects.where((p) => p.id == _projectId).firstOrNull?.name ?? '项目',
+                      onPick: _pickPath,
+                    ),
+                  ),
+          ),
+          AnimatedSize(
+            duration: Motion.medium,
+            curve: Motion.emphasized,
+            alignment: Alignment.topCenter,
             child: _attachments.isEmpty
                 ? const SizedBox(width: double.infinity)
                 : Padding(
@@ -1575,7 +1667,8 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
                             isDense: true,
                             border: InputBorder.none,
                             hintText: hint,
-                            hintMaxLines: 1,
+                            // 手机上提示语可以占两行，说明完整而不是被截断。
+                            hintMaxLines: compact ? 2 : 1,
                             hintStyle: TextStyle(color: c.textTertiary, fontSize: 13.5, overflow: TextOverflow.ellipsis),
                             contentPadding: const EdgeInsets.fromLTRB(0, 9, 0, 6),
                           ),
@@ -1750,12 +1843,7 @@ class _DraftAttachmentChip extends StatelessWidget {
               Icon(attachment.error != null ? Icons.error_outline_rounded : visual.icon, size: 14, color: tint),
             const SizedBox(width: 6),
             Flexible(
-              child: Text(
-                attachment.error == null ? attachment.name : '${attachment.name} 上传失败，请移除或重新添加',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text),
-              ),
+              child: FitText(attachment.error == null ? attachment.name : '${attachment.name} 上传失败，请移除或重新添加', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text)),
             ),
             const SizedBox(width: 5),
             Text(_fmtBytes(attachment.size), style: monoStyle(context, size: 10, color: c.textTertiary)),
@@ -1864,12 +1952,7 @@ class _ReplyBar extends StatelessWidget {
           Text('回复 ${app.nameOf(message.authorId)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: style.solid)),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              message.body.replaceAll('\n', ' '),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: c.textSecondary),
-            ),
+            child: FitText(message.body.replaceAll('\n', ' '), style: TextStyle(fontSize: 12, color: c.textSecondary)),
           ),
           IconAction(icon: Icons.close_rounded, size: 24, iconSize: 14, tooltip: '取消引用（Esc）', onTap: onClose),
         ],
@@ -2407,12 +2490,7 @@ class _AutocompleteMicroBar extends StatelessWidget {
             Icon(Icons.error_outline_rounded, size: 13, color: c.danger),
             const SizedBox(width: 5),
             Flexible(
-              child: Text(
-                '补全失败：${ac.lastError}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: c.danger),
-              ),
+              child: FitText('补全失败：${ac.lastError}', style: TextStyle(fontSize: 11, color: c.danger)),
             ),
           ],
         ),
@@ -2436,12 +2514,7 @@ class _AutocompleteMicroBar extends StatelessWidget {
             Text('正在结合圆桌上下文预测…', style: small),
           ],
         ),
-      _ => Text(
-          compact ? '停顿后给出补全' : 'Enter 发送 · Shift+Enter 换行 · 停顿后给出补全，${shortcuts.acceptAll.display} 采纳',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: small,
-        ),
+      _ => FitText(compact ? '停顿后给出补全' : 'Enter 发送 · Shift+Enter 换行 · 停顿后给出补全，${shortcuts.acceptAll.display} 采纳', style: small),
     };
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 5, 2, 0),
@@ -2459,12 +2532,7 @@ class _AutocompleteMicroBar extends StatelessWidget {
             ),
             if (state == 'ghost' && res != null && !compact) ...[
               const SizedBox(width: 8),
-              Text(
-                '${res.isFallback ? '本地兜底' : res.model}${res.latencyMs > 0 ? ' · ${res.latencyMs}ms' : ''}${res.fromCache ? ' · 缓存' : ''}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: monoStyle(context, size: 10.5, color: c.textTertiary),
-              ),
+              FitText('${res.isFallback ? '本地兜底' : res.model}${res.latencyMs > 0 ? ' · ${res.latencyMs}ms' : ''}${res.fromCache ? ' · 缓存' : ''}', style: monoStyle(context, size: 10.5, color: c.textTertiary)),
             ],
             const SizedBox(width: 8),
             Pressable(

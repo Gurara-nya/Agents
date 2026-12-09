@@ -13,6 +13,7 @@ import 'state/notification_center.dart';
 import 'state/settings.dart';
 import 'ui/connect/connect_screen.dart';
 import 'ui/widgets/page_reveal.dart';
+import 'ui/widgets/toast.dart';
 import 'ui/shell/pip_view.dart';
 import 'ui/shell/workspace_shell.dart';
 import 'ui/widgets/ambient_background.dart';
@@ -101,7 +102,9 @@ class _AgentsAppState extends State<AgentsApp> {
           theme: buildTheme(AppColors.light),
           darkTheme: buildTheme(AppColors.dark),
           themeAnimationDuration: Motion.slow,
-          builder: (context, child) => ValueListenableBuilder<int>(
+          builder: (context, child) {
+            Toasts.viewportWidth = MediaQuery.sizeOf(context).width;
+            return ValueListenableBuilder<int>(
             valueListenable: _app.activeStreamingCount,
             builder: (context, streamingCount, _) => VisualPrefs(
               reduceMotion: _settings.reduceMotion,
@@ -109,7 +112,8 @@ class _AgentsAppState extends State<AgentsApp> {
               blurScale: (_settings.adaptiveGlassOnStream && streamingCount >= 2) ? 0.45 : 1.0,
               child: _WindowChrome(child: PipSwitch(child: child ?? const SizedBox.shrink())),
             ),
-          ),
+          );
+          },
           home: _Root(onDemoConnected: widget.autoplay ? _playDemo : null),
         ),
       ),

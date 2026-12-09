@@ -12,6 +12,7 @@ import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
 import 'user_action_card.dart';
+import 'fit_text.dart';
 
 /// F11 / B10：模型向用户发起的结构化提问卡（文本 / 密码 / 布尔 / 数字 / 单选选项 / 自定义其他项 / HTTPS URL 确认）。
 class QuestionCard extends StatefulWidget {
@@ -260,7 +261,7 @@ class _QuestionCardState extends State<QuestionCard> {
                 Icon(Icons.link_rounded, size: 15, color: c.warning),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(f.url!, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 11.5, color: c.text)),
+                  child: FitText(f.url!, style: monoStyle(context, size: 11.5, color: c.text)),
                 ),
               ],
             ),

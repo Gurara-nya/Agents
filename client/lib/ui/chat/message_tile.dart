@@ -24,6 +24,8 @@ import 'member_call_views.dart';
 import 'process_card.dart';
 import '../process/turn_exchange.dart' show failureReason;
 import 'turn_report.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 时间线上的一条：用户气泡、成员卡片或系统事件。
 class MessageTile extends StatelessWidget {
@@ -541,11 +543,11 @@ Future<void> _promptForkRoom(BuildContext context, RoomController room, Message 
     if (!context.mounted) return;
     final partial = receipt.partialMessageIds.isEmpty ? '' : '（${receipt.partialMessageIds.length} 条当时输出中的消息保留摘要）';
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text('已分叉新圆桌「$name」，复制 ${receipt.copiedMessages} 条消息$partial')),
+      toastBar('已分叉新圆桌「$name」，复制 ${receipt.copiedMessages} 条消息$partial'),
     );
   } on Object catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('分叉失败：$e')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('分叉失败：$e'));
     }
   }
 }
@@ -579,12 +581,7 @@ class _Quote extends StatelessWidget {
             Text(app.nameOf(q.authorId), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: style.ink(c.isDark))),
             const SizedBox(width: 6),
             Expanded(
-              child: Text(
-                q.body.replaceAll('\n', ' ').replaceAll(RegExp(r'[`*#>]'), ''),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: c.textTertiary),
-              ),
+              child: FitText(q.body.replaceAll('\n', ' ').replaceAll(RegExp(r'[`*#>]'), ''), style: TextStyle(fontSize: 12, color: c.textTertiary)),
             ),
             AnimatedOpacity(
               duration: Motion.fast,
@@ -836,14 +833,9 @@ class _ToolChip extends StatelessWidget {
             Flexible(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 260),
-                child: Text(
-                  call.kind == ToolKind.execute && detail != null ? detail : call.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: call.kind == ToolKind.execute
+                child: FitText(call.kind == ToolKind.execute && detail != null ? detail : call.title, style: call.kind == ToolKind.execute
                       ? monoStyle(context, size: 11.5, color: fg)
-                      : TextStyle(fontSize: 11.5, color: fg, fontWeight: FontWeight.w500),
-                ),
+                      : TextStyle(fontSize: 11.5, color: fg, fontWeight: FontWeight.w500)),
               ),
             ),
             const SizedBox(width: 7),
@@ -895,12 +887,7 @@ class _ArtifactChips extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Flexible(
-                        child: Text(
-                          a.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: monoStyle(context, size: 12, weight: FontWeight.w500),
-                        ),
+                        child: FitText(a.title, style: monoStyle(context, size: 12, weight: FontWeight.w500)),
                       ),
                       const SizedBox(width: 8),
                       Text('+${a.additions}', style: monoStyle(context, size: 11.5, color: c.success)),
@@ -1006,16 +993,11 @@ class _AttachmentChipsState extends State<_AttachmentChips> {
                     Icon(visual.icon, size: 14, color: tint),
                     const SizedBox(width: 6),
                     Flexible(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                      child: FitText(name, style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
                           color: widget.onBubble ? Colors.white : c.text,
-                        ),
-                      ),
+                        )),
                     ),
                     const SizedBox(width: 5),
                     Icon(Icons.visibility_outlined, size: 12.5, color: tint.withValues(alpha: 0.85)),
@@ -1168,12 +1150,7 @@ class _UserQuote extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           border: const Border(left: BorderSide(color: Colors.white70, width: 2)),
         ),
-        child: Text(
-          '${app.nameOf(q.authorId)}：${q.body.replaceAll('\n', ' ')}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 12, color: Colors.white70),
-        ),
+        child: FitText('${app.nameOf(q.authorId)}：${q.body.replaceAll('\n', ' ')}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
       ),
     );
   }
@@ -1248,7 +1225,8 @@ class _EventRow extends StatelessWidget {
     // 交接事件的正文是宿主写的成员 ID（旧数据里是“carbon → astra”）；按当前显示名重新组织，和卡片上的名字一致。
     final app = AppScope.of(context);
     final n = meta['n'];
-    final step = n is num ? ' · ${meta['mode'] == 'discuss' ? '互评' : '交接'} $n' : '';
+    // 不换行空格：窄屏换行时“交接 3”不会把数字单独留在下一行。
+    final step = n is num ? ' · ${meta['mode'] == 'discuss' ? '互评' : '交接'} $n' : '';
     // 只改写宿主自动生成的裸文本（“carbon → astra”“Sol → Neon”“本轮已交回用户”），带说明的交接正文保持原样。
     final raw = message.body.trim();
     final bare = isHandoff &&
@@ -1258,14 +1236,17 @@ class _EventRow extends StatelessWidget {
     final text = bare
         ? (to == userId ? '接力完成：${app.nameOf(from)} 的回复就是本轮结果$step' : '${app.nameOf(from)} → ${app.nameOf(to)}$step')
         : message.body;
+    // 窄屏（手机）两侧的渐隐线只留一小段，说明文字用满宽度、少换行。
+    final narrow = MediaQuery.sizeOf(context).width < 520;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Expanded(child: _fadeLine(c, true)),
+          if (narrow) SizedBox(width: 14, child: _fadeLine(c, true)) else Expanded(child: _fadeLine(c, true)),
           const SizedBox(width: 10),
           Flexible(
-            flex: 4,
+            flex: narrow ? 1 : 4,
             child: Container(
               padding: const EdgeInsets.fromLTRB(6, 4, 12, 4),
               decoration: BoxDecoration(
@@ -1299,23 +1280,18 @@ class _EventRow extends StatelessWidget {
                     const SizedBox(width: 6),
                   ],
                   Flexible(
-                    child: Text(
-                      text,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                    child: FitText(text, style: TextStyle(
                         fontSize: 11.5,
                         color: emphasized ? c.text : c.textSecondary,
                         fontWeight: FontWeight.w500,
-                      ),
-                    ),
+                      ), maxLines: 2),
                   ),
                 ],
               ),
             ),
           ),
           const SizedBox(width: 10),
-          Expanded(child: _fadeLine(c, false)),
+          if (narrow) SizedBox(width: 14, child: _fadeLine(c, false)) else Expanded(child: _fadeLine(c, false)),
         ],
       ),
     );

@@ -14,6 +14,7 @@ import '../../state/turn_process.dart';
 import '../process/process_views.dart';
 import '../process/turn_detail.dart';
 import '../process/turn_exchange.dart' show failureReason;
+import '../widgets/fit_text.dart';
 import '../widgets/clamped.dart';
 import '../widgets/common.dart';
 import '../widgets/flow_graph.dart';
@@ -368,12 +369,7 @@ class FlowRound extends StatelessWidget {
                 if (toNames.isNotEmpty) ...[
                   const SizedBox(width: 8),
                   Flexible(
-                    child: Text(
-                      mode == SendMode.relay ? toNames.join(' → ') : '→ ${toNames.join('、')}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                    ),
+                    child: FitText(mode == SendMode.relay ? toNames.join(' → ') : '→ ${toNames.join('、')}', style: TextStyle(fontSize: 11.5, color: c.textSecondary)),
                   ),
                 ],
                 const Spacer(),
@@ -692,19 +688,9 @@ class _StagePill extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
-                ),
+                FitText(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text), maxLines: 2),
                 if (facts.isNotEmpty)
-                  Text(
-                    facts.join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: failed > 0 ? c.warning : c.textTertiary),
-                  ),
+                  FitText(facts.join(' · '), style: TextStyle(fontSize: 11, color: failed > 0 ? c.warning : c.textTertiary)),
               ],
             ),
           ),
@@ -754,7 +740,7 @@ class _EndNode extends StatelessWidget {
               children: [
                 Text(title, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.text)),
                 const SizedBox(height: 2),
-                Text(subtitle, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: c.textSecondary)),
+                FitText(subtitle, style: TextStyle(fontSize: 11.5, color: c.textSecondary), maxLines: 3),
               ],
             ),
           ),
@@ -829,12 +815,7 @@ class _RootNode extends StatelessWidget {
                   Icon(Icons.subdirectory_arrow_right_rounded, size: 13, color: c.textTertiary),
                   const SizedBox(width: 4),
                   Flexible(
-                    child: Text(
-                      t,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: c.textTertiary),
-                    ),
+                    child: FitText(t, style: TextStyle(fontSize: 11, color: c.textTertiary)),
                   ),
                 ],
               ),
@@ -1028,23 +1009,13 @@ class _FlowCardState extends State<FlowCard> {
                   ),
                   const SizedBox(width: 7),
                   Expanded(
-                    child: Text(
-                      app.nameOf(m.authorId),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.text),
-                    ),
+                    child: FitText(app.nameOf(m.authorId), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.text)),
                   ),
                   if (to.isNotEmpty) ...[
                     const SizedBox(width: 4),
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 92),
-                      child: Text(
-                        '→ ${to.map(app.nameOf).join('、')}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10.5, color: c.textTertiary),
-                      ),
+                      child: FitText('→ ${to.map(app.nameOf).join('、')}', style: TextStyle(fontSize: 10.5, color: c.textTertiary)),
                     ),
                   ],
                   if (live) ...[
@@ -1105,12 +1076,7 @@ class _FlowCardState extends State<FlowCard> {
               // 紧凑回复摘要（2 行）
               if (excerptText.isNotEmpty) ...[
                 const SizedBox(height: 6),
-                Text(
-                  excerptText,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, height: 1.4, color: c.textSecondary),
-                ),
+                FitText(excerptText, style: TextStyle(fontSize: 11.5, height: 1.4, color: c.textSecondary), maxLines: 2),
               ],
               const SizedBox(height: 6),
               // 底栏：时间 + 产物数 + 打开过程
@@ -1162,10 +1128,8 @@ class _RecentRow extends StatelessWidget {
           Icon(stepIcon(s), size: 12, color: c.textTertiary),
           const SizedBox(width: 5),
           Expanded(
-            child: Text(
+            child: FitText(
               stepHeadline(p, s, nameOf: AppScope.of(context).nameOf),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: command || s.group == 'changes'
                   ? monoStyle(context, size: 10.5, color: c.textSecondary)
                   : TextStyle(fontSize: 11, color: s.status == StepStatus.waiting ? c.warning : c.textSecondary),
@@ -1198,12 +1162,7 @@ class _LegacyRow extends StatelessWidget {
           StepStatusIcon(status: status, ink: ink, size: 11.5),
           const SizedBox(width: 5),
           Expanded(
-            child: Text(
-              call.detail ?? call.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: monoStyle(context, size: 10.5, color: c.textSecondary),
-            ),
+            child: FitText(call.detail ?? call.title, style: monoStyle(context, size: 10.5, color: c.textSecondary)),
           ),
         ],
       ),
@@ -1263,7 +1222,7 @@ class _Pill extends StatelessWidget {
           if (leading != null) ...[leading!, const SizedBox(width: 8)],
           if (icon != null) ...[Icon(icon, size: 14, color: tone), const SizedBox(width: 6)],
           Flexible(
-            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: tone)),
+            child: FitText(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: tone)),
           ),
         ],
       ),

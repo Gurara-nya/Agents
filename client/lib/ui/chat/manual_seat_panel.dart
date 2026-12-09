@@ -13,6 +13,8 @@ import '../widgets/member_avatar.dart';
 import 'member_call_views.dart' show callIcon, callTone;
 import '../widgets/segmented_pill.dart';
 import '../widgets/user_action_card.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 列表滚出视口时面板会被回收，粘贴的草稿按回合记在圆桌控制器上。
 final _drafts = Expando<Map<String, String>>('manualSeatDrafts');
@@ -151,7 +153,7 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
     if (text == null || text.trim().isEmpty || !mounted) return;
     if (text == _markdown) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('剪贴板里还是圆桌整理的输入，请先复制外部助手的回复')),
+        toastBar('剪贴板里还是圆桌整理的输入，请先复制外部助手的回复'),
       );
       return;
     }
@@ -263,9 +265,9 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
       if (messenger?.mounted != true) return;
       // 宿主随后发布回复、结束回合；卡片不再处于等待状态时面板自动消失。
       if (result.problems.isNotEmpty) {
-        messenger?.showSnackBar(SnackBar(content: Text('已提交。没有记录：${result.problems.join('；')}')));
+        messenger?.showSnackBar(toastBar('已提交。没有记录：${result.problems.join('；')}'));
       } else if (result.applied.isNotEmpty) {
-        messenger?.showSnackBar(SnackBar(content: Text('已提交：${result.applied.join('、')}')));
+        messenger?.showSnackBar(toastBar('已提交：${result.applied.join('、')}'));
       }
     } on Object catch (e) {
       if (mounted) setState(() => _submitError = _errorText(e));
@@ -636,7 +638,7 @@ class _HandoffOutcome extends StatelessWidget {
         ],
         if (p.note.isNotEmpty && selected.isNotEmpty) ...[
           const SizedBox(height: 4),
-          Text('交付说明：${p.note}', maxLines: 3, overflow: TextOverflow.ellipsis, style: small),
+          FitText('交付说明：${p.note}', style: small, maxLines: 3),
         ],
         if (p.unknown.isNotEmpty) ...[
           const SizedBox(height: 4),
@@ -727,19 +729,14 @@ class _TaskOutcome extends StatelessWidget {
         ),
         if (r != null && r.summary.isNotEmpty) ...[
           const SizedBox(height: 6),
-          Text('结论：${r.summary}', maxLines: 3, overflow: TextOverflow.ellipsis, style: small.copyWith(color: c.text)),
+          FitText('结论：${r.summary}', style: small.copyWith(color: c.text), maxLines: 3),
         ],
         if (r != null && (r.risks.isNotEmpty || r.needs.isNotEmpty)) ...[
           const SizedBox(height: 2),
-          Text(
-            [
+          FitText([
               if (r.risks.isNotEmpty) '风险：${r.risks.join('；')}',
               if (r.needs.isNotEmpty) '需要：${r.needs.join('；')}',
-            ].join('  ·  '),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: small,
-          ),
+            ].join('  ·  '), style: small, maxLines: 2),
         ],
         if (r != null && r.source == 'default')
           Text('回复里没有报告块：结论取正文第一段。', style: small.copyWith(color: c.textTertiary)),
@@ -786,15 +783,10 @@ class _DebateOutcome extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    item.text,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: small.copyWith(
+                  child: FitText(item.text, style: small.copyWith(
                       color: item.ok ? c.text : c.textTertiary,
                       decoration: item.ok ? null : TextDecoration.lineThrough,
-                    ),
-                  ),
+                    ), maxLines: 2),
                 ),
               ],
             ),

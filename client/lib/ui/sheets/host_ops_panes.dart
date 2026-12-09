@@ -11,6 +11,8 @@ import '../../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/flow_loading.dart';
 import '../widgets/segmented_pill.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 String _fmtBytes(int bytes) {
   if (bytes < 1024) return '$bytes B';
@@ -416,7 +418,7 @@ class _HostOpsPaneState extends State<HostOpsPane> {
                       'errors=${_diag!.recentErrors.length}';
                   await Clipboard.setData(ClipboardData(text: text));
                   if (context.mounted) {
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('已复制完整前后端诊断报告')));
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制完整前后端诊断报告'));
                   }
                 },
                 icon: const Icon(Icons.copy_rounded, size: 15),
@@ -678,7 +680,7 @@ class _KpiTile extends StatelessWidget {
         children: [
           Text(label, style: TextStyle(fontSize: 11, color: c.textTertiary)),
           const SizedBox(height: 4),
-          Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 14, weight: FontWeight.w600, color: color)),
+          FitText(value, style: monoStyle(context, size: 14, weight: FontWeight.w600, color: color)),
         ],
       ),
     );
@@ -831,12 +833,7 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
                           children: [
                             Text(a.name, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text)),
                             const SizedBox(height: 2),
-                            Text(
-                              '周 ${a.weekdays.join(',')} · ${a.time} (${a.timezone}) · ${a.prompt}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                            ),
+                            FitText('周 ${a.weekdays.join(',')} · ${a.time} (${a.timezone}) · ${a.prompt}', style: TextStyle(fontSize: 11.5, color: c.textSecondary), maxLines: 2),
                           ],
                         ),
                       ),
@@ -936,7 +933,7 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
                               ],
                             ),
                             const SizedBox(height: 3),
-                            Text(p.executable, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 11, color: c.textTertiary)),
+                            FitText(p.executable, style: monoStyle(context, size: 11, color: c.textTertiary)),
                             if (p.loginInstructions.isNotEmpty)
                               Text(p.loginInstructions, style: TextStyle(fontSize: 11, color: c.textSecondary)),
                           ],

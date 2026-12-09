@@ -12,6 +12,7 @@ import '../widgets/segmented_pill.dart';
 import 'host_folder_picker.dart';
 import 'project_sheet.dart';
 import 'sheet.dart';
+import '../widgets/fit_text.dart';
 
 List<Json> _rows(Json data, String field) => (data[field] as List? ?? [])
     .map((v) => (v as Map).cast<String, Object?>())
@@ -231,12 +232,7 @@ class _HostViewState extends State<_HostView> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('主机管理', style: context.textStyles.titleLarge),
-                    Text(
-                      app.host?.version ?? 'AgentsHost',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: monoStyle(context, size: 11, color: c.textTertiary),
-                    ),
+                    FitText(app.host?.version ?? 'AgentsHost', style: monoStyle(context, size: 11, color: c.textTertiary)),
                   ],
                 ),
               ),
@@ -508,12 +504,7 @@ class _HostViewState extends State<_HostView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      (s['title'] ?? s['id']).toString(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.text),
-                    ),
+                    FitText((s['title'] ?? s['id']).toString(), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.text), maxLines: 2),
                     const SizedBox(height: 3),
                     Text(
                       '${s['cwd']}\n${s['id']} · ${switch (s['state']) {

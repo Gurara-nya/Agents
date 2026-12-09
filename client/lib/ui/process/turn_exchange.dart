@@ -12,6 +12,7 @@ import '../widgets/clamped.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/fit_text.dart';
 
 /// 这一轮是谁、以什么身份交给他的。
 @immutable
@@ -331,12 +332,7 @@ class _TurnExchangeState extends State<TurnExchange> {
                 Icon(_showReference ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 16, color: c.textTertiary),
                 const SizedBox(width: 4),
                 Expanded(
-                  child: Text(
-                    _showReference ? '收起附带的参考材料' : '附带的参考材料：$summary',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: hi ? c.text : c.textTertiary),
-                  ),
+                  child: FitText(_showReference ? '收起附带的参考材料' : '附带的参考材料：$summary', style: TextStyle(fontSize: 12, color: hi ? c.text : c.textTertiary)),
                 ),
               ],
             ),

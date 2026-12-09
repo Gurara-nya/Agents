@@ -29,6 +29,7 @@ import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
 import 'process_views.dart';
 import 'turn_exchange.dart';
+import '../widgets/fit_text.dart';
 
 /// 一位成员这一轮的完整工作过程。
 ///
@@ -526,14 +527,9 @@ class _TurnDetailState extends State<TurnDetail> {
                   ],
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  meta.isEmpty ? clockLabel(m.createdAt) : meta,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: c.textTertiary),
-                ),
+                FitText(meta.isEmpty ? clockLabel(m.createdAt) : meta, style: TextStyle(fontSize: 12, color: c.textTertiary)),
                 if (run?.cwd != null && run!.cwd!.isNotEmpty)
-                  Text(run.cwd!, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 11, color: c.textTertiary)),
+                  PathText(run.cwd!, style: monoStyle(context, size: 11, color: c.textTertiary)),
                 if (flowBadges.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Wrap(
@@ -1118,12 +1114,7 @@ class _RailEntry extends StatelessWidget {
                     Row(
                       children: [
                         Flexible(
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.textSecondary),
-                          ),
+                          child: FitText(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.textSecondary)),
                         ),
                         if (badge != null) ...[
                           const SizedBox(width: 8),
@@ -1236,7 +1227,7 @@ class _TurnContextCardState extends State<_TurnContextCard> {
           ),
           if (seg.preview.isNotEmpty && !open) ...[
             const SizedBox(height: 3),
-            Text(seg.preview, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+            FitText(seg.preview, style: TextStyle(fontSize: 11.5, color: c.textTertiary), maxLines: 2),
           ],
           if (open && seg.text.isNotEmpty) ...[
             const SizedBox(height: 6),
@@ -1435,14 +1426,9 @@ class _TimelineRow extends StatelessWidget {
                           Icon(stepIcon(s), size: 15, color: c.textTertiary),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text(
-                              stepHeadline(p, s, nameOf: AppScope.of(context).nameOf),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: mono
+                            child: FitText(stepHeadline(p, s, nameOf: AppScope.of(context).nameOf), style: mono
                                   ? monoStyle(context, size: 12, color: c.text)
-                                  : TextStyle(fontSize: 13, color: c.text),
-                            ),
+                                  : TextStyle(fontSize: 13, color: c.text)),
                           ),
                           if (a?.exitCode != null && a!.exitCode != 0) ...[
                             const SizedBox(width: 6),

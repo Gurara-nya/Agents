@@ -8,6 +8,8 @@ import '../widgets/common.dart';
 import '../widgets/flow_loading.dart';
 import 'member_admin.dart';
 import 'sheet.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 成员统一入口：直接打开单页成员管理（概况 / 角色 / 模型 / 权限）。
 Future<void> showMemberSheet(
@@ -90,7 +92,7 @@ class _WorktreeMergeDialogState extends State<_WorktreeMergeDialog> {
       if (!mounted) return;
       setState(() => _preview = res);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(action == 'merge' ? '已将 ${widget.memberName} 的 Worktree 合并回主工作区' : '已执行清理')),
+        toastBar(action == 'merge' ? '已将 ${widget.memberName} 的 Worktree 合并回主工作区' : '已执行清理'),
       );
     } on Object catch (e) {
       if (mounted) setState(() => _error = describeMemberError(e));
@@ -130,7 +132,7 @@ class _WorktreeMergeDialogState extends State<_WorktreeMergeDialog> {
             SheetRow(
               label: '隔离目录',
               icon: Icons.folder_outlined,
-              child: Text(p.worktreeRoot, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoStyle(context, size: 11)),
+              child: FitText(p.worktreeRoot, style: monoStyle(context, size: 11)),
             ),
             const SizedBox(height: 8),
             Wrap(

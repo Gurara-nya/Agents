@@ -18,6 +18,7 @@ import '../widgets/segmented_pill.dart';
 import '../widgets/user_action_card.dart';
 import '../windows/app_windows.dart';
 import 'plan_card.dart';
+import '../widgets/fit_text.dart';
 
 enum _DrawerTab { overview, logs, cost }
 
@@ -306,12 +307,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
                         Icon(Icons.info_outline_rounded, size: 14, color: c.accent),
                         const SizedBox(width: 6),
                         Flexible(
-                          child: Text(
-                            _statusMsg!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: c.textSecondary),
-                          ),
+                          child: FitText(_statusMsg!, style: TextStyle(fontSize: 12, color: c.textSecondary)),
                         ),
                         const SizedBox(width: 2),
                         IconAction(
@@ -368,12 +364,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
         : Row(
             children: [
               Flexible(
-                child: Text(
-                  current?.title ?? '圆桌指挥台',
-                  style: context.textStyles.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                child: FitText(current?.title ?? '圆桌指挥台', style: context.textStyles.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
               ),
               if (current != null) ...[
                 const SizedBox(width: 8),
@@ -492,12 +483,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    r.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, fontWeight: r.id == current?.id ? FontWeight.w700 : FontWeight.w400),
-                  ),
+                  child: FitText(r.title, style: TextStyle(fontSize: 12.5, fontWeight: r.id == current?.id ? FontWeight.w700 : FontWeight.w400)),
                 ),
                 const SizedBox(width: 8),
                 Text(r.state.label, style: TextStyle(fontSize: 11, color: c.textTertiary)),
@@ -734,12 +720,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
             Expanded(
               child: expanded
                   ? const SizedBox.shrink()
-                  : Text(
-                      preview,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: c.text),
-                    ),
+                  : FitText(preview, style: TextStyle(fontSize: 12, color: c.text)),
             ),
             const SizedBox(width: 8),
             Text(expanded ? '收起' : '展开处理', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.warning)),
@@ -1418,12 +1399,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '${app.nameOf(tr.ownerId)} · ${taskTitles[tr.taskId] ?? tr.taskId}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
+                      FitText('${app.nameOf(tr.ownerId)} · ${taskTitles[tr.taskId] ?? tr.taskId}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                       Text(
                         '${tr.state.label} · 活动 ${formatSince(tr.lastActivityAt)}${tr.nudges > 0 ? ' · 已催 ${tr.nudges} 次' : ''}',
                         style: TextStyle(fontSize: 11, color: c.textTertiary),
@@ -1457,16 +1433,11 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
                       Expanded(
                         child: it.testsTotal == null
                             ? const SizedBox.shrink()
-                            : Text(
-                                '通过 ${it.testsPassed ?? 0}/${it.testsTotal}（失败 ${it.testsFailed ?? 0}）',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
+                            : FitText('通过 ${it.testsPassed ?? 0}/${it.testsTotal}（失败 ${it.testsFailed ?? 0}）', style: TextStyle(
                                   fontSize: 11.5,
                                   color: (it.testsFailed ?? 0) == 0 ? c.success : c.warning,
                                   fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                                )),
                       ),
                       if (it.approved != null) ...[
                         const SizedBox(width: 6),
@@ -1548,13 +1519,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
                     if (e.model != null) ...[
                       const SizedBox(width: 6),
                       Expanded(
-                        child: Text(
-                          e.model!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.end,
-                          style: TextStyle(fontSize: 10, color: c.textTertiary),
-                        ),
+                        child: FitText(e.model!, style: TextStyle(fontSize: 10, color: c.textTertiary), textAlign: TextAlign.end),
                       ),
                     ],
                   ],
@@ -1650,13 +1615,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
                   Text('第 ${it.iteration} 轮', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      '${it.turns} 回合 · ${formatUsageCostLabel(it.totalTokens, it.estimatedUsd)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.end,
-                      style: monoStyle(context, size: 11, color: c.textSecondary),
-                    ),
+                    child: FitText('${it.turns} 回合 · ${formatUsageCostLabel(it.totalTokens, it.estimatedUsd)}', style: monoStyle(context, size: 11, color: c.textSecondary), textAlign: TextAlign.end),
                   ),
                 ],
               ),
@@ -1694,12 +1653,7 @@ class _RunCapsule extends StatelessWidget {
             const SizedBox(width: 6),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 160),
-              child: Text(
-                summary.title,
-                style: TextStyle(fontSize: 12, fontWeight: selected ? FontWeight.w700 : FontWeight.w500),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+              child: FitText(summary.title, style: TextStyle(fontSize: 12, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
             ),
             const SizedBox(width: 6),
             Text(
@@ -1787,12 +1741,7 @@ class _DagTaskCard extends StatelessWidget {
                     MemberAvatar(memberId: taskRun?.ownerId ?? task.owner, name: ownerName, size: 22, ring: false),
                     const SizedBox(width: 7),
                     Expanded(
-                      child: Text(
-                        task.title,
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      child: FitText(task.title, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                     ),
                     if (locked)
                       Tooltip(
@@ -1844,12 +1793,7 @@ class _DagTaskCard extends StatelessWidget {
                 ],
                 if (taskRun?.report?.summary.isNotEmpty == true) ...[
                   const SizedBox(height: 5),
-                  Text(
-                    taskRun!.report!.summary,
-                    style: TextStyle(fontSize: 11, color: c.textTertiary),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  FitText(taskRun!.report!.summary, style: TextStyle(fontSize: 11, color: c.textTertiary), maxLines: 2),
                 ],
               ],
             ),
@@ -1917,19 +1861,9 @@ class _InspectorFrame extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text),
-                      ),
+                      FitText(title, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text)),
                       const SizedBox(height: 1),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: c.textTertiary),
-                      ),
+                      FitText(subtitle, style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
                     ],
                   ),
                 ),

@@ -31,3 +31,11 @@ String newId([String prefix = 'c']) {
 }
 
 String shortId(String id, {int keep = 10}) => id.length <= keep ? id : '${id.substring(0, keep)}…';
+
+/// 人类可读的文件大小：`854 B`、`1.3 KB`、`2.4 MB`、`1.1 GB`。
+String formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(bytes < 10 * 1024 ? 1 : 0)} KB';
+  if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+}

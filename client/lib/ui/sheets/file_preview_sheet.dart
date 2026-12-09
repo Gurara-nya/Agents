@@ -14,10 +14,13 @@ import '../../data/models.dart';
 import '../../data/remote_backend.dart';
 import '../../state/app_controller.dart';
 import '../context/diff_view.dart';
+import '../widgets/code_viewer.dart';
 import '../widgets/common.dart';
 import '../widgets/flow_loading.dart';
 import '../widgets/markdown_text.dart';
 import 'sheet.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 /// 文件预览目标：支持项目内文件（含 TurnFileEvidence）、圆桌产物（Artifact）、消息附件（Attachment）及仅本机外部文件。
 @immutable
@@ -177,12 +180,12 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
     final String filename;
     if (target.isLocalOnly) {
       if (!app.isLocalHost || isPhone) {
-        messenger?.showSnackBar(const SnackBar(content: Text('此路径不在已登记项目内，远程连接无法直接读取')));
+        messenger?.showSnackBar(toastBar('此路径不在已登记项目内，远程连接无法直接读取'));
         return;
       }
       final f = File(target.localPath!);
       if (!f.existsSync()) {
-        messenger?.showSnackBar(SnackBar(content: Text('本地文件不存在：${target.localPath}')));
+        messenger?.showSnackBar(toastBar('本地文件不存在：${target.localPath}'));
         return;
       }
       bytes = await f.readAsBytes();
@@ -203,7 +206,7 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
     if (Platform.isAndroid) {
       // 系统“另存为”：用户选位置，原生侧把内容写进去；取消时返回 null。
       final saved = await RemoteBackend.platform.invokeMethod<String>('saveBytes', {'filename': filename, 'bytes': bytes});
-      if (saved != null) messenger?.showSnackBar(SnackBar(content: Text('已保存：$saved')));
+      if (saved != null) messenger?.showSnackBar(toastBar('已保存：$saved'));
       return;
     }
     String? destPath;
@@ -227,9 +230,7 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
     final file = File(destPath);
     await file.writeAsBytes(bytes, flush: true);
     messenger?.showSnackBar(
-      SnackBar(
-        content: Text('已保存到 ${file.path}'),
-        action: Platform.isWindows
+      toastBar('已保存到 ${file.path}', action: Platform.isWindows
             ? SnackBarAction(
                 label: '打开位置',
                 onPressed: () {
@@ -238,11 +239,10 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
                       .catchError((Object _) {}));
                 },
               )
-            : null,
-      ),
+            : null),
     );
   } on Object catch (e) {
-    messenger?.showSnackBar(SnackBar(content: Text('下载失败：$e')));
+    messenger?.showSnackBar(toastBar('下载失败：$e'));
   }
 }
 
@@ -252,9 +252,7 @@ Future<void> revealPreviewTarget(BuildContext context, PreviewTarget rawTarget) 
   final target = _normalizeTarget(app, rawTarget);
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (!app.canRevealLocalFiles || target.isAttachment) {
-    messenger?.showSnackBar(SnackBar(
-      content: Text(target.isAttachment ? '消息附件托管在主机附件库中，请使用「下载」保存到本地' : '远程连接不支持直接打开宿主文件位置，请使用「下载」'),
-    ));
+    messenger?.showSnackBar(toastBar(target.isAttachment ? '消息附件托管在主机附件库中，请使用「下载」保存到本地' : '远程连接不支持直接打开宿主文件位置，请使用「下载」'));
     return;
   }
   try {
@@ -265,20 +263,20 @@ Future<void> revealPreviewTarget(BuildContext context, PreviewTarget rawTarget) 
           ? await app.backend.revealArtifact(target.roomId!, target.artifactId!)
           : await app.backend.revealProjectFile(target.projectId!, target.path!);
       if (app.isDemo) {
-        messenger?.showSnackBar(SnackBar(content: Text('演示模式模拟打开位置：$absPath')));
+        messenger?.showSnackBar(toastBar('演示模式模拟打开位置：$absPath'));
       } else {
-        messenger?.showSnackBar(SnackBar(content: Text('已在资源管理器中定位：$absPath')));
+        messenger?.showSnackBar(toastBar('已在资源管理器中定位：$absPath'));
       }
       return;
     }
     final abs = _deriveLocalAbsPath(app, target);
     if (abs == null || !Platform.isWindows) {
-      messenger?.showSnackBar(const SnackBar(content: Text('无法确定本地文件路径，请先升级/重启本机宿主或改用「下载」')));
+      messenger?.showSnackBar(toastBar('无法确定本地文件路径，请先升级/重启本机宿主或改用「下载」'));
       return;
     }
     final native = abs.replaceAll('/', r'\');
     if (!File(native).existsSync() && !Directory(native).existsSync()) {
-      messenger?.showSnackBar(SnackBar(content: Text('本机未找到文件：$native')));
+      messenger?.showSnackBar(toastBar('本机未找到文件：$native'));
       return;
     }
     try {
@@ -286,9 +284,9 @@ Future<void> revealPreviewTarget(BuildContext context, PreviewTarget rawTarget) 
     } on MissingPluginException {
       await Process.start('explorer.exe', [Directory(native).existsSync() ? native : '/select,$native'], runInShell: false);
     }
-    messenger?.showSnackBar(SnackBar(content: Text('已在资源管理器中定位：$native')));
+    messenger?.showSnackBar(toastBar('已在资源管理器中定位：$native'));
   } on Object catch (e) {
-    messenger?.showSnackBar(SnackBar(content: Text('打开所在位置失败：$e')));
+    messenger?.showSnackBar(toastBar('打开所在位置失败：$e'));
   }
 }
 
@@ -389,12 +387,12 @@ Future<void> showFileContextMenu(
     case 'copy_path':
       await Clipboard.setData(ClipboardData(text: ref.localAbsolutePath ?? ref.rawPath));
       if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('已复制文件路径'), duration: Duration(milliseconds: 1400)));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制文件路径', duration: Duration(milliseconds: 1400)));
       }
     case 'copy_name':
       await Clipboard.setData(ClipboardData(text: ref.fileName));
       if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('已复制文件名'), duration: Duration(milliseconds: 1400)));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制文件名', duration: Duration(milliseconds: 1400)));
       }
   }
 }
@@ -650,7 +648,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       final opened = await RemoteBackend.platform.invokeMethod<bool>('openUrl', {'url': uri.toString()});
       if (opened != true) throw const FormatException('手机上没有可用的播放器或浏览器');
     } on Object catch (e) {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('播放失败：$e')));
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('播放失败：$e'));
     } finally {
       if (mounted) setState(() => _openingMedia = false);
     }
@@ -699,7 +697,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       if (d?.text?.isNotEmpty == true)
         (label: '复制', icon: Icons.content_copy_rounded, run: () {
           Clipboard.setData(ClipboardData(text: d!.text!));
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('已复制预览内容')));
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制预览内容'));
         }),
       if (_target.readableOn(app))
         (label: _downloading ? '正在下载…' : '下载', icon: Icons.download_rounded, run: _downloading ? null : _download),
@@ -725,17 +723,13 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
               Expanded(child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(d?.name.isNotEmpty == true ? d!.name : _target.title,
-                      maxLines: 2, overflow: TextOverflow.ellipsis,
-                      style: monoStyle(context, size: 14, weight: FontWeight.w600, color: c.text)),
+                  FitText(d?.name.isNotEmpty == true ? d!.name : _target.title, style: monoStyle(context, size: 14, weight: FontWeight.w600, color: c.text), maxLines: 2),
                   if (d != null)
-                    Text([_kindLabel(d.kind), if (d.size > 0) _fmtBytes(d.size),
+                    FitText([_kindLabel(d.kind), if (d.size > 0) _fmtBytes(d.size),
                         if (d.encoding != null) d.encoding!,
-                        if (d.width != null && d.height != null) '${d.width}×${d.height}'].join(' · '),
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: c.textSecondary)),
+                        if (d.width != null && d.height != null) '${d.width}×${d.height}'].join(' · '), style: TextStyle(fontSize: 11, color: c.textSecondary)),
                   if (!compact && _target.path != null && _target.path != d?.name)
-                    Text(_target.path!, maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: monoStyle(context, size: 11, color: c.textTertiary)),
+                    PathText(_target.path!, style: monoStyle(context, size: 11, color: c.textTertiary)),
                 ],
               )),
               if (compact)
@@ -863,7 +857,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            DiffView(diff: d.text!),
+            DiffView(diff: d.text!, fileName: _target.path),
             if (d.nextOffset != null) _loadMoreBar(d.nextOffset!),
           ],
         ),
@@ -1033,52 +1027,46 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       );
     }
 
-    // 默认：代码 / 文本 / PDF 提取文本（带行号）
+    // 默认：代码 / 文本 / Markdown 源码 / PDF 提取文本：行号、语法高亮、查找、跳行、换行切换。
     final text = d.text ?? '';
-    final lines = text.split('\n');
     final cited = _citationLine;
-    final jump = cited != null && cited >= d.startLine && cited < d.startLine + lines.length;
-    final first = jump ? cited - d.startLine : 0;
+    final lineCount = '\n'.allMatches(text).length + 1;
+    final jump = cited != null && cited >= d.startLine && cited < d.startLine + lineCount;
+    final footer = d.nextOffset != null || d.truncated
+        ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            if (d.nextOffset != null) _loadMoreBar(d.nextOffset!),
+            if (d.truncated)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('文件较大，可下载原文件查看完整内容。', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
+              ),
+          ])
+        : null;
     return Column(
       children: [
         if (cited != null)
-          Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: Row(children: [
-            Expanded(child: Text(jump ? '引用第 $cited 行' : '当前预览未包含第 $cited 行', style: TextStyle(color: c.textSecondary))),
-            TextButton(onPressed: () { _citationLine = null; _load(); }, child: const Text('从头阅读')),
-          ])),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 6, 12, 0),
+            child: Row(children: [
+              Icon(jump ? Icons.my_location_rounded : Icons.info_outline_rounded, size: 14, color: jump ? c.accent : c.warning),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(jump ? '引用第 $cited 行' : '当前预览未包含第 $cited 行',
+                    style: TextStyle(fontSize: 12, color: c.textSecondary)),
+              ),
+              TextButton(onPressed: () { _citationLine = null; _load(); }, child: const Text('从头阅读')),
+            ]),
+          ),
         if (d.kind == 'pdf' && d.pages != null && d.pages! > 1) _pager(context, d.pages!),
         Expanded(
-          child: Container(
-            margin: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: c.codeBg, borderRadius: BorderRadius.circular(12)),
-            child: SelectionArea(
-              child: ListView.builder(
-                padding: const EdgeInsets.fromLTRB(10, 12, 12, 16),
-                itemCount: lines.length - first + (d.nextOffset != null || d.truncated ? 1 : 0),
-                itemBuilder: (context, index) {
-                  final i = first + index;
-                  if (i == lines.length) {
-                    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      if (d.nextOffset != null) _loadMoreBar(d.nextOffset!),
-                      if (d.truncated) Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Text('文件较大，可下载原文件查看完整内容。', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
-                      ),
-                    ]);
-                  }
-                  final number = d.startLine + i;
-                  final content = lines[i].endsWith('\r') ? lines[i].substring(0, lines[i].length - 1) : lines[i];
-                  return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    SelectionContainer.disabled(child: SizedBox(
-                      width: 12.0 + 8.0 * (d.startLine + lines.length - 1).toString().length,
-                      child: Text('$number', textAlign: TextAlign.end, style: monoStyle(context, size: 11.5, color: c.textTertiary)),
-                    )),
-                    const SizedBox(width: 12),
-                    Expanded(child: Text(content, style: monoStyle(context, size: 12, color: number == cited ? c.accent : c.text))),
-                  ]);
-                },
-              ),
-            ),
+          child: CodeViewer(
+            key: ValueKey('${d.etag}|${d.startLine}|${d.kind}|$_rawMarkdown'),
+            text: text,
+            fileName: d.kind == 'pdf' || d.kind == 'text' ? '' : (d.name.isNotEmpty ? d.name : (_target.path ?? '')),
+            startLine: d.startLine,
+            citedLine: jump ? cited : null,
+            wrapByDefault: d.kind != 'code' && d.kind != 'diff',
+            footer: footer,
           ),
         ),
       ],

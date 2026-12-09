@@ -137,6 +137,10 @@ export class AgentsClient {
     return this.json('GET', this.files(id), { query: {path, offset, limit, type} });
   }
   stat(id, path) { return this.json('GET', this.files(id) + '/entry', {query:{path}}); }
+  /** 1.9 `files.search`：按名称或路径模糊搜索；q 为空时返回最近修改的文件。 */
+  searchFiles(id, q = '', {path, type, limit = 50} = {}) {
+    return this.json('GET', this.files(id) + '/search', {query: {q, path, type, limit}});
+  }
   preview(id, path, options = {}) {
     return this.json('GET', this.files(id) + '/preview', {query:{path, ...options}});
   }

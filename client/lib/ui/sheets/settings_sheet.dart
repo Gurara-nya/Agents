@@ -16,6 +16,10 @@ import 'autocomplete_settings_pane.dart';
 import 'host_ops_panes.dart';
 import 'member_admin.dart' show confirmAction;
 import 'sheet.dart';
+import 'shortcuts_sheet.dart';
+import 'whats_new_sheet.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 enum SettingsTab {
   general('常规'),
@@ -80,6 +84,16 @@ class _SettingsBodyState extends State<_SettingsBody> {
                 style: monoStyle(context, size: 11, color: c.textTertiary),
               ),
               const Spacer(),
+              IconAction(
+                icon: Icons.auto_awesome_outlined,
+                tooltip: '本版新功能',
+                onTap: () => showWhatsNewSheet(context),
+              ),
+              IconAction(
+                icon: Icons.keyboard_outlined,
+                tooltip: '键盘快捷键（Ctrl+/）',
+                onTap: () => showShortcutsSheet(context),
+              ),
               IconAction(icon: Icons.close_rounded, tooltip: '关闭', onTap: () => Navigator.of(context).maybePop()),
             ],
           ),
@@ -412,12 +426,7 @@ class _ConnectionTab extends StatelessWidget {
         SheetRow(
           label: '服务地址',
           icon: Icons.link_rounded,
-          child: Text(
-            app.isDemo ? '本地模拟' : (s.serverUrl.isEmpty ? '-' : s.serverUrl),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: monoStyle(context, size: 12),
-          ),
+          child: FitText(app.isDemo ? '本地模拟' : (s.serverUrl.isEmpty ? '-' : s.serverUrl), style: monoStyle(context, size: 12)),
         ),
         SheetRow(
           label: '主机',
@@ -452,7 +461,7 @@ class _ConnectionTab extends StatelessWidget {
                 await Clipboard.setData(ClipboardData(text: report));
                 if (context.mounted) {
                   ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                    const SnackBar(content: Text('已复制诊断信息到剪贴板')),
+                    toastBar('已复制诊断信息到剪贴板'),
                   );
                 }
               },
@@ -490,7 +499,20 @@ class _ConnectionTab extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         Text(
-          'Agents $kClientVersion · 独立 Windows 客户端（系统托盘驻留、分层编排图、成员单页与重排后的指挥台）',
+          [
+            'Agents $kClientVersion',
+            Platform.isWindows
+                ? 'Windows 客户端'
+                : Platform.isAndroid
+                    ? 'Android 客户端'
+                    : Platform.isLinux
+                        ? 'Linux 客户端'
+                        : Platform.isMacOS
+                            ? 'macOS 客户端'
+                            : '客户端',
+            if (app.host?.version != null && app.host!.version.isNotEmpty) '主机 ${app.host!.version}',
+            if (app.isDemo) '演示模式',
+          ].join(' · '),
           style: TextStyle(fontSize: 11.5, color: c.textTertiary),
         ),
       ],

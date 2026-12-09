@@ -10,9 +10,11 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../sheets/memory_sheet.dart';
+import '../widgets/fit_text.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
+import '../widgets/toast.dart';
 
 enum _TrackFilter { dual, participant, scribe }
 
@@ -61,7 +63,7 @@ class _MinutesTabState extends State<MinutesTab> {
       setState(() => _composing = false);
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('保存纪要失败：$e')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('保存纪要失败：$e'));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -73,7 +75,7 @@ class _MinutesTabState extends State<MinutesTab> {
     await Clipboard.setData(ClipboardData(text: md));
     if (!context.mounted) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text('已复制双轨时间对齐纪要（MINUTES.md）到剪贴板')),
+      toastBar('已复制双轨时间对齐纪要（MINUTES.md）到剪贴板'),
     );
   }
 
@@ -111,7 +113,7 @@ class _MinutesTabState extends State<MinutesTab> {
                 children: [
                   if (scribe.error != null) ListTile(
                     title: Text('纪要待补 · ${scribe.pending} 项'),
-                    subtitle: Text(scribe.error!, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    subtitle: FitText(scribe.error!, maxLines: 2),
                     trailing: TextButton(
                       onPressed: () {
                         final r = app.remote;
@@ -119,7 +121,7 @@ class _MinutesTabState extends State<MinutesTab> {
                         final messenger = ScaffoldMessenger.maybeOf(context);
                         r.request('POST', 'rooms/${widget.room.roomId}/scribe/retry').then((_) {}, onError: (Object e) {
                           if (mounted) {
-                            messenger?.showSnackBar(SnackBar(content: Text('重试失败：$e')));
+                            messenger?.showSnackBar(toastBar('重试失败：$e'));
                           }
                         });
                       },
@@ -132,6 +134,7 @@ class _MinutesTabState extends State<MinutesTab> {
                         color: scribe.status == ScribeStatus.summarizing ? c.warning : memberStyle(scribeId).solid,
                         size: 7,
                       ),
+                      const SizedBox(width: 4),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -144,11 +147,10 @@ class _MinutesTabState extends State<MinutesTab> {
                               ],
                             ),
                             const SizedBox(height: 1),
-                            Text(
+                            FitText(
                               '${scribe.model} · 已对齐 $dualCount/${milestones.length} 节点',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 10.5, color: c.textTertiary),
+                              maxLines: 2,
+                              style: TextStyle(fontSize: 10.5, color: c.textTertiary, height: 1.35),
                             ),
                           ],
                         ),
@@ -410,12 +412,7 @@ class _TrackEntryTile extends StatelessWidget {
               MemberAvatar(memberId: entry.authorId, size: 17, ring: false),
               const SizedBox(width: 6),
               Expanded(
-                child: Text(
-                  trackBadge,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: barColor),
-                ),
+                child: FitText(trackBadge, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: barColor)),
               ),
               if (isScribe && deltaSec >= 0)
                 Text('+${deltaSec}s', style: monoStyle(context, size: 10, color: c.textTertiary)),
@@ -555,12 +552,7 @@ class _ManualNoteBox extends StatelessWidget {
                       ),
                       const SizedBox(width: 5),
                       Flexible(
-                        child: Text(
-                          '同步触发书记员对齐',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11, color: c.textSecondary),
-                        ),
+                        child: FitText('同步触发书记员对齐', style: TextStyle(fontSize: 11, color: c.textSecondary)),
                       ),
                     ],
                   ),

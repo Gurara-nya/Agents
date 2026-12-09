@@ -8,6 +8,7 @@ import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/fit_text.dart';
 
 /// 指挥者工作安排卡：用于时间线内嵌确认，以及指挥台草案态展示。
 class OrchestratorPlanCard extends StatefulWidget {
@@ -197,12 +198,7 @@ class _OrchestratorPlanCardState extends State<OrchestratorPlanCard> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  run.title,
-                  style: context.textStyles.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                child: FitText(run.title, style: context.textStyles.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
               ),
               const SizedBox(width: 8),
               _RunStateChip(state: run.state),
@@ -271,12 +267,7 @@ class _OrchestratorPlanCardState extends State<OrchestratorPlanCard> {
                             Text(' · ', style: TextStyle(color: c.textTertiary, fontSize: 11.5)),
                             ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 210),
-                              child: Text(
-                                r.responsibility,
-                                style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                              child: FitText(r.responsibility, style: TextStyle(fontSize: 11.5, color: c.textSecondary)),
                             ),
                           ],
                         ],
@@ -331,12 +322,7 @@ class _OrchestratorPlanCardState extends State<OrchestratorPlanCard> {
                         Text('验证命令', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text)),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
-                            supportsCheckIds ? '默认均不放行；勾选的命令在本 Run 内可免审执行' : '宿主升级后可在此授权',
-                            style: TextStyle(fontSize: 11, color: c.textTertiary),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          child: FitText(supportsCheckIds ? '默认均不放行；勾选的命令在本 Run 内可免审执行' : '宿主升级后可在此授权', style: TextStyle(fontSize: 11, color: c.textTertiary)),
                         ),
                       ],
                     ),

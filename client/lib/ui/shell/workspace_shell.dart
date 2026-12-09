@@ -13,13 +13,18 @@ import '../../state/room_controller.dart';
 import '../chat/chat_view.dart';
 import '../context/context_panel.dart';
 import '../sheets/attention_sheet.dart';
+import '../sheets/file_finder_sheet.dart';
 import '../sheets/project_sheet.dart';
 import '../sheets/search_sheet.dart';
+import '../sheets/settings_sheet.dart';
+import '../sheets/shortcuts_sheet.dart';
+import '../sheets/whats_new_sheet.dart';
 import '../sidebar/sidebar.dart';
 import '../widgets/common.dart';
 import '../widgets/page_reveal.dart';
 import 'approval_toast.dart';
 import 'page_stack.dart';
+import '../widgets/fit_text.dart';
 
 /// 断点（逻辑像素）：
 /// * <720：手机，单栏页面栈（圆桌列表 → 聊天 → 协作面板），支持安卓预测式返回；
@@ -66,6 +71,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
 
   static const double _overlayWidth = 380;
 
+  /// 工作区的键盘焦点：没有输入框或弹层持有焦点时由它接收快捷键。
+  final _keys = FocusNode(debugLabel: 'workspace');
+
   @override
   void initState() {
     super.initState();
@@ -73,7 +81,28 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
     if (widget.preparing) {
       _warmStage = 0;
       _warmNextPane();
+    } else {
+      _claimKeys();
     }
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkspaceShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.preparing && !widget.preparing) _claimKeys();
+  }
+
+  /// 进入工作区时，如果焦点还停在页面本身（没有具体控件），交给工作区，让 Ctrl+K / Ctrl+P 等立即可用。
+  void _claimKeys() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final current = FocusManager.instance.primaryFocus;
+      if (current == null || current is FocusScopeNode) _keys.requestFocus();
+      // 升级后第一次进入工作区：展示一次本版新功能（等连接动画收尾）。
+      Future<void>.delayed(const Duration(milliseconds: 900), () {
+        if (mounted) maybeShowWhatsNew(context);
+      });
+    });
   }
 
   void _warmNextPane() {
@@ -100,6 +129,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
 
   @override
   void dispose() {
+    _keys.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _app?.contextReveal.removeListener(_onReveal);
     _app?.contextOpen.removeListener(_syncInspectorShown);
@@ -267,6 +297,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
       const SingleActivator(LogicalKeyboardKey.keyA, control: true, shift: true): () {
         unawaited(showAttentionSheet(context));
       },
+      const SingleActivator(LogicalKeyboardKey.keyP, control: true): () => unawaited(showFileFinder(context)),
+      const SingleActivator(LogicalKeyboardKey.slash, control: true): () => unawaited(showShortcutsSheet(context)),
+      const SingleActivator(LogicalKeyboardKey.comma, control: true): () => unawaited(showSettingsSheet(context)),
       // 与 VS Code 相同：Ctrl+B 左侧栏，Ctrl+Alt+B 右侧协作面板。
       const SingleActivator(LogicalKeyboardKey.keyB, control: true): () => _toggleSidebar(app),
       const SingleActivator(LogicalKeyboardKey.keyB, control: true, alt: true): () => _toggleInspector(app),
@@ -281,9 +314,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
           control: true,
         ): () => _selectRoomIndex(app, i),
     };
+    // 没有任何控件获得焦点时（刚进入工作区、关掉弹层后）由工作区接住键盘，快捷键照样可用。
     return CallbackShortcuts(
       bindings: bindings,
-      child: Scaffold(
+      child: Focus(focusNode: _keys, child: Scaffold(
         backgroundColor: Colors.transparent,
         body: ApprovalToastHost(
           child: LayoutBuilder(
@@ -314,7 +348,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
             },
           ),
         ),
-      ),
+      )),
     );
   }
 
@@ -552,12 +586,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
               IconAction(icon: Icons.arrow_back_rounded, tooltip: '返回聊天', size: 38, iconSize: 20, onTap: () => _go(_Page.chat)),
               const SizedBox(width: 4),
               Expanded(
-                child: Text(
-                  app.room?.name ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13, color: c.textSecondary),
-                ),
+                child: FitText(app.room?.name ?? '', style: TextStyle(fontSize: 13, color: c.textSecondary)),
               ),
             ],
           ),

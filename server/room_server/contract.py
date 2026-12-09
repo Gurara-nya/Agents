@@ -813,6 +813,29 @@ def specification():
         ),
         q=(param("path"), param("q"), *page),
     )
+    add(
+        "GET",
+        f + "/search",
+        "searchFiles",
+        "按名称或路径模糊搜索项目文件（输入框路径补全、快速打开）。q 为空时按修改时间返回最近的文件；"
+        "跳过 Git 内部目录、嵌套仓库、依赖与构建目录，并遵守 .gitignore",
+        obj(
+            "query path mode items total scanned truncated",
+            query=S,
+            path=S,
+            mode=enum("match", "recent"),
+            items=rs("Entry"),
+            total=I,
+            scanned=I,
+            truncated=B,
+        ),
+        q=(
+            param("q", description="空格分隔多个关键词时需全部命中；含 / 时按路径匹配"),
+            param("path", description="只在这个项目相对目录下搜索"),
+            param("type", enum("file", "directory")),
+            param("limit", I),
+        ),
+    )
     add("GET", f + "/entry", "statFile", "获取文件或目录及其 ETag", r("Entry"), q=(param("path"),))
     add(
         "PUT",

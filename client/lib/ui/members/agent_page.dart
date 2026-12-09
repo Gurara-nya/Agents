@@ -19,6 +19,8 @@ import 'model_tab.dart';
 import 'overview_tab.dart';
 import 'permission_tab.dart';
 import 'role_tab.dart';
+import '../widgets/toast.dart';
+import '../widgets/fit_text.dart';
 
 enum AgentPageTab { overview, role, model, permission }
 
@@ -684,7 +686,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       if (!mounted) return;
       _syncDraftFromBase(profile: _baseProfile, settings: _baseSettings);
       setState(() => _saving = false);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('成员配置已保存')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('成员配置已保存'));
     } on BackendException catch (e) {
       if (!mounted) return;
       if (e.code == 'alias_conflict') {
@@ -876,7 +878,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       if (mounted) {
         setState(() => _past = refreshed);
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('已恢复会话 ${shortId(session.sessionId, keep: 16)}')),
+          toastBar('已恢复会话 ${shortId(session.sessionId, keep: 16)}'),
         );
       }
     } on Object catch (e) {
@@ -896,7 +898,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
     try {
       final receipt = await a.steerMember(rid, m.id, turnKey: m.turnKey ?? 'active', text: text);
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('${m.name}：${receipt.label}')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('${m.name}：${receipt.label}'));
       }
     } on Object catch (e) {
       if (mounted) setState(() => _error = describeMemberError(e));
@@ -933,7 +935,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       if (!mounted) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
       Navigator.of(context).maybePop();
-      messenger?.showSnackBar(SnackBar(content: Text('${m.name} 已移出「${room.name}」')));
+      messenger?.showSnackBar(toastBar('${m.name} 已移出「${room.name}」'));
     } on Object catch (e) {
       if (mounted) {
         setState(() {
@@ -1033,12 +1035,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
                           Row(
                             children: [
                               Flexible(
-                                child: Text(
-                                  displayName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: context.textStyles.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-                                ),
+                                child: FitText(displayName, style: context.textStyles.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
                               ),
                               if (!_isSystemSeat) ...[
                                 const SizedBox(width: 8),
@@ -1047,12 +1044,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
                             ],
                           ),
                           if (displayDesc.isNotEmpty)
-                            Text(
-                              displayDesc,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12, color: c.textSecondary),
-                            ),
+                            FitText(displayDesc, style: TextStyle(fontSize: 12, color: c.textSecondary)),
                         ],
                       ),
                     ),
