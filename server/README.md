@@ -1,14 +1,21 @@
 # AgentsHost · Windows x64
 
+1.12.0 起转发服务器同时是更新服务器：`agents_relay.py publish` 发布安装包，客户端从 `/updates/v1/` 检查和下载（不需要转发密钥，证书照样按指纹固定）；`bootstrap` 里的 `updates` 告诉本机客户端去哪里检查。
+
+1.11.0 让远处的客户端（经转发服务器、手机）用得更顺：1 KB 以上的 JSON 和文本按 gzip 压缩；GET 响应带内容摘要，客户端带着摘要再问时没变就回 304、不重传正文；聊天快照里带过程卡片的消息不再附带工具调用原始输出；bootstrap 一并返回主机信息和能力声明。实测打开一个 70 条消息的圆桌，传输量从 657 KB 降到 62 KB，再次打开且没变时为 0。主机侧转发连接池从 4 条增加到 6 条。
+
+1.10.0 新增**多台电脑共用一台转发服务器**的远程访问：服务器上运行单文件程序 `agents_relay.py`（随主机一起发布，主机设置页可下载），每台电脑在安装向导第二页填服务器地址、端口和转发密钥，主机自动连上并断线重连；客户端从在线主机列表里选。还新增「主机设置」页（托盘菜单或开始菜单打开，只限本机）：转发状态与设置、配对码、已配对设备。见 [REMOTE_ACCESS.md](REMOTE_ACCESS.md)。
+
 1.9.0 新增项目文件模糊搜索（`GET /api/v1/projects/{id}/files/search`，能力位 `files.search`，见[前端手册](handoff/FRONTEND_HANDOFF.md#项目文件搜索主机-19能力位-filessearch)），客户端的输入框路径补全与快速打开用它。1.5.0 起支持 DeepSeek Harness 原生席位。模型、思考强度和实际生效的权限由本机 Harness 回读。[DeepSeek Harness 配置](handoff/DEEPSEEK_HARNESS.md)
 
 ## 安装与部署
 
-**给普通用户发 MSI 即可。** 双击 `agents-host-1.9.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
+**给普通用户发 MSI 即可。** 双击 `agents-host-1.12.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
 
 | 日常操作 | 入口 |
 | --- | --- |
 | 启动、确认能否连接 | 开始菜单 → AgentsHost → 启动 AgentsHost |
+| 远程访问、配对码、已配对设备 | 右键托盘图标「主机设置（远程访问、设备）…」，或开始菜单 → AgentsHost → 主机设置。见 [REMOTE_ACCESS.md](REMOTE_ACCESS.md) |
 | 检查模型环境 | 开始菜单 → AgentsHost → 环境诊断。使用 Codex 的成员需要本机 Codex CLI 及登录，使用 Antigravity 的成员需要桌面版、agy CLI 及登录 |
 | 换端口、修改登录启动或修复程序 | 先右键任务栏右下角的 AgentsHost 图标选「停止主机」，再打开同版本 MSI，修改选项并点「安装」 |
 | 从便携版迁移 | 等任务完成，在旧版托盘菜单里关闭登录启动并停止旧主机，再安装 MSI。标准数据目录中的历史和配对自动沿用 |
@@ -23,13 +30,13 @@
 ```powershell
 .\Install-AgentsHost.ps1 -Quiet -Port 18820 -StartAtLogon On
 # 多个 MSI 共存时，用 -Package 指定文件
-.\Install-AgentsHost.ps1 -Package '.\agents-host-1.9.0-windows-x64.msi' -Quiet -StartAtLogon Off
+.\Install-AgentsHost.ps1 -Package '.\agents-host-1.12.0-windows-x64.msi' -Quiet -StartAtLogon Off
 & "$env:LOCALAPPDATA\Programs\AgentsHost\AgentsHost.exe" start --port 18820
 ```
 
-在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-1.9.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
+在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-1.12.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
 
-后端监听本机回环地址。使用者在自己的电脑上安装、运行和配对。需要连接同一个集中宿主的团队应另行配置远程访问。
+后端只监听本机回环地址。使用者在自己的电脑上安装、运行和配对。要从外面连回来，在「主机设置」里开启经你自己服务器的转发（[REMOTE_ACCESS.md](REMOTE_ACCESS.md)）；命令行 `AgentsHost.exe settings --port <端口>` 也能打开设置页。
 
 ### 制作发行包
 
@@ -43,6 +50,8 @@ python server/build_backend.py --installer-only
 GitHub Actions 中手动运行 **Release Windows backend** 可下载安装产物。推送与后端版本相符的 `host-vX.Y.Z` 标签后，工作流在 Windows 上构建、验证并发布安装包。
 
 ## 版本记录
+
+1.10.0 新增转发服务器（`room_server/relay/agents_relay.py`，部署到用户自己的 Linux 服务器）和主机侧的连接器 `room_server/relay_link.py`：主机用数据目录 `relay/identity.json` 里的主机编号和主机密钥登记，保持一条控制连接和 6 条空闲数据连接（1.10 为 4 条），被分配的数据连接接到本机回环端口；证书按 SHA-256 指纹固定（安装时填写或第一次连上时记住，变化即停止），断线按 2–60 秒退避重连。安装向导第二页的转发设置写到 `HKCU\Software\AgentsWorkbench\AgentsHost` 的 `Relay*` 值（`installer_config.py`），只用于默认数据目录的主机，按配置变化应用一次，「主机设置」里的修改会写回。本机「主机设置」页（`/host-settings`）只接受这台电脑、不经代理的请求，JSON 调用另需每次启动随机生成、写在数据目录 `settings-page.json` 里的密钥。经转发来的请求 Host 为 `relay.invalid` 并带 `X-Forwarded-For`：不算本机请求，不能访问设置页、`/mcp` 和「打开文件所在位置」。客户端 API 和能力位不变。
 
 1.2.0 新增 `GET /api/v1/host/directories`（能力位 `host.directories`）：手机、另一台电脑等远程设备可以浏览主机上的文件夹，选择要打开的项目、新项目放在哪里，或成员的工作目录。只列文件夹、不列文件；隐藏和系统文件夹默认不显示；不浏览网络共享路径；空路径返回主目录、桌面、文档、下载、默认项目目录、已打开的项目和磁盘。
 

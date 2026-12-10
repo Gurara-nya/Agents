@@ -152,9 +152,7 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
     final text = data?.text;
     if (text == null || text.trim().isEmpty || !mounted) return;
     if (text == _markdown) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        toastBar('剪贴板里还是圆桌整理的输入，请先复制外部助手的回复'),
-      );
+      Toasts.of(context).show('剪贴板里还是圆桌整理的输入，请先复制外部助手的回复');
       return;
     }
     _reply.text = text;
@@ -243,7 +241,7 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
       _submitting = true;
       _submitError = null;
     });
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final toasts = Toasts.of(context);
     final drafts = _draftStore;
     final turnKey = _turnKey;
     try {
@@ -262,12 +260,11 @@ class _ManualSeatPanelState extends State<ManualSeatPanel> {
         return;
       }
       drafts.remove(turnKey);
-      if (messenger?.mounted != true) return;
       // 宿主随后发布回复、结束回合；卡片不再处于等待状态时面板自动消失。
       if (result.problems.isNotEmpty) {
-        messenger?.showSnackBar(toastBar('已提交。没有记录：${result.problems.join('；')}'));
+        toasts.show('已提交。没有记录：${result.problems.join('；')}');
       } else if (result.applied.isNotEmpty) {
-        messenger?.showSnackBar(toastBar('已提交：${result.applied.join('、')}'));
+        toasts.show('已提交：${result.applied.join('、')}');
       }
     } on Object catch (e) {
       if (mounted) setState(() => _submitError = _errorText(e));

@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/format.dart';
 import '../../core/system_bridge.dart';
 import '../../core/theme.dart';
 import '../../core/version.dart';
+import '../../data/local_cache.dart';
 import '../../state/app_controller.dart';
 import '../../state/settings.dart';
 import '../widgets/common.dart';
@@ -17,6 +20,7 @@ import 'host_ops_panes.dart';
 import 'member_admin.dart' show confirmAction;
 import 'sheet.dart';
 import 'shortcuts_sheet.dart';
+import 'update_pane.dart';
 import 'whats_new_sheet.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
@@ -28,7 +32,8 @@ enum SettingsTab {
   hostOps('主机状态'),
   usage('用量'),
   automations('自动化'),
-  connection('连接');
+  connection('连接'),
+  update('更新');
 
   const SettingsTab(this.label);
   final String label;
@@ -66,6 +71,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
       if (app.isDemo || caps.hostUsage) SettingsTab.usage,
       if (app.isDemo || caps.hostAutomations || caps.runtimesAcpProfiles) SettingsTab.automations,
       SettingsTab.connection,
+      SettingsTab.update,
     ];
     final activeTab = visibleTabs.contains(_tab) ? _tab : SettingsTab.general;
 
@@ -142,6 +148,10 @@ class _SettingsBodyState extends State<_SettingsBody> {
                 SettingsTab.connection => SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
                     child: _ConnectionTab(app: app),
+                  ),
+                SettingsTab.update => const SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(20, 14, 20, 20),
+                    child: UpdatePane(),
                   ),
               },
             ),
@@ -423,6 +433,12 @@ class _ConnectionTab extends StatelessWidget {
             ),
           ),
         ),
+        if (!app.isDemo && (s.connectionFor(s.serverUrl)?.name.isNotEmpty ?? false))
+          SheetRow(
+            label: '连接',
+            icon: Icons.bookmark_border_rounded,
+            child: FitText(s.connectionFor(s.serverUrl)!.name, style: TextStyle(fontSize: 12.5, color: c.text)),
+          ),
         SheetRow(
           label: '服务地址',
           icon: Icons.link_rounded,
@@ -449,6 +465,7 @@ class _ConnectionTab extends StatelessWidget {
           icon: Icons.devices_rounded,
           child: Text(s.deviceName, style: TextStyle(fontSize: 12.5, color: c.text)),
         ),
+        const _CacheRow(),
         const SizedBox(height: 18),
         Wrap(
           spacing: 8,
@@ -460,9 +477,7 @@ class _ConnectionTab extends StatelessWidget {
                 final report = app.buildDiagnosticsReport();
                 await Clipboard.setData(ClipboardData(text: report));
                 if (context.mounted) {
-                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                    toastBar('已复制诊断信息到剪贴板'),
-                  );
+                  Toasts.of(context).show('已复制诊断信息到剪贴板');
                 }
               },
               icon: const Icon(Icons.bug_report_outlined, size: 16),
@@ -475,7 +490,7 @@ class _ConnectionTab extends StatelessWidget {
                   final ok = await confirmAction(
                     context,
                     title: '忘记此设备？',
-                    body: '将解除本机在当前主机上的设备配对并清除本地保存的设备令牌，下次需要重新输入配对码。',
+                    body: '将解除本机在当前主机上的设备配对，并清除本地保存的设备令牌和这台主机的本机缓存，下次需要重新输入配对码。',
                     action: '忘记并断开',
                     danger: true,
                   );
@@ -493,7 +508,7 @@ class _ConnectionTab extends StatelessWidget {
                 app.disconnect();
               },
               icon: const Icon(Icons.logout_rounded, size: 18),
-              label: const Text('断开连接'),
+              label: Text(app.isDemo ? '断开连接' : '断开 · 切换主机'),
             ),
           ],
         ),
@@ -516,6 +531,92 @@ class _ConnectionTab extends StatelessWidget {
           style: TextStyle(fontSize: 11.5, color: c.textTertiary),
         ),
       ],
+    );
+  }
+}
+
+/// 本机缓存：打开过的圆桌、历史消息、回合过程和文件预览存在这台设备上，下次打开先显示本机这份，
+/// 连不上主机时也能进去翻看。可以设上限（默认 1 GB），超过时先删最久没用过的。
+class _CacheRow extends StatefulWidget {
+  const _CacheRow();
+
+  @override
+  State<_CacheRow> createState() => _CacheRowState();
+}
+
+class _CacheRowState extends State<_CacheRow> {
+  int? _bytes;
+  bool _clearing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_measure());
+  }
+
+  Future<void> _measure() async {
+    final bytes = await LocalCache.totalBytes();
+    if (mounted) setState(() => _bytes = bytes);
+  }
+
+  Future<void> _clear() async {
+    final toasts = Toasts.of(context);
+    setState(() => _clearing = true);
+    await LocalCache.clearAll();
+    if (!mounted) return;
+    setState(() => _clearing = false);
+    await _measure();
+    toasts.show('已清除本机缓存');
+  }
+
+  static String _limit(int mb) => mb >= 1024 ? '${mb ~/ 1024} GB' : '$mb MB';
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final s = AppScope.of(context).settings;
+    final bytes = _bytes;
+    return SheetRow(
+      label: '本机缓存',
+      icon: Icons.offline_bolt_outlined,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            bytes == null ? '…' : '已用 ${formatBytes(bytes)}',
+            style: TextStyle(fontSize: 12.5, color: c.text),
+          ),
+          const SizedBox(width: 10),
+          PopupMenuButton<int>(
+            key: const ValueKey('settings.cacheLimit'),
+            tooltip: '缓存上限',
+            initialValue: s.cacheLimitMB,
+            onSelected: (mb) {
+              s.update((x) => x.cacheLimitMB = mb);
+              unawaited(Future<void>.delayed(const Duration(milliseconds: 300), _measure));
+            },
+            itemBuilder: (context) => [
+              for (final mb in AppSettings.cacheLimitChoicesMB)
+                PopupMenuItem(value: mb, child: Text('上限 ${_limit(mb)}${mb == AppSettings.defaultCacheLimitMB ? '（默认）' : ''}')),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('上限 ${_limit(s.cacheLimitMB)}', style: TextStyle(fontSize: 12.5, color: c.accent)),
+                  Icon(Icons.arrow_drop_down_rounded, size: 18, color: c.accent),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 2),
+          TextButton(
+            onPressed: _clearing || bytes == null || bytes == 0 ? null : _clear,
+            child: const Text('清除'),
+          ),
+        ],
+      ),
     );
   }
 }

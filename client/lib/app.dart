@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'core/decor_ticker.dart';
 import 'core/motion.dart';
 import 'core/system_bridge.dart';
 import 'core/theme.dart';
 import 'core/version.dart';
+import 'data/local_cache.dart';
 import 'data/models.dart';
 import 'state/app_controller.dart';
 import 'state/notification_center.dart';
@@ -58,6 +61,10 @@ class _AgentsAppState extends State<AgentsApp> {
       if (mounted) _notices.start();
     });
     if (widget.host!=null) _settings.serverUrl=widget.host!;
+    _settings.addListener(_applyCacheLimit);
+    _applyCacheLimit();
+    // 自动检查更新（设置里可以关掉）；测试和演示启动时不检查。
+    if (!widget.demo && Platform.environment['FLUTTER_TEST'] != 'true') _app.updates.start();
     _settings.themeMode = widget.themeMode;
     _settings.chatLayout = widget.layout;
     if (widget.demo) {
@@ -65,6 +72,8 @@ class _AgentsAppState extends State<AgentsApp> {
       _app.startDemoAtStartup = true;
     }
   }
+
+  void _applyCacheLimit() => LocalCache.maxBytes = _settings.cacheLimitMB * 1024 * 1024;
 
   Future<void> _playDemo() async {
     for (var i = 0; mounted && i < 40 && (_app.roomController?.loading ?? true); i++) {
@@ -103,14 +112,13 @@ class _AgentsAppState extends State<AgentsApp> {
           darkTheme: buildTheme(AppColors.dark),
           themeAnimationDuration: Motion.slow,
           builder: (context, child) {
-            Toasts.viewportWidth = MediaQuery.sizeOf(context).width;
             return ValueListenableBuilder<int>(
             valueListenable: _app.activeStreamingCount,
             builder: (context, streamingCount, _) => VisualPrefs(
               reduceMotion: _settings.reduceMotion,
               glass: _settings.glass,
               blurScale: (_settings.adaptiveGlassOnStream && streamingCount >= 2) ? 0.45 : 1.0,
-              child: _WindowChrome(child: PipSwitch(child: child ?? const SizedBox.shrink())),
+              child: _WindowChrome(child: ToastHost(child: PipSwitch(child: child ?? const SizedBox.shrink()))),
             ),
           );
           },
@@ -230,6 +238,127 @@ class _WindowChromeState extends State<_WindowChrome> {
       systemNavigationBarColor: Colors.transparent,
       systemNavigationBarContrastEnforced: false,
     );
-    return AnnotatedRegion<SystemUiOverlayStyle>(value: overlay, child: widget.child);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlay,
+      // 任何列表在滚动时，装饰动画（壁纸、光环、跳动的点）停一停，滚动结束后自动继续。
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n is ScrollStartNotification || n is ScrollUpdateNotification) {
+            DecorBeat.instance.quietFor(const Duration(milliseconds: 400));
+          }
+          return false;
+        },
+        child: _IdleWatcher(child: widget.child),
+      ),
+    );
   }
+}
+
+/// 没人在用时让装饰动画休眠：20 秒没有触摸、鼠标和键盘操作，也没有成员在工作或输出时，
+/// 壁纸和光环停下，界面不再出帧；窗口缩到托盘或切到后台时也停。一有操作或新动静立刻醒来。
+class _IdleWatcher extends StatefulWidget {
+  const _IdleWatcher({required this.child});
+  final Widget child;
+
+  @override
+  State<_IdleWatcher> createState() => _IdleWatcherState();
+}
+
+class _IdleWatcherState extends State<_IdleWatcher> with WidgetsBindingObserver {
+  static const _idleAfter = Duration(seconds: 20);
+  Timer? _timer;
+  AppController? _app;
+  bool _visible = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    HardwareKeyboard.instance.addHandler(_onKey);
+    _arm();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final app = AppScope.read(context);
+    if (!identical(app, _app)) {
+      _app?.activeStreamingCount.removeListener(_activity);
+      _app?.mood.removeListener(_activity);
+      _app = app;
+      app.activeStreamingCount.addListener(_activity);
+      app.mood.addListener(_activity);
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    _app?.activeStreamingCount.removeListener(_activity);
+    _app?.mood.removeListener(_activity);
+    DecorBeat.instance.setAsleep(false);
+    super.dispose();
+  }
+
+  bool get _busy {
+    final app = _app;
+    return app != null && (app.activeStreamingCount.value > 0 || app.mood.value.energy > 0.2);
+  }
+
+  void _arm() {
+    _timer?.cancel();
+    if (!_visible) {
+      DecorBeat.instance.setAsleep(true);
+      return;
+    }
+    DecorBeat.instance.setAsleep(false);
+    _timer = Timer(_idleAfter, () {
+      if (!mounted) return;
+      // 成员还在工作或输出：过一会儿再看。
+      if (_busy) {
+        _arm();
+      } else {
+        DecorBeat.instance.setAsleep(true);
+      }
+    });
+  }
+
+  DateTime _lastInput = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 鼠标移动这类高频事件每秒最多处理一次。
+  void _input([Object? _]) {
+    final now = DateTime.now();
+    if (!DecorBeat.instance.asleep && now.difference(_lastInput) < const Duration(seconds: 1)) return;
+    _lastInput = now;
+    _arm();
+  }
+
+  bool _onKey(KeyEvent _) {
+    _input();
+    return false;
+  }
+
+  void _activity() {
+    if (_busy && DecorBeat.instance.asleep) _arm();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final visible = state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
+    if (visible == _visible) return;
+    _visible = visible;
+    _arm();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _input,
+        onPointerHover: _input,
+        onPointerSignal: _input,
+        onPointerPanZoomStart: _input,
+        child: widget.child,
+      );
 }

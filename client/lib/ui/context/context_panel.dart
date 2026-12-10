@@ -647,13 +647,11 @@ Future<void> _showRequestReviewDialog(
     );
     await room.refreshReviews();
     if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        toastBar('已指派 ${app.nameOf(reviewer)} 审阅「${artifact.title}」'),
-      );
+      Toasts.of(context).show('已指派 ${app.nameOf(reviewer)} 审阅「${artifact.title}」');
     }
   } on Object catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('发起审阅失败：$e'));
+      Toasts.of(context).show('发起审阅失败：$e');
     }
   }
 }
@@ -734,7 +732,7 @@ class _ArtifactReviewSectionState extends State<_ArtifactReviewSection> {
       await _loadComments();
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('发布批注失败：$e'));
+        Toasts.of(context).show('发布批注失败：$e');
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -749,11 +747,11 @@ class _ArtifactReviewSectionState extends State<_ArtifactReviewSection> {
       if (mounted) {
         final count = _selectedIds.length;
         setState(() => _selectedIds.clear());
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已将 $count 条批注转发给作者修改'));
+        Toasts.of(context).show('已将 $count 条批注转发给作者修改');
       }
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('转发失败：$e'));
+        Toasts.of(context).show('转发失败：$e');
       }
     } finally {
       if (mounted) setState(() => _forwarding = false);

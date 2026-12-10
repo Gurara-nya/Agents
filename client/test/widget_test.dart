@@ -25,6 +25,8 @@ void main() {
       await pumpFor(tester, const Duration(milliseconds: 600));
       expect(find.text('连接到主机'), findsOneWidget);
 
+      await tester.ensureVisible(find.text('进入演示模式'));
+      await pumpFor(tester, const Duration(milliseconds: 300));
       await tester.tap(find.text('进入演示模式'));
       await waitForWorkspace(tester);
       expect(find.byType(WorkspaceShell), findsOneWidget);

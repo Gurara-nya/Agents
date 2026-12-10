@@ -316,6 +316,67 @@ void main() {
     expect(decor, inInclusiveRange(20, 32));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('列表滚动时装饰动画暂停，停下后自动继续；普通动画不受影响', (tester) async {
+    var decor = 0;
+    var full = 0;
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          children: [
+            _Looper(decor: true, onBuild: () => decor++),
+            _Looper(decor: false, onBuild: () => full++),
+          ],
+        ),
+      ),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(microseconds: 16667));
+    }
+    decor = 0;
+    full = 0;
+    // 每帧都在滚动：装饰动画一直等着。
+    for (var i = 0; i < 30; i++) {
+      DecorBeat.instance.quietFor(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(microseconds: 16667));
+    }
+    expect(DecorBeat.instance.quiet, isTrue);
+    expect(decor, 0);
+    expect(full, greaterThanOrEqualTo(29));
+    // 滚动停下 0.4 秒后继续。
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(microseconds: 16667));
+    }
+    expect(DecorBeat.instance.quiet, isFalse);
+    expect(decor, greaterThanOrEqualTo(10));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('没人用时装饰动画休眠（不出帧），醒来后接着动', (tester) async {
+    var decor = 0;
+    await tester.pumpWidget(
+      Directionality(textDirection: TextDirection.ltr, child: _Looper(decor: true, onBuild: () => decor++)),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(microseconds: 16667));
+    }
+    DecorBeat.instance.setAsleep(true);
+    // 休眠前已经排进这一帧的那一拍还会画完。
+    await tester.pump(const Duration(microseconds: 16667));
+    await tester.pump(const Duration(microseconds: 16667));
+    decor = 0;
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(microseconds: 16667));
+    }
+    expect(decor, 0);
+    DecorBeat.instance.setAsleep(false);
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(microseconds: 16667));
+    }
+    expect(decor, greaterThanOrEqualTo(8));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 class _Looper extends StatelessWidget {

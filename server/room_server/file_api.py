@@ -274,6 +274,10 @@ class FileApi:
                     "members.agentSettings",
                     "models.reasoningEffort",
                     "messages.parts",
+                    "messages.slimTools",
+                    "http.contentHash",
+                    "bootstrap.capabilities",
+                    "updates.relay",
                     "openapi",
                 }
             ),

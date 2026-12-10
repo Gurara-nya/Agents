@@ -3,6 +3,11 @@ param(
     [string] $Package,
     [ValidateRange(1, 65535)][int] $Port,
     [ValidateSet('On', 'Off')][string] $StartAtLogon,
+    [string] $RelayServer,
+    [ValidateRange(1, 65535)][int] $RelayPort,
+    [string] $RelayKey,
+    [string] $RelayName,
+    [string] $RelayFingerprint,
     [switch] $Quiet,
     [string] $LogPath
 )
@@ -33,6 +38,15 @@ try {
     $arguments = @('/i', ('"' + $packageFile.FullName + '"'), '/norestart', '/L*v', ('"' + $LogPath + '"'))
     if ($PSBoundParameters.ContainsKey('Port')) { $arguments += "HOSTPORT=$Port" }
     if ($StartAtLogon) { $arguments += ('AUTOSTART=' + [int]($StartAtLogon -eq 'On')) }
+    # 转发服务器（多台电脑共用）：和服务器上 agents_relay.py info 显示的一致。
+    foreach ($item in @(@('RELAYSERVER', $RelayServer), @('RELAYKEY', $RelayKey), @('RELAYNAME', $RelayName), @('RELAYFP', $RelayFingerprint))) {
+        if ($item[1]) {
+            if ($item[1] -match '"') { throw "$($item[0]) 里不能有双引号。" }
+            $arguments += ($item[0] + '="' + $item[1] + '"')
+        }
+    }
+    if ($PSBoundParameters.ContainsKey('RelayPort')) { $arguments += "RELAYPORT=$RelayPort" }
+    if ($RelayServer -and -not $RelayKey) { throw '填写了 -RelayServer 时也要填写 -RelayKey。' }
     $options = @{FilePath = (Join-Path $env:SystemRoot 'System32\msiexec.exe'); PassThru = $true}
     if ($Quiet) {
         $arguments += '/qn'

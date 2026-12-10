@@ -95,6 +95,7 @@ class TurnProcess extends ChangeNotifier {
   /// 卡片首次出现时调用：只读概要；进行中或已展开时再读步骤。
   Future<void> ensurePanel() async {
     if (panel != null || _busy) return;
+    if (await _adoptCached()) return;
     await _reload();
   }
 
@@ -102,7 +103,70 @@ class TurnProcess extends ChangeNotifier {
   Future<void> ensureSteps() async {
     _wantSteps = true;
     if (stepsLoaded && panel != null) return;
+    if (panel == null && !_busy && await _adoptCached()) return;
     await _reload();
+  }
+
+  /// 回合已经结束、版本也对得上：本机缓存的概要（和步骤）就是最新的，不用再问主机。
+  bool get _settled {
+    final p = panel;
+    return p != null && !p.run.live && p.run.revision >= (summary?.revision ?? 0);
+  }
+
+  /// 先用本机缓存显示概要。已结束且版本对得上时直接用缓存（需要步骤时步骤也从缓存读），返回 true；
+  /// 否则返回 false，由调用方照常向主机读取。滚动聊天记录时，每张过程卡片就不必各发一个请求。
+  Future<bool> _adoptCached() async {
+    final ProcessPanel? cached;
+    try {
+      cached = await backend.cachedProcessPanel(roomId, turnKey);
+    } on Object catch (e) {
+      DiagLog.record('process.cache', e);
+      return false;
+    }
+    if (cached == null || _disposed || panel != null) return panel != null && _settled;
+    panel = _viewPatch.isEmpty ? cached : cached.withView(cached.view.merge(_viewPatch));
+    final s = cached.summary;
+    if (s != null && (summary == null || s.revision >= summary!.revision)) summary = s;
+    if (!_settled) {
+      _notify();
+      return false;
+    }
+    if (cached.run.revision > _revision) _revision = cached.run.revision;
+    if (expanded) _wantSteps = true;
+    if (_wantSteps && !stepsLoaded && !await _cachedSteps()) {
+      _notify();
+      return false;
+    }
+    _notify();
+    return true;
+  }
+
+  /// 已结束回合的全部步骤都在本机缓存里（条数和概要一致、每步都已结束）时直接用。
+  Future<bool> _cachedSteps() async {
+    final p = panel;
+    if (p == null) return false;
+    final fileFmt = capabilities.fileEvidence ? 'structured' : null;
+    final all = <ProcessStep>[];
+    int? offset = 0;
+    var total = -1;
+    try {
+      while (offset != null) {
+        final page = await backend.cachedProcessSteps(roomId, turnKey, offset: offset, limit: 200, fileFormat: fileFmt);
+        if (page == null || _disposed) return false;
+        all.addAll(page.items);
+        total = page.total;
+        offset = page.nextOffset;
+      }
+    } on Object catch (e) {
+      DiagLog.record('process.cacheSteps', e);
+      return false;
+    }
+    if (all.length != total || (p.stepCount > 0 && all.length != p.stepCount) || all.any((s) => s.status.isLive)) return false;
+    steps = all;
+    stepsLoaded = true;
+    _loadedLive = false;
+    unawaited(_loadInlineDetails(all).then((_) => _notify(), onError: (Object e) => DiagLog.record('process.details', e)));
+    return true;
   }
 
   /// 详情面板打开“文件”页时：0.7 优先走 /process/files 去重接口，否则读取变更步骤正文拆分。
@@ -259,10 +323,29 @@ class TurnProcess extends ChangeNotifier {
     }
   }
 
+  /// 上次读步骤以后，事件报告过变化的步骤（进行中的回合只重读从最早变化处开始的尾部）。
+  final _changedSteps = <String>{};
+  bool _changesUnknown = false;
+
+  /// 上次读到的步骤属于进行中的回合（回合结束后整份重读一次，确保和主机完全一致）。
+  bool _loadedLive = false;
+
   Future<void> _loadSteps() async {
-    final all = <ProcessStep>[];
-    int? offset = 0;
     final fileFmt = capabilities.fileEvidence ? 'structured' : null;
+    final live = panel?.run.live ?? false;
+    // 步骤按首次出现排序、只会追加：进行中时从最早变化的那一步往后重读，前面没变的不再重传。
+    var start = 0;
+    if (stepsLoaded && live && _loadedLive && !_changesUnknown) {
+      start = steps.length;
+      for (final id in _changedSteps) {
+        final i = steps.indexWhere((x) => x.id == id);
+        if (i >= 0 && i < start) start = i;
+      }
+    }
+    _changedSteps.clear();
+    _changesUnknown = false;
+    final tail = <ProcessStep>[];
+    int? offset = start;
     while (offset != null) {
       final page = await backend.processSteps(
         roomId,
@@ -272,31 +355,55 @@ class TurnProcess extends ChangeNotifier {
         fileFormat: fileFmt,
       );
       if (_disposed) return;
-      all.addAll(page.items);
+      tail.addAll(page.items);
       offset = page.nextOffset;
+    }
+    var all = start == 0 ? tail : [...steps.take(start), ...tail];
+    if (start > 0 && all.map((x) => x.id).toSet().length != all.length) {
+      // 顺序和预期不一致（不该发生）：整份重读。
+      _changesUnknown = true;
+      return _loadSteps();
     }
     steps = all;
     stepsLoaded = true;
-    // 计划、公开进度这类短文本内联显示：preview 已完整时免去详情请求，否则按需读取。
-    for (final s in all) {
-      if (!isInline(s) || !s.hasText) continue;
-      if (s.preview != null && s.preview!.runes.length >= s.detailLength) continue;
-      final known = details[s.id];
-      if (known != null && known.total == s.detailLength && known.nextOffset == null && s.kind != 'plan') continue;
-      await _fetchDetail(s.id, reset: true);
-    }
+    _loadedLive = live;
+    // 步骤先显示出来，正文随后并行补齐（经转发时逐条串行要等很久）。
+    _notify();
+    await _loadInlineDetails(all);
     // 已展开的长输出：按后端返回的 Unicode 码点游标（endOffset/resumeOffset）续读新增部分。
-    for (final id in details.keys.toList()) {
-      final s = all.where((x) => x.id == id).firstOrNull;
-      if (s == null || isInline(s)) continue;
-      final d = details[id]!;
-      final cursor = d.resumeOffset;
-      if (s.detailLength > cursor && d.nextOffset == null) {
-        await _fetchDetail(id);
-      } else if (s.detailLength < cursor) {
-        await _fetchDetail(id, reset: true);
+    await _inParallel([
+      for (final id in details.keys.toList())
+        if (all.where((x) => x.id == id).firstOrNull case final s? when !isInline(s))
+          if (s.detailLength > details[id]!.resumeOffset && details[id]!.nextOffset == null)
+            () => _fetchDetail(id)
+          else if (s.detailLength < details[id]!.resumeOffset)
+            () => _fetchDetail(id, reset: true),
+    ]);
+  }
+
+  /// 计划、公开进度这类短文本内联显示：preview 已完整时免去详情请求，否则按需读取（并行）。
+  Future<void> _loadInlineDetails(List<ProcessStep> all) => _inParallel([
+        for (final s in all)
+          if (isInline(s) && s.hasText && !(s.preview != null && s.preview!.runes.length >= s.detailLength))
+            if (details[s.id] case final known
+                when known == null ||
+                    known.total != s.detailLength ||
+                    known.nextOffset != null ||
+                    s.kind == 'plan')
+              () => _fetchDetail(s.id, reset: true),
+      ]);
+
+  /// 最多 [width] 个请求同时进行。
+  static Future<void> _inParallel(List<Future<void> Function()> jobs, {int width = 4}) async {
+    if (jobs.isEmpty) return;
+    var next = 0;
+    Future<void> worker() async {
+      while (next < jobs.length) {
+        await jobs[next++]();
       }
     }
+
+    await Future.wait([for (var i = 0; i < width && i < jobs.length; i++) worker()]);
   }
 
   /// 读取（或续读）步骤正文。
@@ -338,7 +445,13 @@ class TurnProcess extends ChangeNotifier {
       final offset = prev == null ? 0 : prev.resumeOffset;
       final gen = prev != null && capabilities.detailGeneration ? prev.textGeneration : null;
       try {
-        final d = await backend.processDetail(
+        // 已结束的步骤正文不会再变：本机缓存里有完整的一份就直接用。
+        ProcessDetail? d;
+        if (prev == null && !useTail && stepMeta != null && !stepMeta.status.isLive && _settled) {
+          final cached = await backend.cachedProcessDetail(roomId, turnKey, stepId, offset: 0, limit: 16384);
+          if (cached != null && cached.nextOffset == null && cached.total == stepMeta.detailLength) d = cached;
+        }
+        d ??= await backend.processDetail(
           roomId,
           turnKey,
           stepId,
@@ -376,6 +489,10 @@ class TurnProcess extends ChangeNotifier {
   void onUpdated(ProcessUpdated e) {
     if (_disposed) return;
     if (e.revision > 0 && e.revision <= _revision) return;
+    if (e.changed.isEmpty || e.overflow) _changesUnknown = true;
+    for (final c in e.changed) {
+      if (c['stepId'] case final String id) _changedSteps.add(id);
+    }
     if (e.summary != null) {
       summary = e.summary;
       if (panel == null && !_wantSteps) {

@@ -160,9 +160,9 @@ class _InviteBodyState extends State<_InviteBody> {
         workspace: target,
       );
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
+      final toasts = Toasts.of(context);
       Navigator.of(context).maybePop();
-      messenger?.showSnackBar(toastBar('${m.name} 已加入「${room?.name ?? '本桌'}」'));
+      toasts.show('${m.name} 已加入「${room?.name ?? '本桌'}」');
     } on Object catch (e) {
       if (mounted) setState(() { _busy = false; _error = describeMemberError(e); });
     }
@@ -423,7 +423,7 @@ class _ProfileRowState extends State<_ProfileRow> {
       await app.updateProfile(widget.profile, {'archived': false});
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar(describeMemberError(e)));
+        Toasts.of(context).show(describeMemberError(e));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1400,9 +1400,9 @@ class _WorkspaceEditorState extends State<_WorkspaceEditor> {
         rid: rid,
       );
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
+      final toasts = Toasts.of(context);
       Navigator.of(context).maybePop();
-      messenger?.showSnackBar(toastBar('$name 的工作目录已更新，下一轮在新目录启动'));
+      toasts.show('$name 的工作目录已更新，下一轮在新目录启动');
     } on BackendException catch (e) {
       if (!mounted) return;
       if (e.code == 'session_rebind_required' && newSession != true) {

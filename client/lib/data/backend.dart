@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show immutable;
+
 import 'autocomplete_models.dart';
 import 'events.dart';
 import 'models.dart';
@@ -19,10 +21,47 @@ extension ConnectStepLabel on ConnectStep {
 /// 接力 / 讨论的控制：暂停、继续、停止；retry = 讨论在某个阶段中断后从这个阶段重来。
 enum RelayCommand { pause, resume, stop, retry }
 
+/// 一次文件预览请求：项目文件（projectId + path）、产物（roomId + artifactId）或附件（roomId + attachmentId）。
+@immutable
+class FilePreviewRequest {
+  const FilePreviewRequest.projectFile(String this.projectId, String this.path, {this.page = 0, this.offset = 0, this.limit = 40, this.line})
+      : roomId = null,
+        artifactId = null,
+        attachmentId = null;
+  const FilePreviewRequest.artifact(String this.roomId, String this.artifactId, {this.page = 0, this.offset = 0, this.limit = 40, this.line})
+      : projectId = null,
+        path = null,
+        attachmentId = null;
+  const FilePreviewRequest.attachment(String this.roomId, String this.attachmentId, {this.page = 0, this.offset = 0, this.limit = 40, this.line})
+      : projectId = null,
+        path = null,
+        artifactId = null;
+
+  final String? projectId;
+  final String? path;
+  final String? roomId;
+  final String? artifactId;
+  final String? attachmentId;
+  final int page;
+  final int offset;
+  final int limit;
+  final int? line;
+}
+
 class BackendException implements Exception {
-  const BackendException(this.message, {this.status, this.code, this.requestId, this.details = const {}});
+  const BackendException(
+    this.message, {
+    this.status,
+    this.code,
+    this.requestId,
+    this.details = const {},
+    this.unreachable = false,
+  });
   final String message;
   final int? status;
+
+  /// 连不上主机（网络断开、超时、转发服务器说主机离线）。这时可以改用本机缓存离线查看。
+  final bool unreachable;
 
   /// 宿主的错误代码，例如 session_rebind_required、revision_conflict、board_version_conflict、member_busy。
   final String? code;
@@ -62,6 +101,25 @@ abstract interface class RoomBackend {
   Future<List<Member>> listMembers();
   Future<List<Project>> listProjects();
   Future<RoomSnapshot> loadRoom(String roomId, {bool bounded = false});
+
+  // ---------------------------------------------------------------------------
+  // 本机缓存（不联网）：上次同样的请求主机返回了什么。没有缓存（或演示模式）时为 null。
+  // 界面先显示这一份，同时照常向主机读取（主机没变时回 304，不重传正文）。
+  // ---------------------------------------------------------------------------
+
+  Future<RoomSnapshot?> cachedRoom(String roomId, {bool bounded = false});
+  Future<MessagesPage?> cachedMessages(String roomId, {String? before, int limit = 80});
+  Future<ProcessPanel?> cachedProcessPanel(String roomId, String turnKey);
+  Future<ProcessStepPage?> cachedProcessSteps(String roomId, String turnKey, {int offset = 0, int limit = 200, String? fileFormat});
+  Future<ProcessDetail?> cachedProcessDetail(
+    String roomId,
+    String turnKey,
+    String stepId, {
+    int offset = 0,
+    int limit = 4096,
+    int? generation,
+  });
+  Future<FilePreviewData?> cachedPreview(FilePreviewRequest request);
 
   /// 解除当前设备配对并清除本地凭据（F4）。
   Future<void> forgetDevice();

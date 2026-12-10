@@ -60,7 +60,7 @@ class _BoardTabState extends State<BoardTab> {
       setState(() => _adding = false);
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('保存工作项失败：$e'));
+        Toasts.of(context).show('保存工作项失败：$e');
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -267,9 +267,7 @@ class _BoardTabState extends State<BoardTab> {
                             );
                           } on Object catch (e) {
                             if (context.mounted) {
-                              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                toastBar('更新失败（可能存在并发修改）：$e'),
-                              );
+                              Toasts.of(context).show('更新失败（可能存在并发修改）：$e');
                             }
                           }
                         },
@@ -280,7 +278,7 @@ class _BoardTabState extends State<BoardTab> {
                             );
                           } on Object catch (e) {
                             if (context.mounted) {
-                              ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('$e'));
+                              Toasts.of(context).show('$e');
                             }
                           }
                         },

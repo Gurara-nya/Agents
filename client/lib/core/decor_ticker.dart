@@ -67,6 +67,42 @@ class DecorBeat {
 
   final _queue = <DecorTicker>{};
   Timer? _timer;
+  Timer? _quiet;
+
+  /// 接下来 [period] 内装饰动画先停一停（不出帧），到时自动继续；再次调用从现在起重新计时。
+  ///
+  /// 列表滚动、拖动时调用：手机上壁纸每推进一拍，上面所有毛玻璃都要重新模糊一遍，
+  /// 和滚动抢同一帧的 GPU 时间就会掉帧。滚动期间暂停装饰，帧预算全留给滚动的内容。
+  void quietFor(Duration period) {
+    // 没有装饰动画在等下一拍时不用暂停（滚动的下一帧还会再调用）。
+    if (_queue.isEmpty) return;
+    _quiet?.cancel();
+    _quiet = Timer(period, () {
+      _quiet = null;
+      if (_queue.isNotEmpty && !_asleep) {
+        _timer?.cancel();
+        _timer = Timer(Duration.zero, _fire);
+      }
+    });
+  }
+
+  /// 现在是否处于暂停期（测试用）。
+  @visibleForTesting
+  bool get quiet => _quiet != null;
+
+  bool _asleep = false;
+  bool get asleep => _asleep;
+
+  /// 没人在用、也没有成员在工作时，装饰动画整体停下（界面一帧都不画，省电、手机不发热）；
+  /// 一有操作或新动静就醒来，从停下的地方接着动。
+  void setAsleep(bool asleep) {
+    if (asleep == _asleep) return;
+    _asleep = asleep;
+    if (!asleep && _queue.isNotEmpty && _quiet == null) {
+      _timer?.cancel();
+      _timer = Timer(Duration.zero, _fire);
+    }
+  }
 
   /// 正在等待下一拍的装饰动画数量（测试用）。
   @visibleForTesting
@@ -83,11 +119,15 @@ class DecorBeat {
     if (_queue.isEmpty) {
       _timer?.cancel();
       _timer = null;
+      _quiet?.cancel();
+      _quiet = null;
     }
   }
 
   void _fire() {
     _timer = null;
+    // 暂停或休眠期间先不放行；结束时会重新排一拍。
+    if (_quiet != null || _asleep) return;
     final batch = _queue.toList(growable: false);
     _queue.clear();
     for (final t in batch) {

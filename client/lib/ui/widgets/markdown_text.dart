@@ -448,9 +448,7 @@ class _MarkdownFileChipState extends State<MarkdownFileChip> {
       }
       unawaited(showFilePreviewSheet(context, target, fallback: fallback));
     } else {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        toastBar('无法解析文件预览路径：${ref.rawPath}'),
-      );
+      Toasts.of(context).show('无法解析文件预览路径：${ref.rawPath}');
     }
   }
 
@@ -617,7 +615,7 @@ class _WebLinkChipState extends State<_WebLinkChip> {
         ? uri.toString()
         : null;
     if (safeUrl == null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('不支持打开此链接格式'));
+      Toasts.of(context).show('不支持打开此链接格式');
       return;
     }
     if (Platform.isWindows) {
@@ -627,7 +625,7 @@ class _WebLinkChipState extends State<_WebLinkChip> {
         onError: (Object _) {
           Clipboard.setData(ClipboardData(text: safeUrl));
           if (context.mounted) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制链接：$safeUrl'));
+            Toasts.of(context).show('已复制链接：$safeUrl');
           }
         },
       ));
@@ -637,19 +635,19 @@ class _WebLinkChipState extends State<_WebLinkChip> {
           if (opened == true) return;
           Clipboard.setData(ClipboardData(text: safeUrl));
           if (context.mounted) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('没有可用的浏览器，已复制链接：$safeUrl'));
+            Toasts.of(context).show('没有可用的浏览器，已复制链接：$safeUrl');
           }
         },
         onError: (Object _) {
           Clipboard.setData(ClipboardData(text: safeUrl));
           if (context.mounted) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制链接：$safeUrl'));
+            Toasts.of(context).show('已复制链接：$safeUrl');
           }
         },
       ));
     } else {
       Clipboard.setData(ClipboardData(text: safeUrl));
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制链接：$safeUrl'));
+      Toasts.of(context).show('已复制链接：$safeUrl');
     }
   }
 
@@ -673,7 +671,7 @@ class _WebLinkChipState extends State<_WebLinkChip> {
     } else if (choice == 'copy') {
       await Clipboard.setData(ClipboardData(text: widget.url));
       if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制链接'));
+        Toasts.of(context).show('已复制链接');
       }
     }
   }
@@ -737,9 +735,7 @@ class _CodeBlock extends StatelessWidget {
                   tooltip: '复制',
                   onTap: () {
                     Clipboard.setData(ClipboardData(text: code));
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      toastBar('已复制代码', duration: Duration(milliseconds: 1400)),
-                    );
+                    Toasts.of(context).show('已复制代码', duration: Duration(milliseconds: 1400));
                   },
                 ),
               ],

@@ -9,11 +9,14 @@ import multiprocessing
 import os
 import subprocess
 import sys
+import time
+import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from room_server.host_launcher import health, startup_check
 from room_server.http_api import create_default_server
+from room_server.settings_page import PAGE_FILE, read_page_file
 from room_server.version import HOST_VERSION
 from room_server.win_process import logon_environment
 
@@ -96,11 +99,20 @@ def tray(server, loop, done, root):
             return server.renew_pairing()
 
         code = asyncio.run_coroutine_threadsafe(fresh(), loop).result(5)
+        relay = server.relay.cfg if server.relay else {}
+        remote = (
+            f"\n远程      经转发服务器 {relay['server']}:{relay['port']}，在主机列表里选「{server.relay.display_name}」"
+            if relay.get("enabled") and relay.get("server")
+            else ""
+        )
         notify(
             "AgentsHost 配对",
-            f"在 Agents 客户端里填写：\n\n主机地址  http://127.0.0.1:{server.port}\n配对码  {code}\n\n"
+            f"在 Agents 客户端里填写：\n\n主机地址  http://127.0.0.1:{server.port}（这台电脑）{remote}\n配对码  {code}\n\n"
             "配对码 5 分钟内有效，只能用一次。",
         )
+
+    def settings(*_):
+        webbrowser.open(server.settings_page.url())
 
     def stop(*_):
         loop.call_soon_threadsafe(done.set)
@@ -115,6 +127,7 @@ def tray(server, loop, done, root):
     items = [pystray.MenuItem("打开 Agents", open_ui, default=True)] if paired_ui else []
     items += [
         pystray.MenuItem("获取配对码", pair, default=not paired_ui),
+        pystray.MenuItem("主机设置（远程访问、设备）…", settings),
         pystray.MenuItem("查看运行日志", lambda *_: os.startfile(root / "host.log")),
     ]
     if paired_ui and server.port == 18820 and root == default_home:
@@ -128,6 +141,25 @@ def tray(server, loop, done, root):
     )
     icon.run_detached()
     return icon
+
+
+def open_settings(root, port, *, opener=webbrowser.open, start=None, wait=10.0):
+    """Open the running host's settings page, starting the host first when needed."""
+    found = read_page_file(root)
+    if found and not health(found[0]):
+        (root / PAGE_FILE).unlink(missing_ok=True)
+        found = None
+    if not found:
+        ok, message = (start or (lambda: startup_check(executable_args(), root, port)))()
+        if not ok:
+            return False, message
+        deadline = time.monotonic() + wait
+        while (found := read_page_file(root)) is None and time.monotonic() < deadline:
+            time.sleep(0.2)
+        if not found:
+            return False, "主机已经启动，但设置页还没准备好。稍后右键任务栏的 AgentsHost 图标，选「主机设置」。"
+    opener(f"http://127.0.0.1:{found[0]}/host-settings#key={found[1]}")
+    return True, ""
 
 
 async def serve(args):
@@ -147,6 +179,17 @@ async def serve(args):
         RotatingFileHandler(root / "host.log", maxBytes=2_000_000, backupCount=2, encoding="utf8")
     )
     server = create_default_server(root / "rooms.sqlite3", mirror_dir=root / "exports", port=args.port)
+    default_home = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AgentsHost").resolve()
+    if server.relay is not None and root == default_home:
+        # Relay server, key and display name chosen in the installer wizard (per-user registry). Only the
+        # user's real host uses them: instances with their own --data-dir never join the user's relay.
+        from room_server import installer_config
+
+        try:
+            server.relay.apply_installer(installer_config.read())
+        except OSError as e:
+            logging.getLogger(__name__).warning("Could not read installer relay settings: %s", e)
+        server.relay.persist = installer_config.write
     done = asyncio.Event()
     try:
         await server.start()
@@ -181,7 +224,7 @@ def main():
         "command",
         nargs="?",
         default="serve",
-        choices=["serve", "start", "diagnose", "launch", "enable-startup", "disable-startup"],
+        choices=["serve", "start", "diagnose", "settings", "launch", "enable-startup", "disable-startup"],
     )
     parser.add_argument(
         "--data-dir", default=str(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AgentsHost")
@@ -206,6 +249,14 @@ def main():
             notify("AgentsHost · 启动" if args.command == "start" else "AgentsHost · 环境诊断", message, error=not ok)
         elif sys.stdout:
             print(message)
+        return 0 if ok else 1
+    if args.command == "settings":
+        ok, message = open_settings(Path(args.data_dir).resolve(), args.port)
+        if not ok:
+            if not args.quiet:
+                notify("AgentsHost · 主机设置", message, error=True)
+            elif sys.stdout:
+                print(message)
         return 0 if ok else 1
     if args.command == "launch":
         launch()

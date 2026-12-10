@@ -577,11 +577,11 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     try {
       await action();
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar(okText));
+        Toasts.of(context).show(okText);
       }
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('操作失败：$e'));
+        Toasts.of(context).show('操作失败：$e');
       }
     } finally {
       if (mounted) setState(() => _orchControlBusy = false);
@@ -613,15 +613,11 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     if (app == null) return;
     final room = widget.room;
     if (!app.capabilities.messagesAttachments && !app.isDemo) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        toastBar('当前主机未启用附件上传能力（messages.attachments）'),
-      );
+      Toasts.of(context).show('当前主机未启用附件上传能力（messages.attachments）');
       return;
     }
     if (_attachments.length >= _maxAttachments) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        toastBar('单条消息最多附加 16 个文件'),
-      );
+      Toasts.of(context).show('单条消息最多附加 16 个文件');
       return;
     }
     List<String> paths = const [];
@@ -632,19 +628,15 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         paths = [for (final p in raw) if (p is String && p.isNotEmpty) p];
       } on MissingPluginException {
         if (!mounted) return;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          toastBar('当前运行环境无原生文件选择器'),
-        );
+        Toasts.of(context).show('当前运行环境无原生文件选择器');
         return;
       } on Object catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('打开文件选择器失败：$e'));
+        Toasts.of(context).show('打开文件选择器失败：$e');
         return;
       }
     } else {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        toastBar('当前平台还不能选择本地文件，请用 Windows 或 Android 客户端'),
-      );
+      Toasts.of(context).show('当前平台还不能选择本地文件，请用 Windows 或 Android 客户端');
       return;
     }
     for (final p in paths) {
@@ -655,9 +647,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         final size = await f.length();
         if (!mounted || widget.room != room) return;
         if (size > _maxAttachmentBytes) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            toastBar('$name 超过 25 MB 上限，已跳过'),
-          );
+          Toasts.of(context).show('$name 超过 25 MB 上限，已跳过');
           continue;
         }
         final bytes = await f.readAsBytes();
@@ -665,7 +655,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         await _uploadBytes(name, bytes);
       } on Object catch (e) {
         if (!mounted || widget.room != room) return;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('读取 $name 失败：$e'));
+        Toasts.of(context).show('读取 $name 失败：$e');
       }
     }
   }
@@ -675,13 +665,11 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     if (app == null) return;
     final room = widget.room;
     if (!app.capabilities.messagesAttachments && !app.isDemo) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        toastBar('当前主机未启用附件上传能力（messages.attachments）'),
-      );
+      Toasts.of(context).show('当前主机未启用附件上传能力（messages.attachments）');
       return;
     }
     if (_attachments.length >= _maxAttachments) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('单条消息最多附加 16 个文件'));
+      Toasts.of(context).show('单条消息最多附加 16 个文件');
       return;
     }
     try {
@@ -689,9 +677,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       if (!mounted || widget.room != room) return;
       if (bytes == null || bytes.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            toastBar('剪贴板里当前没有图片'),
-          );
+          Toasts.of(context).show('剪贴板里当前没有图片');
         }
         return;
       }
@@ -699,13 +685,11 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       await _uploadBytes('clipboard-$ts.bmp', bytes);
     } on MissingPluginException {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          toastBar('当前运行环境不支持剪贴板图片读取'),
-        );
+        Toasts.of(context).show('当前运行环境不支持剪贴板图片读取');
       }
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('读取剪贴板图片失败：$e'));
+        Toasts.of(context).show('读取剪贴板图片失败：$e');
       }
     }
   }
@@ -714,7 +698,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     final room = widget.room;
     if (_attachments.length >= _maxAttachments) return;
     if (bytes.length > _maxAttachmentBytes) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('$filename 超过 25 MB 上限'));
+      Toasts.of(context).show('$filename 超过 25 MB 上限');
       return;
     }
     final localId = newId('draft');
@@ -869,11 +853,11 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         _runLimitNotice = '当前圆桌已有进行中的 Run，已达并发上限。请先结束当前 Run，或在主机设置里调高并发上限。';
       } else {
         final action = e.status == null || e.status! >= 500 ? '送达待确认，可重试' : '发送失败';
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('$action：${e.message}'));
+        Toasts.of(context).show('$action：${e.message}');
       }
     } on Object catch (e) {
       if (!mounted || widget.room != room) return;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('发送失败：$e'));
+      Toasts.of(context).show('发送失败：$e');
     } finally {
       if (mounted && widget.room == room) setState(() => _sending = false);
     }

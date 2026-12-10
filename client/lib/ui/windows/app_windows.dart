@@ -11,6 +11,8 @@ import 'package:flutter/src/widgets/_window.dart' show Window, WindowController,
 import 'package:flutter/src/widgets/_window_win32.dart' show WindowControllerWin32;
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/toast.dart';
+
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
@@ -193,7 +195,7 @@ class DetailWindowApp extends StatelessWidget {
             builder: (context, child) => VisualPrefs(
               reduceMotion: app.settings.reduceMotion,
               glass: app.settings.glass,
-              child: _Caption(child: child ?? const SizedBox.shrink()),
+              child: _Caption(child: ToastHost(main: false, child: child ?? const SizedBox.shrink())),
             ),
             home: Scaffold(backgroundColor: Colors.transparent, body: _WindowBackground(child: child)),
           ),

@@ -416,6 +416,39 @@ Windows 0.2.0 的连接、全机目录、会话移交、持久化与真实模型
 - **新功能说明**（[whats_new_sheet.dart](client/lib/ui/sheets/whats_new_sheet.dart)）：偏好里记 `lastSeenVersion`；升级后第一次进入工作区展示一次，全新安装只记版本不打扰，测试环境不弹。
 - 回归测试：`test/files_190_test.dart`（路径片段识别与补全文本、模糊排序、演示文件树、PathText / FitText、提示条分类、中文紧贴路径与框架名、多语言高亮、代码查看器查找与换行、演示模式端到端的路径补全与 Ctrl+P）；主机 `tests/test_file_search.py`。界面审计脚本 `client/test_audit/ui_audit_test.dart`（不进 CI）用真实字体在桌面、浅色、平板、手机四种尺寸截图，并列出溢出和被截断的文字及其所属组件。
 
+## 1.10：历史连接与远程访问（2026-12-10 · 远程访问需要主机 1.10.0 的「主机设置」，客户端接口不变）
+
+起因：连接页只有一个地址框，换着连本机和远程主机要反复改地址、重新找配对码；手机在外面没有现成的办法连回家里的电脑。
+
+- **历史连接**（[connect_screen.dart](client/lib/ui/connect/connect_screen.dart)、[connections.dart](client/lib/state/connections.dart)）：连接成功的主机记进 `AppSettings.connections`（最多 12 条，最近用过的在前），保存地址、用户起的名字、主机报告的电脑名与版本和上次连接时间。连接页顶部列出历史连接：已保存设备令牌的显示「已配对」，点一下直接登录；没有令牌的打开表单并把光标放在配对码上。每条右侧菜单可直接登录、重命名、编辑地址或重新配对、删除（同时清掉这条的令牌）。令牌被主机撤销（401）时提示「配对已失效」并打开这条连接的表单。旧版的 `serverUrl` / `recentHosts` 首次启动时迁移成历史连接，令牌仍按地址保存，所以照样能直接登录。
+- **地址和端口分两栏**：表单是「名称（可选）」「主机地址」「端口」「配对码」。地址可以是域名、IP 或直接粘贴的完整网址（`https://a.example.com:8443/base`），离开地址栏时端口自动挪到端口栏；端口留空时本机用 18820、远程用 443。下方实时显示将要连接的规范化地址（与令牌保存键一致）。协议按地址推断：回环地址走 http，其他一律 https。
+- **设备令牌**（[device_tokens.dart](client/lib/data/device_tokens.dart)）：Windows 凭据管理器、Android Keystore 不变；Linux / macOS 之前不保存令牌，现在写到配置目录的 `device-tokens.json`（先 `chmod 600` 再原子替换），所以三个平台都能一键登录。测试用 `DeviceTokens.debugMemory`。
+- **启动时自动连接**上次用的那台（有令牌时）；设置里「主机连接」显示这条连接的名字，「断开 · 切换主机」回到连接页。
+- **经转发服务器**（[relay.dart](client/lib/data/relay.dart)，协议见 [server/REMOTE_ACCESS.md](server/REMOTE_ACCESS.md)）：连接页新增「直接连接 / 经转发服务器」。后者填服务器地址、端口和转发密钥，「查找主机」列出 `/relay/v1/hosts`；第一次连接时弹窗显示服务器证书的 SHA-256 指纹（[sha256.dart](client/lib/core/sha256.dart)，无第三方依赖），用户核对后固定信任。选中在线主机、填配对码后连接 `https://服务器:端口/h/<主机编号>/`。经转发的 `RemoteBackend` 用不带系统根证书的 `SecurityContext` 加指纹校验，每个请求和 WebSocket 都带 `X-Relay-Key`；转发密钥按服务器保存在系统凭据里（`relaykey:<地址>`），指纹记在历史连接上。转发服务拒绝密钥（`relay_key`）时不清设备令牌，回到转发表单。外部播放器打不开经转发的媒体链接，会提示先下载。
+- 回归测试：`test/connections_test.dart`（地址解析与令牌键一致、迁移与落盘、一键登录、未配对打开表单、粘贴网址拆端口、401 重新配对、删除清令牌、窄屏和手机不溢出）；`test/relay_connect_test.dart`（SHA-256 向量、经转发的地址与保存键、查找主机→核对证书→选主机→配对、历史里的经转发连接、转发密钥错误）。`test/relay_live_test.dart`（没有联调参数时跳过）对真实的转发服务和主机跑一遍 TLS 指纹、配对、同步和事件流。
+
+## 1.11：本机缓存与流畅度（2026-12-10 · 省流量需要主机 1.11，老主机照常可用，只是没有 304 和压缩）
+
+起因：经转发服务器（客户端 → 洛杉矶 → 家里的电脑）每个请求约 570 ms；打开一个 70 条消息的圆桌要下载 657 KB（其中 58% 是聊天列表根本不显示的工具调用原始输出），没有压缩；每张过程卡片出现时各发一个请求；成员工作时，每个过程事件都让展开的卡片把全部步骤和正文重新读一遍，正文还是一条一条串行读。
+
+- **主机侧**（[http_cache.py](server/room_server/http_cache.py)）：1 KB 以上的 JSON / 文本 gzip 压缩；GET 响应带 `X-Content-Hash`，客户端带 `X-If-Content-Hash` 再问，没变回 304；全局游标不计入摘要，放在 `X-Cursor`；带 `processRef` 的消息在快照和分页里不再附带 `toolCalls`；`bootstrap` 一并返回 `host` 和 `capabilities`。实测同一个圆桌：657 KB → 62 KB，再次打开且没变时 0 字节。转发连接池 4 → 6 条，打开圆桌时的一批并发请求不再等主机临时建连接。
+- **本机缓存**（[local_cache.dart](client/lib/data/local_cache.dart)）：每台主机一个目录（Windows `%LOCALAPPDATA%\Agents\cache`，Android 应用私有目录 `files/agents/cache`，macOS `~/Library/Caches/Agents`，Linux `$XDG_CACHE_HOME/agents`），条目是主机原样返回的正文加内容摘要，先写临时文件再改名；全部主机合计超过 256 MB 时按最近使用时间淘汰。删除历史连接、「忘记此设备」或主机回 401 时整台主机的缓存删掉。「设置 › 连接」显示占用并可清除。
+- **带缓存的读取**（[remote_backend.dart](client/lib/data/remote_backend.dart)）：圆桌快照、消息分页、轮次、过程概要 / 步骤 / 正文 / 文件证据、流程图和文件预览都走 `_cachedGet`（带摘要去问，304 时用本机那份并换上新游标）；附件渲染图（内容不变）和带版本的项目文件、产物渲染图按“地址 + 版本”缓存。`RoomBackend` 新增 `cachedRoom` / `cachedMessages` / `cachedProcessPanel` / `cachedProcessSteps` / `cachedProcessDetail` / `cachedPreview`：只读本机缓存、不联网，演示模式返回 null。
+- **先显示本机这份**：打开圆桌时请求先发出去，同时读缓存并立即显示（顶部「正在同步圆桌」），主机的快照到了再换上；在那之前事件照常先攒着，换上后按游标补上。换上时没变的消息沿用原来的通知器，不整屏重建。往上翻历史、打开文件预览同样先显示缓存再核对。
+- **过程卡片**（[turn_process.dart](client/lib/state/turn_process.dart)）：回合已结束且缓存版本不低于聊天里看到的版本时，概要、步骤和已结束步骤的正文直接用缓存，不发请求（步骤条数要和概要一致、每步都已结束才算数）。进行中的回合按事件里的 `changed` 记下变化的步骤，只从最早变化的那一步往后重读；回合结束时整份重读一次核对。步骤先显示，正文随后最多 4 个并行读取。
+- **连接**：已配对时直接请求 `bootstrap`（带主机信息和能力），三趟往返变一趟；HTTP 空闲连接保留 90 秒，不用反复做跨洋 TLS 握手。
+- **滚动时装饰动画暂停**（[decor_ticker.dart](client/lib/core/decor_ticker.dart) `DecorBeat.quietFor`）：任何列表滚动时，壁纸、光环、跳动的点停一拍（滚动结束 0.4 秒后继续）。Impeller 每帧整屏重绘，壁纸每推进一拍，上面的毛玻璃都要重新模糊；手机上这会和滚动抢同一帧的 GPU 时间。
+- 性能测试：`integration_test/perf_test.dart` + `test_driver/perf_driver.dart`，profile 模式下逐个打开圆桌、匀速滚动聊天记录、再重新打开，输出每帧构建和光栅化耗时（`flutter drive --profile`，需要一台可配对的主机，见文件头注释）。回归测试：`test/local_cache_test.dart`（缓存读写、淘汰、坏条目、按主机删除；304 时用本机正文并换游标；401 删缓存；先显示缓存再换上且没变的消息不重建；已结束回合用缓存、版本落后时照常读取、进行中只重读变化的尾部）；主机 `tests/test_http_cache.py`。
+
+## 1.12：离线查看、统一提示、检查更新（2026-12-10 · 检查更新需要转发服务器 1.12；主机 1.12 会告诉本机客户端去哪里检查）
+
+- **离线查看**（[app_controller.dart](client/lib/state/app_controller.dart) `connectOffline` / `reconnectNow`，[offline_notice.dart](client/lib/ui/shell/offline_notice.dart)）：`bootstrap` 和能力声明也进本机缓存。已配对的主机连不上（超时、拒绝连接、转发服务器说主机离线，`BackendException.unreachable`）而这台设备有它的缓存时，连接页直接进入工作区；`RemoteBackend.offline` 时读取只用缓存（没缓存的内容报“还没有缓存在这台设备上”），写操作立刻报“现在连不上主机”，不等网络超时。提示层里常驻一条“连不上主机”（带「重试」），后台按 2、4、8、15、30 秒重试；连着时连续两次心跳失败（心跳超时 10 秒）也转入离线查看。重连成功走和主机要求重新同步（`HostReset`）一样的路径：刷新群列表、审批，重载当前圆桌，事件流从新游标接上；事件流自己先连上时也立刻退出离线。
+- **统一提示**（[toast.dart](client/lib/ui/widgets/toast.dart)）：所有操作反馈、连接状态、审批请求（[approval_toast.dart](client/lib/ui/shell/approval_toast.dart)）和新版本提示走同一个提示层：每个窗口一层（`MaterialApp.builder` 里，导航之上，自带 Overlay），不会被弹层、对话框挡住；顶部居中，最多三条，新的在上；进入时减速落下并放大到位，离开时淡出上移，高度收起让下面的平滑补位，「减弱动效」时只淡入淡出；同一句话重复出现只重新计时并轻弹一下；鼠标悬停暂停计时，点一下或上滑关闭。自绘提示（`custom`）用同一外观和动画，一直显示到关闭。没有提示层的页面（单独的测试页面）第一次显示时挂到最上层 Overlay（构建过程中就等这一帧画完）。原来 79 处 `ScaffoldMessenger…showSnackBar(toastBar(…))` 全部改为 `Toasts.of(context).show(…)`。
+- **缓存上限**：默认 1 GB，设置 › 连接里可选 512 MB 到 10 GB，调小时立刻按新上限清理。
+- **检查更新**（[updates.dart](client/lib/data/updates.dart)、[update_controller.dart](client/lib/state/update_controller.dart)、[update_pane.dart](client/lib/ui/sheets/update_pane.dart)）：转发服务器的 `/updates/v1/latest.json` 列出版本号、说明和每个安装包的平台、大小、SHA-256；更新服务器按“设置里手动填的 → 当前主机在 bootstrap 里告诉的 → 经转发连着的那台 → 历史连接里的转发服务器”找，证书按指纹固定。打开应用 8 秒后、连上主机时（超过 12 小时没查）和之后每 12 小时自动检查，有新版本时提示一次。下载写 `.part`，支持断点续传，下载完在后台 isolate 里分块算 SHA-256（[sha256.dart](client/lib/core/sha256.dart) 改成可分块的 `Sha256`）核对，不对就删掉。安装：安卓用 `FileProvider`（只开放缓存目录 `updates/`）交给系统安装程序，没允许“安装未知应用”时先打开那个设置页；Windows 一体包解压到当前文件夹旁边的「Agents-版本号」，一个隐藏的 PowerShell 等本进程退出后打开新版本（客户端是单实例，必须先退出）；主机 MSI 打开安装向导。
+- **闲置时不出帧**（[app.dart](client/lib/app.dart) `_IdleWatcher`，`DecorBeat.setAsleep`）：20 秒没有触摸、鼠标和键盘操作，也没有成员在工作或输出时，装饰动画（壁纸、光环、跳动的点）整体休眠，界面一帧都不画；窗口缩到托盘或切到后台时也休眠。一有操作或新动静立刻醒来。
+- 回归测试：`test/toast_test.dart`（盖在对话框之上、到时收起、去重、最多三条、点按关闭、带按钮、自绘提示、没有提示层时挂到 Overlay）；`test/local_cache_test.dart` 新增离线查看端到端；`test/update_test.dart`（版本比较、分块 SHA-256、HTTPS 固定证书下载与断点续传、校验失败删除、证书不对拒绝、按平台选安装包）；`test/adaptive_test.dart` 新增装饰动画休眠；转发服务器 `tests/test_relay.py` 新增发布与下载（公开只读、Range、HEAD、416、文件名校验、旧包清理）。
+
 ## 代码结构
 
 ```
@@ -425,7 +458,9 @@ client/
                syntax（多语言语法高亮）· fuzzy（文件名 / 路径模糊匹配，与主机一致）· file_links（文件引用识别与解析）
     data/      models（数据模型）· orchestrator_models（指挥编排模型）· events（事件）· backend（接口）
                mock_backend / mock_process / mock_members / mock_orchestrator / mock_files（演示模拟）· remote_backend（HTTPS + WSS）
-    state/     AppController（连接、选择、按圆桌记忆视图与发言方式、成员档案、工作目录、跨群审批）
+               device_tokens（按主机地址保存设备令牌：凭据管理器 / Keystore / 600 权限文件）
+               local_cache（按主机保存打开过的圆桌、历史、过程和文件预览，带内容摘要，超限按最近使用淘汰）
+    state/     AppController（连接、选择、按圆桌记忆视图与发言方式、成员档案、工作目录、跨群审批）· connections（历史连接、地址栏解析）
                RoomController（时间线、轮次、筛选、折叠、指挥运行状态）· TurnProcess（单个回合的工作过程）
     ui/        connect · shell · sidebar · chat · context · members · orchestrator · sheets · widgets
                members/agent_page · overview_tab · role_tab · model_tab · permission_tab · rules_section（统一成员单页）

@@ -418,7 +418,7 @@ class _HostOpsPaneState extends State<HostOpsPane> {
                       'errors=${_diag!.recentErrors.length}';
                   await Clipboard.setData(ClipboardData(text: text));
                   if (context.mounted) {
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制完整前后端诊断报告'));
+                    Toasts.of(context).show('已复制完整前后端诊断报告');
                   }
                 },
                 icon: const Icon(Icons.copy_rounded, size: 15),

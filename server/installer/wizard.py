@@ -58,14 +58,53 @@ def add_wizard(msi, db):
     options.text("Location", 18, 129, 354, 14, 3, "程序目录  [INSTALLFOLDER]")
     options.text("Data", 18, 146, 354, 14, 3, "工作数据  [LocalAppDataFolder]AgentsHost")
     options.text("Retention", 18, 164, 354, 16, 3, "升级和卸载时保留圆桌、附件和设备配对。")
-    apply = options.pushbutton("Apply", 241, 197, 68, 18, 3, "[ApplyCaption]", "Cancel")
-    apply.condition("Disable", "NOT (HOSTPORT >= 1 AND HOSTPORT <= 65535)")
-    apply.condition("Enable", "HOSTPORT >= 1 AND HOSTPORT <= 65535")
+    forward = options.pushbutton("Apply", 241, 197, 68, 18, 3, "下一步", "Cancel")
+    forward.condition("Disable", "NOT (HOSTPORT >= 1 AND HOSTPORT <= 65535)")
+    forward.condition("Enable", "HOSTPORT >= 1 AND HOSTPORT <= 65535")
+    forward.event("NewDialog", "RelayDlg", "HOSTPORT >= 1 AND HOSTPORT <= 65535", 1)
+    options.pushbutton("Cancel", 316, 197, 56, 18, 3, "取消", "Remove").event("EndDialog", "Exit")
+
+    # Optional: several computers share the user's own relay server (agents_relay.py on Linux).
+    relay = page("RelayDlg", "通过转发服务器远程访问（可选）", "Server", "Apply", "Cancel")
+    relay.text(
+        "Intro",
+        18,
+        46,
+        354,
+        30,
+        3,
+        "几台电脑共用一台转发服务器时填写；不填就只在这台电脑上用，以后也能在「主机设置」里填。"
+        "服务器上运行 agents_relay.py info 可以看到端口、转发密钥和证书指纹。",
+    )
+    relay.text("ServerLabel", 18, 82, 70, 13, 3, "服务器地址")
+    relay.control("Server", "Edit", 92, 78, 150, 16, 3, "RELAYSERVER", "{253}", "RelayPort", None)
+    relay.text("PortLabel", 252, 82, 28, 13, 3, "端口")
+    relay.control("RelayPort", "Edit", 282, 78, 62, 16, 3, "RELAYPORT", "{5}", "Key", None)
+    relay.text("KeyLabel", 18, 102, 70, 13, 3, "转发密钥")
+    relay.control("Key", "Edit", 92, 98, 252, 16, 3 | 0x200000, "RELAYKEY", "{200}", "RelayName", None)
+    relay.text("NameLabel", 18, 122, 70, 13, 3, "本机名称")
+    relay.control("RelayName", "Edit", 92, 118, 252, 16, 3, "RELAYNAME", "{60}", "Fingerprint", None)
+    relay.text("FpLabel", 18, 142, 70, 13, 3, "证书指纹")
+    relay.control("Fingerprint", "Edit", 92, 138, 252, 16, 3, "RELAYFP", "{100}", "Back", None)
+    relay.text(
+        "FpHint",
+        92,
+        157,
+        280,
+        26,
+        3,
+        "本机名称会显示在客户端的主机列表里。证书指纹可以不填：第一次连上时记住，之后在「主机设置」里核对。",
+    )
+    relay.pushbutton("Back", 172, 197, 62, 18, 3, "上一步", "Apply").event("NewDialog", "OptionsDlg")
+    apply = relay.pushbutton("Apply", 241, 197, 68, 18, 3, "[ApplyCaption]", "Cancel")
+    ready = "NOT RELAYSERVER OR (RELAYKEY AND RELAYPORT >= 1 AND RELAYPORT <= 65535)"
+    apply.condition("Disable", f"NOT ({ready})")
+    apply.condition("Enable", ready)
     apply.event("[AUTOSTART]", "1", "LoginChoice", 1)
     apply.event("[AUTOSTART]", "0", "NOT LoginChoice", 2)
     apply.event("[REINSTALL]", "ALL", "Installed", 3)
-    apply.event("EndDialog", "Return", "HOSTPORT >= 1 AND HOSTPORT <= 65535", 4)
-    options.pushbutton("Cancel", 316, 197, 56, 18, 3, "取消", "Remove").event("EndDialog", "Exit")
+    apply.event("EndDialog", "Return", ready, 4)
+    relay.pushbutton("Cancel", 316, 197, 56, 18, 3, "取消", "Server").event("EndDialog", "Exit")
     remove = options.pushbutton("Remove", 18, 197, 55, 18, 3, "卸载…", "Port")
     remove.condition("Hide", "NOT Installed")
     remove.event("NewDialog", "RemoveDlg", "Installed")
@@ -167,7 +206,17 @@ def add_wizard(msi, db):
         23,
         3,
         "以后从开始菜单 → AgentsHost 启动主机；连不上时打开「环境诊断」看原因。",
-    ).condition("Hide", 'REMOVE~="ALL"')
+    ).condition("Hide", 'REMOVE~="ALL" OR RELAYSERVER')
+    done.text(
+        "RelayInfo",
+        18,
+        122,
+        354,
+        30,
+        3,
+        "转发服务器 [RELAYSERVER]:[RELAYPORT]：主机启动后自动连上，客户端在主机列表里选「[RELAYNAME]」。"
+        "连接状态在开始菜单 → AgentsHost → 主机设置。",
+    ).condition("Hide", 'REMOVE~="ALL" OR NOT RELAYSERVER')
     done.checkbox(
         "Launch",
         18,

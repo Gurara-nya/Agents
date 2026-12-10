@@ -63,7 +63,7 @@ class _MinutesTabState extends State<MinutesTab> {
       setState(() => _composing = false);
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('保存纪要失败：$e'));
+        Toasts.of(context).show('保存纪要失败：$e');
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -74,9 +74,7 @@ class _MinutesTabState extends State<MinutesTab> {
     final md = app.remote == null ? widget.room.exportMinutesMarkdown(app.room?.name ?? widget.room.roomId, app.nameOf) : await app.remote!.exportMinutes(widget.room.roomId);
     await Clipboard.setData(ClipboardData(text: md));
     if (!context.mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      toastBar('已复制双轨时间对齐纪要（MINUTES.md）到剪贴板'),
-    );
+    Toasts.of(context).show('已复制双轨时间对齐纪要（MINUTES.md）到剪贴板');
   }
 
   @override
@@ -118,10 +116,10 @@ class _MinutesTabState extends State<MinutesTab> {
                       onPressed: () {
                         final r = app.remote;
                         if (r == null) return;
-                        final messenger = ScaffoldMessenger.maybeOf(context);
+                        final toasts = Toasts.of(context);
                         r.request('POST', 'rooms/${widget.room.roomId}/scribe/retry').then((_) {}, onError: (Object e) {
                           if (mounted) {
-                            messenger?.showSnackBar(toastBar('重试失败：$e'));
+                            toasts.show('重试失败：$e');
                           }
                         });
                       },

@@ -651,7 +651,7 @@ class ApprovalActions extends StatelessWidget {
           return Pressable(
             onTap: () => unawaited(AppScope.read(context).resolveApproval(a, o.id).catchError((Object e) {
               if (context.mounted) {
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('提交失败：$e'));
+                Toasts.of(context).show('提交失败：$e');
               }
             })),
             pressScale: 0.94,
@@ -727,12 +727,12 @@ class _StopTurnButtonState extends State<StopTurnButton> {
     if (_stopping) return;
     setState(() => _stopping = true);
     final app = AppScope.read(context);
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final toasts = Toasts.of(context);
     try {
       await app.cancelTurn(widget.memberId, roomId: widget.roomId, turnKey: widget.turnKey);
-      messenger?.showSnackBar(toastBar('已让 ${app.nameOf(widget.memberId)} 停止这一轮回复'));
+      toasts.show('已让 ${app.nameOf(widget.memberId)} 停止这一轮回复');
     } on Object catch (e) {
-      messenger?.showSnackBar(toastBar('停止失败：$e'));
+      toasts.show('停止失败：$e');
     } finally {
       if (mounted) setState(() => _stopping = false);
     }

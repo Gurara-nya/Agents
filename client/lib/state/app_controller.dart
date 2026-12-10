@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -15,6 +16,7 @@ import '../ui/windows/app_windows.dart';
 import 'autocomplete_controller.dart';
 import 'room_controller.dart';
 import 'settings.dart';
+import 'update_controller.dart';
 
 enum ConnectionPhase { disconnected, connecting, preparing, connected }
 
@@ -45,6 +47,9 @@ class AppController extends ChangeNotifier {
     settings.addListener(notifyListeners);
   }
 
+  /// 检查更新与安装（版本清单和安装包在转发服务器上）。
+  late final updates = UpdateController(settings: settings, backend: () => _backend);
+
   /// F8：房间控制器 LRU 缓存上限（当前活跃房间 + 最近 2 个房间）。
   static const int maxCachedRooms = 3;
 
@@ -71,6 +76,13 @@ class AppController extends ChangeNotifier {
   String? roomId;
 
   final latency = ValueNotifier<int?>(null);
+
+  /// 离线查看：连不上主机，界面显示本机缓存；后台按 2–30 秒的间隔重试，连上后自动刷新。
+  final offline = ValueNotifier<bool>(false);
+  Timer? _reconnectTimer;
+  int _reconnectAttempt = 0;
+  bool _reconnecting = false;
+  int _pingFailures = 0;
   final mood = ValueNotifier<AmbientMood>(AmbientMood.calm);
   final pendingApprovals = ValueNotifier<List<ApprovalRequest>>(const []);
   final pendingQuestions = ValueNotifier<List<QuestionRequest>>(const []);
@@ -643,7 +655,13 @@ class AppController extends ChangeNotifier {
       _sub = backend.events.listen(_onEvent, onError: (Object err) => DiagLog.record('ws.events', err));
       if (backend is RemoteBackend) {
         backend.useLiveMessageEvents = caps.messageEventsLive;
-        settings.rememberHost(backend.base.toString());
+        settings.rememberConnection(
+          url: backend.base.toString(),
+          name: backend.label,
+          hostName: info.name,
+          hostVersion: info.version,
+          relayFingerprint: backend.relayPin,
+        );
         _hostApprovals.clear();
         for (final a in backend.initialApprovals) {
           _hostApprovals[a.id] = a;
@@ -672,6 +690,13 @@ class AppController extends ChangeNotifier {
       phase = ConnectionPhase.connected;
       _startPing();
       _recomputeMood();
+      // 连上主机后才知道去哪里检查更新（主机连着的转发服务器）：到时间了就查一次。
+      final checked = updates.lastCheck;
+      if (backend is RemoteBackend &&
+          settings.autoCheckUpdates &&
+          (checked == null || DateTime.now().difference(checked) > UpdateController.checkEvery)) {
+        unawaited(updates.check(quiet: true));
+      }
       DiagLog.info('connect', 'connected to ${info.name} (${info.version}), features=${caps.features.length}');
       notifyListeners();
     } on Object catch (e) {
@@ -687,6 +712,142 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       unawaited(backend.close());
       rethrow;
+    }
+  }
+
+  /// 连不上主机时用本机缓存进入工作区（离线查看）；这台主机没有缓存时返回 false。
+  /// 之后在后台不断重试，连上后自动刷新群列表和当前圆桌。
+  Future<bool> connectOffline(RemoteBackend backend) async {
+    final cleanup = _backend == null && _openingBackend == null ? null : disconnect();
+    final attempt = ++_connectAttempt;
+    if (cleanup != null) await cleanup;
+    if (_disposed || attempt != _connectAttempt) {
+      await backend.close();
+      return false;
+    }
+    final HostInfo? info;
+    final HostCapabilities caps;
+    final List<Member> ms;
+    final List<Project> ps;
+    try {
+      info = await backend.connectOffline();
+      if (info == null) {
+        await backend.close();
+        return false;
+      }
+      caps = await backend.capabilities();
+      ms = await backend.listMembers();
+      ps = await backend.listProjects();
+    } on Object catch (e) {
+      DiagLog.record('connect.offline', e);
+      await backend.close();
+      return false;
+    }
+    if (_disposed || attempt != _connectAttempt) {
+      await backend.close();
+      return false;
+    }
+    _connSeq++;
+    _backend = backend;
+    host = info;
+    capabilities = caps;
+    for (final n in _members.values) {
+      n.dispose();
+    }
+    _members.clear();
+    for (final m in ms) {
+      registerMemberLook(m.id, name: m.name, color: m.color, builtin: m.builtin);
+      _members[m.id] = ValueNotifier(m);
+    }
+    _rooms.clear();
+    _roomLayouts.clear();
+    _roomSendModes.clear();
+    for (final p in ps) {
+      for (final r in p.rooms) {
+        _rooms[r.id] = r;
+      }
+    }
+    projects = ps;
+    _sub = backend.events.listen(_onEvent, onError: (Object err) => DiagLog.record('ws.events', err));
+    backend.useLiveMessageEvents = caps.messageEventsLive;
+    _hostApprovals.clear();
+    for (final a in backend.initialApprovals) {
+      _hostApprovals[a.id] = a;
+    }
+    _syncAttention();
+    projectId = ps.firstOrNull?.id;
+    phase = ConnectionPhase.connected;
+    _enterOffline();
+    final first = project?.rooms.firstOrNull;
+    if (first != null) unawaited(selectRoom(first.id));
+    _recomputeMood();
+    DiagLog.info('connect', 'offline view of ${info.name} from the local cache');
+    notifyListeners();
+    return true;
+  }
+
+  void _enterOffline() {
+    final b = _backend;
+    if (b is RemoteBackend) b.offline = true;
+    latency.value = null;
+    offline.value = true;
+    _reconnectAttempt = 0;
+    _scheduleReconnect();
+  }
+
+  void _scheduleReconnect() {
+    _reconnectTimer?.cancel();
+    const delays = [2, 4, 8, 15, 30];
+    final seconds = delays[math.min(_reconnectAttempt, delays.length - 1)];
+    _reconnectTimer = Timer(Duration(seconds: seconds), () => unawaited(reconnectNow()));
+  }
+
+  /// 离线时立刻试一次连上主机（离线提示上的「重试」也调它）。连上返回 true。
+  Future<bool> reconnectNow() async {
+    final b = _backend;
+    if (b is! RemoteBackend || !offline.value || _reconnecting) return false;
+    _reconnecting = true;
+    _reconnectTimer?.cancel();
+    try {
+      final boot = await b.goOnline();
+      if (_disposed || !identical(_backend, b)) return false;
+      _reconnectAttempt = 0;
+      _pingFailures = 0;
+      offline.value = false;
+      for (final m in (boot['members'] as List? ?? const [])) {
+        if (m is! Map) continue;
+        final member = Member.fromJson(m.cast<String, Object?>());
+        registerMemberLook(member.id, name: member.name, color: member.color, builtin: member.builtin);
+        final known = _members[member.id];
+        if (known != null) {
+          known.value = member;
+        } else {
+          _members[member.id] = ValueNotifier(member);
+        }
+      }
+      // 和主机要求重新同步时一样：刷新群列表、审批，重载当前圆桌。
+      _onEvent(HostReset(boot));
+      autocomplete.attach(b);
+      if (capabilities.attention) unawaited(refreshAttention());
+      if (capabilities.hostHealth) unawaited(refreshHostHealth());
+      _startPing();
+      DiagLog.info('connect', 'back online');
+      notifyListeners();
+      return true;
+    } on Object catch (e) {
+      DiagLog.record('reconnect', e);
+      if (_disposed || !identical(_backend, b)) return false;
+      if (e is BackendException && e.status == 401) {
+        // 主机不再认这台设备：回到连接页重新配对。
+        trySavedDeviceAtStartup = false;
+        unawaited(disconnect());
+        return false;
+      }
+      _reconnectAttempt++;
+      _scheduleReconnect();
+      return false;
+    } finally {
+      _reconnecting = false;
     }
   }
 
@@ -709,6 +870,10 @@ class AppController extends ChangeNotifier {
     AppWindows.instance.closeForConnection(connectionKey);
     _pingTimer?.cancel();
     _pingTimer = null;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _pingFailures = 0;
+    offline.value = false;
     final sub = _sub;
     _sub = null;
     final b = _backend ?? _openingBackend;
@@ -1027,6 +1192,8 @@ class AppController extends ChangeNotifier {
   }
 
   void _onEvent(BackendEvent e) {
+    // 离线查看时事件流自己连上了：主机回来了，马上刷新并退出离线。
+    if (offline.value) unawaited(reconnectNow());
     if (e is ApprovalRequested && remote != null) {
       _hostApprovals[e.approval.id] = e.approval;
       _syncAttention();
@@ -1224,14 +1391,23 @@ class AppController extends ChangeNotifier {
     Future<void> tick() async {
       final b = _backend;
       if (b == null || phase != ConnectionPhase.connected) return;
+      if (offline.value) return;
       try {
         final ms = await b.ping();
         if (_disposed || !identical(_backend, b)) return;
+        _pingFailures = 0;
         latency.value = ms;
       } on Object catch (e) {
         if (_disposed || !identical(_backend, b)) return;
         DiagLog.record('host.ping', e);
         latency.value = null;
+        // 连续两次心跳都连不上：改为离线查看（显示本机缓存），后台继续重试。
+        if (e is BackendException && e.unreachable && b is RemoteBackend && ++_pingFailures >= 2) {
+          _pingTimer?.cancel();
+          _pingTimer = null;
+          _enterOffline();
+          notifyListeners();
+        }
       }
     }
 
@@ -1245,6 +1421,7 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     AppWindows.instance.closeForConnection(connectionKey);
     _pingTimer?.cancel();
+    _reconnectTimer?.cancel();
     _flushPendingCleanup();
     for (final c in _controllers.values) {
       c.removeListener(_syncAttention);
@@ -1257,6 +1434,8 @@ class AppController extends ChangeNotifier {
     }
     _members.clear();
     latency.dispose();
+    offline.dispose();
+    updates.dispose();
     mood.dispose();
     scribe.dispose();
     roomsTick.dispose();

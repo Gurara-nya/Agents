@@ -6,6 +6,8 @@
     <!-- 应用在后台时保持与主机的连接（前台服务，常驻通知）。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <!-- 「检查更新」下载新版 APK 后交给系统安装程序（第一次会请用户允许安装来自本应用的应用）。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 
     <!-- allowBackup=false：配对令牌与设置不随系统备份带到别的设备。
          networkSecurityConfig：明文 HTTP 只允许本机回环地址（USB 转发主机端口时用），其余必须 HTTPS。
@@ -62,6 +64,16 @@
         <receiver
             android:name=".NotificationActionReceiver"
             android:exported="false" />
+        <!-- 把下载好的新版 APK 交给系统安装程序（只开放缓存目录里的 updates/）。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

@@ -216,7 +216,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
       await AppScope.read(context).resolveApproval(widget.approval, o.id, prefix: customPrefix);
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('提交失败：$e'));
+        Toasts.of(context).show('提交失败：$e');
       }
     } finally {
       if (mounted) setState(() => _busy = null);
@@ -419,7 +419,7 @@ class _BatchApprovalBarState extends State<BatchApprovalBar> {
                       onPressed: _busy
                           ? null
                           : () async {
-                              final messenger = ScaffoldMessenger.maybeOf(context);
+                              final toasts = Toasts.of(context);
                               setState(() => _busy = true);
                               var failed = 0;
                               try {
@@ -433,9 +433,7 @@ class _BatchApprovalBarState extends State<BatchApprovalBar> {
                                   }
                                 }
                                 if (failed > 0 && mounted) {
-                                  messenger?.showSnackBar(
-                                    toastBar('批量放行完成，其中 $failed 项失败或已过期'),
-                                  );
+                                  toasts.show('批量放行完成，其中 $failed 项失败或已过期');
                                 }
                               } finally {
                                 if (mounted) setState(() => _busy = false);

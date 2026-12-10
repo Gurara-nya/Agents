@@ -686,7 +686,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       if (!mounted) return;
       _syncDraftFromBase(profile: _baseProfile, settings: _baseSettings);
       setState(() => _saving = false);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('成员配置已保存'));
+      Toasts.of(context).show('成员配置已保存');
     } on BackendException catch (e) {
       if (!mounted) return;
       if (e.code == 'alias_conflict') {
@@ -877,9 +877,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
       final refreshed = await a.pastSessions(id, rid);
       if (mounted) {
         setState(() => _past = refreshed);
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          toastBar('已恢复会话 ${shortId(session.sessionId, keep: 16)}'),
-        );
+        Toasts.of(context).show('已恢复会话 ${shortId(session.sessionId, keep: 16)}');
       }
     } on Object catch (e) {
       if (mounted) setState(() => _error = describeMemberError(e));
@@ -898,7 +896,7 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
     try {
       final receipt = await a.steerMember(rid, m.id, turnKey: m.turnKey ?? 'active', text: text);
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('${m.name}：${receipt.label}'));
+        Toasts.of(context).show('${m.name}：${receipt.label}');
       }
     } on Object catch (e) {
       if (mounted) setState(() => _error = describeMemberError(e));
@@ -933,9 +931,9 @@ class _AgentPageBodyState extends State<_AgentPageBody> {
     try {
       await a.removeMember(id, room.id);
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
+      final toasts = Toasts.of(context);
       Navigator.of(context).maybePop();
-      messenger?.showSnackBar(toastBar('${m.name} 已移出「${room.name}」'));
+      toasts.show('${m.name} 已移出「${room.name}」');
     } on Object catch (e) {
       if (mounted) {
         setState(() {

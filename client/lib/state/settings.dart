@@ -5,7 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/autocomplete_models.dart';
+import 'connections.dart';
 import 'prefs_store.dart';
+
+export 'connections.dart' show SavedConnection;
 
 /// 聊天区域的显示方式：对话时间线 / 流程视图 / 指挥台（0.9 核心全画布工作台）。
 enum ChatLayout { timeline, flow, orchestrator }
@@ -51,6 +54,18 @@ class AppSettings extends ChangeNotifier {
   /// 不在应用里时（安卓在后台、电脑窗口没有焦点或缩到托盘），成员请求审批、向你提问、忙完了，发系统通知。
   bool systemNotifications = true;
 
+  /// 本机缓存上限（MB）：打开过的圆桌、历史、回合过程和文件预览，超过时先删最久没用过的。
+  int cacheLimitMB = defaultCacheLimitMB;
+  static const defaultCacheLimitMB = 1024;
+  static const cacheLimitChoicesMB = [512, 1024, 2048, 5120, 10240];
+
+  /// 启动后（以及每隔半天）自动检查有没有新版本。
+  bool autoCheckUpdates = true;
+
+  /// 手动指定的更新服务器（`地址:端口`）和它的证书指纹；留空时用历史连接里的转发服务器或主机告诉的地址。
+  String updateServer = '';
+  String updateFingerprint = '';
+
   /// 安卓：应用在后台时保持与主机的连接（会有一条常驻通知），才能及时收到提醒。
   bool keepAliveInBackground = true;
 
@@ -72,9 +87,15 @@ class AppSettings extends ChangeNotifier {
   /// 偏好会落盘（测试环境不落盘，也不弹“新功能”）。
   bool get persistent => _store.enabled;
 
+  /// 上次连接（或命令行 `--host` 预填）的主机地址。
   String serverUrl = 'http://127.0.0.1:18820/';
   List<String> recentHosts = const [];
+
+  /// 历史连接，最近用过的在前。设备令牌不在这里，按地址保存在系统凭据里。
+  List<SavedConnection> connections = const [];
   String deviceName;
+
+  static const maxConnections = 12;
 
   void _loadFromStore() {
     final data = _store.readSync();
@@ -90,6 +111,10 @@ class AppSettings extends ChangeNotifier {
       chatLayout = ChatLayout.values.asNameMap()[cl] ?? chatLayout;
     }
     if (data['reduceMotion'] is bool) reduceMotion = data['reduceMotion'] as bool;
+    if (data['cacheLimitMB'] case final int mb when cacheLimitChoicesMB.contains(mb)) cacheLimitMB = mb;
+    if (data['autoCheckUpdates'] is bool) autoCheckUpdates = data['autoCheckUpdates'] as bool;
+    if (data['updateServer'] is String) updateServer = data['updateServer'] as String;
+    if (data['updateFingerprint'] is String) updateFingerprint = data['updateFingerprint'] as String;
     if (data['glass'] is bool) glass = data['glass'] as bool;
     if (data['adaptiveGlassOnStream'] is bool) {
       adaptiveGlassOnStream = data['adaptiveGlassOnStream'] as bool;
@@ -134,6 +159,20 @@ class AppSettings extends ChangeNotifier {
     if (data['deviceName'] is String && (data['deviceName'] as String).trim().isNotEmpty) {
       deviceName = data['deviceName'] as String;
     }
+    if (data['connections'] is List) {
+      final seen = <String>{};
+      connections = [
+        for (final raw in data['connections'] as List)
+          if (SavedConnection.fromJson(raw) case final c? when seen.add(c.url)) c,
+      ].take(maxConnections).toList();
+    } else {
+      // 1.10 之前只记了地址：迁移成历史连接（名字留空，令牌仍按地址保存，所以照样能直接连）。
+      final urls = <String>{
+        ...recentHosts,
+        if (data['serverUrl'] is String && serverUrl.trim().isNotEmpty) serverUrl.trim(),
+      };
+      connections = [for (final u in urls) SavedConnection(url: u)].take(maxConnections).toList();
+    }
   }
 
   Map<String, Object?> toJson() => {
@@ -141,6 +180,10 @@ class AppSettings extends ChangeNotifier {
         'themeMode': themeMode.name,
         'chatLayout': chatLayout.name,
         'reduceMotion': reduceMotion,
+        'cacheLimitMB': cacheLimitMB,
+        'autoCheckUpdates': autoCheckUpdates,
+        'updateServer': updateServer,
+        'updateFingerprint': updateFingerprint,
         'glass': glass,
         'adaptiveGlassOnStream': adaptiveGlassOnStream,
         'autocompleteAnimations': autocompleteAnimations,
@@ -161,6 +204,7 @@ class AppSettings extends ChangeNotifier {
         },
         'serverUrl': serverUrl,
         'recentHosts': recentHosts,
+        'connections': [for (final c in connections) c.toJson()],
         'deviceName': deviceName,
         'lastSeenVersion': ?lastSeenVersion,
       };
@@ -180,12 +224,55 @@ class AppSettings extends ChangeNotifier {
     await _store.write(toJson());
   }
 
-  void rememberHost(String url) {
+  void rememberHost(String url) => rememberConnection(url: url);
+
+  /// 连接成功后记下这台主机，并把它移到历史连接的最前面。
+  /// [name] 为 null 时保留原来的名字；主机信息为空时保留上次的。
+  void rememberConnection({
+    required String url,
+    String? name,
+    String hostName = '',
+    String hostVersion = '',
+    String? relayFingerprint,
+  }) {
     final norm = url.trim();
     if (norm.isEmpty) return;
-    final next = [norm, for (final h in recentHosts) if (h != norm) h].take(8).toList();
-    recentHosts = next;
+    final old = connectionFor(norm);
+    final entry = SavedConnection(
+      url: norm,
+      name: (name ?? old?.name ?? '').trim(),
+      hostName: hostName.isNotEmpty ? hostName : old?.hostName ?? '',
+      hostVersion: hostVersion.isNotEmpty ? hostVersion : old?.hostVersion ?? '',
+      lastUsed: DateTime.now(),
+      relayFingerprint: relayFingerprint ?? old?.relayFingerprint ?? '',
+    );
+    connections = [entry, for (final c in connections) if (c.url != norm) c].take(maxConnections).toList();
+    recentHosts = [norm, for (final h in recentHosts) if (h != norm) h].take(8).toList();
     serverUrl = norm;
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  SavedConnection? connectionFor(String url) {
+    final norm = url.trim();
+    for (final c in connections) {
+      if (c.url == norm) return c;
+    }
+    return null;
+  }
+
+  void renameConnection(String url, String name) {
+    connections = [for (final c in connections) c.url == url.trim() ? c.copyWith(name: name.trim()) : c];
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  /// 从历史连接里删掉（设备令牌由调用方另行清除）。
+  void forgetConnection(String url) {
+    final norm = url.trim();
+    connections = [for (final c in connections) if (c.url != norm) c];
+    recentHosts = [for (final h in recentHosts) if (h != norm) h];
+    if (serverUrl == norm) serverUrl = connections.firstOrNull?.url ?? 'http://127.0.0.1:18820/';
     _scheduleSave();
     notifyListeners();
   }

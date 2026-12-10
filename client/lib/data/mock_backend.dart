@@ -22,6 +22,29 @@ part 'mock_orchestrator.dart';
 /// 本地模拟的群服务：完整演示共享 Git 多专题圆桌、会议桌跟踪面板、
 /// 双轨时间对齐纪要（参会 AI 交接简报 || 轻量书记员客观纪要）、圆桌互评、接力与审批。
 class MockBackend implements RoomBackend {
+  // 演示模式的数据都在内存里，没有本机缓存。
+  @override
+  Future<RoomSnapshot?> cachedRoom(String roomId, {bool bounded = false}) async => null;
+  @override
+  Future<MessagesPage?> cachedMessages(String roomId, {String? before, int limit = 80}) async => null;
+  @override
+  Future<ProcessPanel?> cachedProcessPanel(String roomId, String turnKey) async => null;
+  @override
+  Future<ProcessStepPage?> cachedProcessSteps(String roomId, String turnKey, {int offset = 0, int limit = 200, String? fileFormat}) async =>
+      null;
+  @override
+  Future<ProcessDetail?> cachedProcessDetail(
+    String roomId,
+    String turnKey,
+    String stepId, {
+    int offset = 0,
+    int limit = 4096,
+    int? generation,
+  }) async =>
+      null;
+  @override
+  Future<FilePreviewData?> cachedPreview(FilePreviewRequest request) async => null;
+
   MockBackend() {
     final seed = Seed();
     for (final m in seed.members()) {

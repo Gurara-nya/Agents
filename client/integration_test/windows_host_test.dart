@@ -30,9 +30,9 @@ void main() {
 
     debugPrint('UI: connection form');
     await tester.pumpWidget(const AgentsApp(host: url));
-    await until(() => find.byType(TextField).evaluate().length >= 2);
-    await tester.enterText(find.byType(TextField).at(1), code);
-    await tester.tap(find.text('连接').first);
+    await until(() => find.byKey(const ValueKey('connect.code')).evaluate().isNotEmpty);
+    await tester.enterText(find.byKey(const ValueKey('connect.code')), code);
+    await tester.tap(find.byKey(const ValueKey('connect.submit')));
     debugPrint('UI: pairing');
     await until(() => find.byType(WorkspaceShell).evaluate().isNotEmpty);
     final app = AppScope.read(tester.element(find.byType(WorkspaceShell)));

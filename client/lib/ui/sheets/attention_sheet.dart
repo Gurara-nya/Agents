@@ -154,7 +154,7 @@ class _AttentionBodyState extends State<_AttentionBody> {
   void _runInboxAction(Future<Object?> Function() action) {
     unawaited(action().catchError((Object e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('操作失败：$e'));
+        Toasts.of(context).show('操作失败：$e');
       }
       return null;
     }));
@@ -455,7 +455,7 @@ class _MemoryProposalInboxCardState extends State<_MemoryProposalInboxCard> {
       await app.resolveMemoryProposal(widget.proposal.roomId, widget.proposal.id, decision: decision);
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('处理记忆提案失败：$e'));
+        Toasts.of(context).show('处理记忆提案失败：$e');
       }
     } finally {
       if (mounted) setState(() => _busy = false);

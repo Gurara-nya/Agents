@@ -1049,12 +1049,10 @@ class _ViewMenu extends StatelessWidget {
                   final results = await app.warmRoom(room.roomId);
                   if (!context.mounted) return;
                   final ready = results.where((x) => x.state == 'ready').length;
-                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                    toastBar('已提前启动 $ready/${results.length} 位成员，第一次回复会更快'),
-                  );
+                  Toasts.of(context).show('已提前启动 $ready/${results.length} 位成员，第一次回复会更快');
                 } on Object catch (e) {
                   if (context.mounted) {
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('提前启动失败：$e'));
+                    Toasts.of(context).show('提前启动失败：$e');
                   }
                 }
               },

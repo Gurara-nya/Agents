@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>AgentsHost 主机设置</title>
+<link rel="icon" href="/host-settings/logo.png">
+<link rel="stylesheet" href="/host-settings/app.css">
+<script src="/host-settings/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <img src="/host-settings/logo.png" alt="" class="logo" width="44" height="44">
+  <div>
+    <h1>AgentsHost 主机设置</h1>
+    <p class="sub" id="hostLine">正在读取主机信息…</p>
+  </div>
+</header>
+
+<main>
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <section class="card">
+    <h2>本机</h2>
+    <dl class="rows">
+      <dt>连接地址</dt>
+      <dd><code id="localUrl">-</code><button type="button" class="link" data-copy="localUrl">复制</button></dd>
+      <dt>数据目录</dt>
+      <dd><code id="dataDir">-</code></dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>配对新设备</h2>
+    <p class="hint">在客户端里填写下面的地址，再填 6 位配对码。配对码 5 分钟内有效，只能用一次；配对过的设备以后直接连接。</p>
+    <ul class="addresses" id="addresses"></ul>
+    <div class="pair">
+      <button type="button" id="pairBtn" class="primary">获取配对码</button>
+      <div id="pairBox" class="pair-box" hidden>
+        <div class="code" id="pairCode" aria-live="polite">------</div>
+        <div class="hint" id="pairExpire"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="relayCard">
+    <div class="card-head">
+      <h2>远程访问 · 经转发服务器</h2>
+      <span class="pill" id="statusPill" data-state="off">未开启</span>
+    </div>
+    <p class="hint">几台电脑可以共用一台转发服务器（你的 Linux 服务器上运行 agents_relay.py）。开启后这台主机会一直连着它；手机和其他电脑在客户端里选「经转发服务器」，填同样的地址、端口和密钥，再从主机列表里选这台电脑。主机仍然只监听本机。</p>
+    <p class="status" id="statusText" aria-live="polite"></p>
+
+    <form id="relayForm" autocomplete="off" novalidate>
+      <label class="switch">
+        <input type="checkbox" id="enabled">
+        <span class="track" aria-hidden="true"></span>
+        <span>开启转发</span>
+      </label>
+      <div class="grid">
+        <label>转发服务器地址<input id="server" placeholder="服务器公网 IP，例如 203.0.113.8" spellcheck="false"></label>
+        <label>端口<input id="port" type="number" min="1" max="65535" placeholder="18900"></label>
+        <label class="wide">转发密钥
+          <span class="with-button"><input id="key" type="password" placeholder="服务器上 agents_relay.py info 显示的转发密钥" spellcheck="false"><button type="button" class="link" id="toggleKey">显示</button></span>
+        </label>
+        <label class="wide">本机名称（客户端的主机列表里显示）<input id="name" maxlength="60" placeholder=""></label>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary" id="saveBtn">保存</button>
+        <button type="button" id="checkBtn">测试</button>
+        <span class="result" id="formResult" aria-live="polite"></span>
+      </div>
+    </form>
+
+    <dl class="rows relay-facts">
+      <dt>证书指纹</dt>
+      <dd><code id="fingerprint">-</code><button type="button" class="link" id="forgetFp">重新核对证书</button></dd>
+      <dt>主机编号</dt>
+      <dd><code id="hostId">-</code></dd>
+    </dl>
+    <p class="hint" id="fpHint">第一次连上时会记住服务器的证书指纹，以后只认这一个。请和服务器上 <code>agents_relay.py info</code> 显示的「证书指纹」核对。</p>
+
+    <div class="steps">
+      <h3><span class="num">?</span>服务器还没部署转发服务？</h3>
+      <p class="hint">把「部署提示词」发给服务器上的 AI 助手（例如 Claude Code），它会装好转发服务并告诉你端口、转发密钥和证书指纹；也可以下载 agents_relay.py，自己在服务器上运行 <code>sudo python3 agents_relay.py install --port 18900 --open-firewall</code>。</p>
+      <div class="actions">
+        <button type="button" class="primary" id="copyPrompt">复制部署提示词</button>
+        <button type="button" id="downloadScript">下载 agents_relay.py</button>
+        <span class="hint" id="scriptHash"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>已配对的设备</h2>
+    <p class="hint">丢失或不再使用的设备在这里移除，它要重新输入配对码才能再连接。</p>
+    <ul id="devices" class="devices"></ul>
+  </section>
+</main>
+
+<footer>本页只在运行主机的这台电脑上打开。关闭页面不影响主机运行。</footer>
+</body>
+</html>

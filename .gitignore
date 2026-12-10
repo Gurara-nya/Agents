@@ -31,4 +31,6 @@ desktop.ini
 *.log
 *.pem
 *.key
+# Test-only self-signed certificate for the relay tests (not a secret).
+!server/tests/fixtures/relay_test.key
 .claude/settings.local.json

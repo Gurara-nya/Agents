@@ -12,20 +12,36 @@ import '../core/platform.dart';
 
 import 'autocomplete_models.dart';
 import 'backend.dart';
+import 'device_tokens.dart';
 import 'events.dart';
+import 'local_cache.dart';
 import 'models.dart';
+import 'relay.dart';
+import 'updates.dart';
 
 const _backgroundJsonBytes = 64 * 1024;
 
 Json _asJson(Json value) => value;
 
-T _parsePayload<T>(Uint8List bytes, T Function(Json) parse) {
+T _parsePayload<T>(Uint8List bytes, T Function(Json) parse, [int? cursor]) {
   final decoded = const Utf8Decoder().fuse(const JsonDecoder()).convert(bytes);
+  if (cursor != null && decoded is Map && decoded.containsKey('cursor')) decoded['cursor'] = cursor;
   return parse(decoded is Map ? decoded.cast<String, Object?>() : {'data': decoded});
 }
 
-Future<T> _parseLargePayload<T>(Uint8List bytes, T Function(Json) parse) =>
-    Isolate.run(() => _parsePayload(bytes, parse), debugName: 'Agents HTTP JSON');
+/// 大的正文放到后台 isolate 里解析，界面线程不卡。
+Future<T> _parseBytes<T>(Uint8List bytes, T Function(Json) parse, [int? cursor]) async => bytes.length >= _backgroundJsonBytes
+    ? await Isolate.run(() => _parsePayload(bytes, parse, cursor), debugName: 'Agents HTTP JSON')
+    : _parsePayload(bytes, parse, cursor);
+
+/// 主机给 GET 正文的内容摘要；带着它再问，没变时主机回 304、不重传正文（主机 1.11 起）。
+const _contentHashHeader = 'x-content-hash';
+const _ifContentHashHeader = 'X-If-Content-Hash';
+
+/// 全局事件游标不计入摘要，单独放在这个头里。
+const _cursorHeader = 'x-cursor';
+
+typedef _Reply = ({int status, Uint8List bytes, HttpHeaders headers});
 
 typedef _SocketFrame = ({int? seq, bool resync, BackendEvent? event, String? error});
 
@@ -54,12 +70,27 @@ FutureOr<_SocketFrame?> _readFrame(dynamic data) {
 ///
 /// 端点与载荷见 docs/API.md。本机与经中转的客户端使用相同的会话层。
 class RemoteBackend implements RoomBackend {
-  RemoteBackend({required String baseUrl, this.pairingCode, required this.deviceName, this.token})
-      : base = _normalize(baseUrl);
+  RemoteBackend({
+    required String baseUrl,
+    this.pairingCode,
+    required this.deviceName,
+    this.token,
+    this.label,
+    this.relayKey,
+    this.relayPin,
+  }) : base = _normalize(baseUrl);
 
   final Uri base;
   final String? pairingCode;
   final String deviceName;
+
+  /// 这条连接在历史连接里的名字；null 表示沿用已有的名字。
+  final String? label;
+
+  /// 经转发服务器连接时：转发密钥和服务器证书指纹（只认这张证书）。
+  final String? relayKey;
+  final String? relayPin;
+  bool get viaRelay => relayKey != null;
 
   /// Windows Credential Manager 按主机保存的设备配对凭据。
   String? token;
@@ -69,7 +100,18 @@ class RemoteBackend implements RoomBackend {
   bool _partialHandoff = false;
   bool _snapshotTimeline = false;
 
-  final HttpClient _http = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  late final HttpClient _http =
+      (relayPin != null ? pinnedHttpClient(relayPin!) : (HttpClient()..connectionTimeout = const Duration(seconds: 8)))
+        // 经转发或在外网时，重新握手要多走好几趟太平洋：空闲连接多留一会儿。
+        ..idleTimeout = const Duration(seconds: 90);
+
+  /// 打开过的圆桌、过程和文件预览的本机缓存（按主机分开）。
+  late final LocalCache? _cache = LocalCache.forHost(_identity);
+
+  void _authorize(HttpClientRequest req) {
+    if (token != null) req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    if (relayKey != null) req.headers.set(relayKeyHeader, relayKey!);
+  }
   final _events = StreamController<BackendEvent>.broadcast();
   WebSocket? _ws;
   int _cursor = 0;
@@ -81,16 +123,58 @@ class RemoteBackend implements RoomBackend {
   List<ApprovalRequest> initialApprovals=const [];
   static const platform = MethodChannel('agents/window');
   String get _identity => base.toString();
-  static Future<bool> hasSavedDevice(String baseUrl) async {
-    if (!hasNativeBridge) return false;
-    final host=_normalize(baseUrl).toString();
-    return (await platform.invokeMethod<String>('loadDeviceToken',{'host':host}))?.isNotEmpty == true;
+  static Future<bool> hasSavedDevice(String baseUrl) => DeviceTokens.has(_normalize(baseUrl).toString());
+
+  /// 规范化主机地址（与设备令牌、历史连接使用同一个键）；格式不对时抛出 [BackendException]。
+  static Uri normalize(String baseUrl) => _normalize(baseUrl);
+  void startEvents() {
+    if (_ws == null && !(_retry?.isActive ?? false)) unawaited(_openStream());
   }
-  void startEvents() => unawaited(_openStream());
   Future<Json> request(String method, String path, [Object? body]) => _send(method, 'api/v1/$path', body);
   Future<String> exportMinutes(String room) async => (await request('GET','rooms/$room/minutes/export'))['text'] as String;
-  Future<Json> bootstrap() => request('GET','bootstrap');
+  Future<Json> bootstrap() => _cachedGet('api/v1/bootstrap', _asJson);
+
+  /// 离线查看：连不上主机，读写都只用本机缓存（写操作直接报“现在连不上主机”，不等网络超时）。
+  bool offline = false;
+
+  /// 用本机缓存的群列表进入离线查看；没有缓存时返回 null。
+  Future<HostInfo?> connectOffline() async {
+    final boot = await _peek('api/v1/bootstrap', _asJson);
+    if (boot == null || boot['cursor'] is! num) return null;
+    offline = true;
+    _adoptBootstrap(boot);
+    _bootCapabilities ??= await _peek('api/v1/capabilities', HostCapabilities.fromJson);
+    final hostJson = boot['host'];
+    return hostJson is Map ? HostInfo.fromJson(hostJson.cast<String, Object?>()) : HostInfo(name: label ?? base.host, version: '');
+  }
+
+  /// 离线查看时试着重新连上主机；成功时返回最新的群列表（调用方据此刷新界面），连不上时抛出。
+  Future<Json> goOnline() async {
+    if (token == null) {
+      try {
+        token = await DeviceTokens.load(_identity);
+      } on Object catch (e) {
+        DiagLog.record('device.tokens.load', e);
+      }
+    }
+    if (token == null) throw const BackendException('这台设备还没有和主机配对', status: 401);
+    final wasOffline = offline;
+    offline = false;
+    try {
+      final reply = await _exchange('GET', 'api/v1/bootstrap', null, null, timeout: const Duration(seconds: 15));
+      final boot = await _store('api/v1/bootstrap', reply, _asJson);
+      _adoptBootstrap(boot);
+      startEvents();
+      return boot;
+    } on Object {
+      offline = wasOffline;
+      rethrow;
+    }
+  }
   Future<Uri> mediaViewUrl(String viewLink) async {
+    if (viaRelay) {
+      throw const BackendException('经转发服务器连接时，外部播放器打不开这个文件：请先下载到本机再打开');
+    }
     final link = Uri.tryParse(viewLink);
     if (link == null || link.hasAuthority || link.hasScheme || !RegExp(
       r'^/api/v1/(projects/[^/]+/files|rooms/[^/]+/(?:attachments|artifacts)/[^/]+)/view-link$',
@@ -139,15 +223,33 @@ class RemoteBackend implements RoomBackend {
       throw BackendException('无法解析 ${base.host}');
     }
 
+    final pairing = pairingCode?.isNotEmpty == true;
+    if (token == null && !pairing) {
+      try {
+        token = await DeviceTokens.load(_identity);
+      } on Object catch (e) {
+        DiagLog.record('device.tokens.load', e);
+      }
+    }
+    if (token != null && !pairing) {
+      // 已配对：一次请求拿到主机信息、能力和群列表（主机 1.11 起），经转发时省掉两趟跨洋往返。
+      onStep?.call(ConnectStep.handshake);
+      final boot = await bootstrap();
+      final hostJson = boot['host'];
+      final host = HostInfo.fromJson(hostJson is Map ? hostJson.cast<String, Object?>() : await _send('GET', 'api/v1/health'));
+      if (host.protocol != 1) throw BackendException('主机协议版本 ${host.protocol} 与客户端不兼容');
+      onStep?.call(ConnectStep.pair);
+      onStep?.call(ConnectStep.sync);
+      _adoptBootstrap(boot);
+      return host;
+    }
+
     onStep?.call(ConnectStep.handshake);
     final health = await _send('GET', 'api/v1/health');
     final host = HostInfo.fromJson(health);
     if (host.protocol != 1) throw BackendException('主机协议版本 ${host.protocol} 与客户端不兼容');
 
     onStep?.call(ConnectStep.pair);
-    if (token == null && hasNativeBridge && (pairingCode?.isEmpty ?? true)) {
-      token = await platform.invokeMethod<String>('loadDeviceToken', {'host':_identity});
-    }
     if (token == null) {
       if (pairingCode == null || pairingCode!.isEmpty) throw const BackendException('首次连接需要主机上显示的配对码');
       final paired = await _send('POST', 'api/v1/pair', {
@@ -160,14 +262,34 @@ class RemoteBackend implements RoomBackend {
     }
 
     onStep?.call(ConnectStep.sync);
-    _bootstrap = await bootstrap();
-    _cursor = (_bootstrap!['cursor'] as num).toInt();
-    initialApprovals=_list(_bootstrap!['approvals']).map(ApprovalRequest.fromJson).toList();
-    if (hasNativeBridge && pairingCode?.isNotEmpty == true) {
-      await platform.invokeMethod<void>('saveDeviceToken',{'host':_identity,'token':token});
+    _adoptBootstrap(await bootstrap());
+    if (pairing) {
+      await DeviceTokens.save(_identity, token!);
     }
     return host;
   }
+
+  void _adoptBootstrap(Json boot) {
+    _bootstrap = boot;
+    _cursor = (boot['cursor'] as num).toInt();
+    initialApprovals = _list(boot['approvals']).map(ApprovalRequest.fromJson).toList();
+    final caps = boot['capabilities'];
+    _bootCapabilities = caps is Map ? HostCapabilities.fromJson(caps.cast<String, Object?>()) : null;
+    final updates = boot['updates'];
+    updateHint = updates is Map && updates['server'] is String && updates['fingerprint'] is String
+        ? UpdateSource(
+            server: updates['server'] as String,
+            port: (updates['port'] as num?)?.toInt() ?? 18900,
+            fingerprint: updates['fingerprint'] as String,
+          )
+        : null;
+  }
+
+  /// 这台主机连着的转发服务器：客户端去那里检查更新（主机 1.12 起）。
+  UpdateSource? updateHint;
+
+  /// 连接时随群列表一起拿到的能力声明（主机 1.11 起）；第一次 [capabilities] 直接用它。
+  HostCapabilities? _bootCapabilities;
 
   @override
   Future<void> close() async {
@@ -182,7 +304,9 @@ class RemoteBackend implements RoomBackend {
   @override
   Future<HostCapabilities> capabilities() async {
     try {
-      final caps = HostCapabilities.fromJson(await _send('GET', 'api/v1/capabilities'));
+      final known = _bootCapabilities;
+      _bootCapabilities = null;
+      final caps = known ?? await _cachedGet<HostCapabilities>('api/v1/capabilities', HostCapabilities.fromJson);
       _partialHandoff = caps.has('members.partialHandoff');
       _snapshotTimeline = caps.has('snapshot.timeline');
       return caps;
@@ -194,7 +318,8 @@ class RemoteBackend implements RoomBackend {
   @override
   Future<int> ping() async {
     final watch = Stopwatch()..start();
-    await _send('GET', 'api/v1/device');
+    // 心跳要快：网络断了 10 秒内就能发现，不必等 90 秒的读取超时。
+    await _exchange('GET', 'api/v1/device', null, null, timeout: const Duration(seconds: 10));
     return watch.elapsedMilliseconds;
   }
 
@@ -211,12 +336,19 @@ class RemoteBackend implements RoomBackend {
     return _list(j['projects']).map(Project.fromJson).toList();
   }
 
-  @override
-  Future<RoomSnapshot> loadRoom(String roomId, {bool bounded = false}) async {
+  String _roomPath(String roomId, bool bounded) {
     final q = bounded ? 'limit=80&shape=v2' : 'limit=80';
     final timeline = bounded && _snapshotTimeline ? '&include=timeline' : '';
-    return _readJson('GET', 'api/v1/rooms/${_e(roomId)}?$q$timeline', RoomSnapshot.fromJson);
+    return 'api/v1/rooms/${_e(roomId)}?$q$timeline';
   }
+
+  @override
+  Future<RoomSnapshot> loadRoom(String roomId, {bool bounded = false}) =>
+      _cachedGet(_roomPath(roomId, bounded), RoomSnapshot.fromJson);
+
+  @override
+  Future<RoomSnapshot?> cachedRoom(String roomId, {bool bounded = false}) =>
+      _peek(_roomPath(roomId, bounded), RoomSnapshot.fromJson);
 
   @override
   Future<void> forgetDevice() async {
@@ -226,13 +358,12 @@ class RemoteBackend implements RoomBackend {
       // 即使主机已断开，也要清理本地设备令牌。
     } finally {
       token = null;
-      if (hasNativeBridge) {
-        try {
-          await platform.invokeMethod<void>('forgetDeviceToken', {'host': _identity});
-        } on Object {
-          // 忽略凭据清理异常。
-        }
+      try {
+        await DeviceTokens.forget(_identity);
+      } on Object {
+        // 忽略凭据清理异常。
       }
+      await LocalCache.forgetHost(_identity);
     }
   }
 
@@ -262,13 +393,19 @@ class RemoteBackend implements RoomBackend {
       'around': ?around,
       if (includeRoots) 'includeRoots': 'true',
     }).query;
-    return MessagesPage.fromJson(await _send('GET', 'api/v1/rooms/${_e(roomId)}/messages?$q'));
+    return _cachedGet('api/v1/rooms/${_e(roomId)}/messages?$q', MessagesPage.fromJson);
+  }
+
+  @override
+  Future<MessagesPage?> cachedMessages(String roomId, {String? before, int limit = 80}) {
+    final q = Uri(queryParameters: {'limit': '$limit', 'before': ?before}).query;
+    return _peek('api/v1/rooms/${_e(roomId)}/messages?$q', MessagesPage.fromJson);
   }
 
   @override
   Future<RoundsPage> listRounds(String roomId, {String? before, int limit = 30}) async {
     final q = Uri(queryParameters: {'limit': '$limit', 'before': ?before}).query;
-    return RoundsPage.fromJson(await _send('GET', 'api/v1/rooms/${_e(roomId)}/rounds?$q'));
+    return _cachedGet('api/v1/rooms/${_e(roomId)}/rounds?$q', RoundsPage.fromJson);
   }
 
   @override
@@ -304,7 +441,7 @@ class RemoteBackend implements RoomBackend {
       final req = await _http.openUrl('POST', uri);
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       req.headers.contentType = ContentType.binary;
-      if (token != null) req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      _authorize(req);
       req.add(bytes);
       final res = await req.close().timeout(const Duration(seconds: 90));
       final text = await res.timeout(const Duration(seconds: 90)).transform(utf8.decoder).join();
@@ -335,17 +472,14 @@ class RemoteBackend implements RoomBackend {
     int limit = 40,
     int? line,
   }) async {
-    final q = Uri(queryParameters: {'page': '$page', 'offset': '$offset', 'limit': '$limit', if (line != null) 'line': '$line'}).query;
-    return FilePreviewData.fromJson(
-      await _send('GET', 'api/v1/rooms/${_e(roomId)}/attachments/${_e(attachmentId)}/preview?$q'),
-    );
+    return _preview(FilePreviewRequest.attachment(roomId, attachmentId, page: page, offset: offset, limit: limit, line: line));
   }
 
   @override
   Future<Uint8List> renderAttachment(String roomId, String attachmentId, {int page = 0, int edge = 1024}) async {
     final q = Uri(queryParameters: {'page': '$page', 'edge': '$edge'}).query;
-    final (bytes, _) = await _sendBytes('GET', 'api/v1/rooms/${_e(roomId)}/attachments/${_e(attachmentId)}/render?$q');
-    return bytes;
+    // 附件内容不会变（attachments.immutable）：渲染图按地址缓存，不用再核对。
+    return _cachedBytes('api/v1/rooms/${_e(roomId)}/attachments/${_e(attachmentId)}/render?$q', version: 'immutable');
   }
 
   @override
@@ -533,8 +667,44 @@ class RemoteBackend implements RoomBackend {
       'api/v1/rooms/${Uri.encodeComponent(roomId)}/turns/${Uri.encodeComponent(turnKey)}/process';
 
   @override
-  Future<ProcessPanel> processPanel(String roomId, String turnKey) async =>
-      ProcessPanel.fromJson(await _send('GET', _process(roomId, turnKey)));
+  Future<ProcessPanel> processPanel(String roomId, String turnKey) => _cachedGet(_process(roomId, turnKey), ProcessPanel.fromJson);
+
+  @override
+  Future<ProcessPanel?> cachedProcessPanel(String roomId, String turnKey) =>
+      _peek(_process(roomId, turnKey), ProcessPanel.fromJson);
+
+  String _stepsPath(String roomId, String turnKey, String? group, int offset, int limit, String? fileFormat) {
+    final q = Uri(queryParameters: {
+      'offset': '$offset',
+      'limit': '$limit',
+      'group': ?group,
+      'fileFormat': ?fileFormat,
+    }).query;
+    return '${_process(roomId, turnKey)}/steps?$q';
+  }
+
+  String _detailPath(String roomId, String turnKey, String stepId, int offset, int limit, int? generation, int? tail) {
+    final q = Uri(queryParameters: {
+      if (tail != null) 'tail': '$tail' else ...{'offset': '$offset', 'limit': '$limit'},
+      if (generation != null) 'generation': '$generation',
+    }).query;
+    return '${_process(roomId, turnKey)}/steps/${Uri.encodeComponent(stepId)}?$q';
+  }
+
+  @override
+  Future<ProcessStepPage?> cachedProcessSteps(String roomId, String turnKey, {int offset = 0, int limit = 200, String? fileFormat}) =>
+      _peek(_stepsPath(roomId, turnKey, null, offset, limit, fileFormat), ProcessStepPage.fromJson);
+
+  @override
+  Future<ProcessDetail?> cachedProcessDetail(
+    String roomId,
+    String turnKey,
+    String stepId, {
+    int offset = 0,
+    int limit = 4096,
+    int? generation,
+  }) =>
+      _peek(_detailPath(roomId, turnKey, stepId, offset, limit, generation, null), ProcessDetail.fromJson);
 
   @override
   Future<ProcessStepPage> processSteps(
@@ -545,13 +715,7 @@ class RemoteBackend implements RoomBackend {
     int limit = 200,
     String? fileFormat,
   }) async {
-    final q = Uri(queryParameters: {
-      'offset': '$offset',
-      'limit': '$limit',
-      'group': ?group,
-      'fileFormat': ?fileFormat,
-    }).query;
-    return ProcessStepPage.fromJson(await _send('GET', '${_process(roomId, turnKey)}/steps?$q'));
+    return _cachedGet(_stepsPath(roomId, turnKey, group, offset, limit, fileFormat), ProcessStepPage.fromJson);
   }
 
   @override
@@ -564,20 +728,13 @@ class RemoteBackend implements RoomBackend {
     int? generation,
     int? tail,
   }) async {
-    final q = Uri(queryParameters: {
-      if (tail != null) 'tail': '$tail' else ...{'offset': '$offset', 'limit': '$limit'},
-      if (generation != null) 'generation': '$generation',
-    }).query;
-    return ProcessDetail.fromJson(await _send(
-      'GET',
-      '${_process(roomId, turnKey)}/steps/${Uri.encodeComponent(stepId)}?$q',
-    ));
+    return _cachedGet(_detailPath(roomId, turnKey, stepId, offset, limit, generation, tail), ProcessDetail.fromJson);
   }
 
   @override
   Future<TurnFilesPage> processFiles(String roomId, String turnKey, {int offset = 0, int limit = 50}) async {
     final q = Uri(queryParameters: {'offset': '$offset', 'limit': '$limit'}).query;
-    return TurnFilesPage.fromJson(await _send('GET', '${_process(roomId, turnKey)}/files?$q'));
+    return _cachedGet('${_process(roomId, turnKey)}/files?$q', TurnFilesPage.fromJson);
   }
 
   @override
@@ -594,24 +751,25 @@ class RemoteBackend implements RoomBackend {
       'limit': '$limit',
       if (version != null) 'version': '$version',
     }).query;
-    return TurnFilePatchPage.fromJson(await _send(
-      'GET',
-      '${_process(roomId, turnKey)}/files/${Uri.encodeComponent(fileId)}?$q',
-    ));
+    return _cachedGet('${_process(roomId, turnKey)}/files/${Uri.encodeComponent(fileId)}?$q', TurnFilePatchPage.fromJson);
   }
 
   @override
   Future<RoundFlowGraph> roundFlow(String roomId, String roundId, {int limit = 100, String? after}) async {
     final q = Uri(queryParameters: {'limit': '$limit', 'after': ?after}).query;
-    return RoundFlowGraph.fromJson(await _send(
-      'GET',
+    return _cachedGet(
       'api/v1/rooms/${Uri.encodeComponent(roomId)}/rounds/${Uri.encodeComponent(roundId)}/flow?$q',
-    ));
+      RoundFlowGraph.fromJson,
+    );
   }
 
   @override
-  Future<ProcessView> setProcessView(String roomId, String turnKey, Json patch) async =>
-      ProcessView.fromJson(await _send('PATCH', '${_process(roomId, turnKey)}/view', patch));
+  Future<ProcessView> setProcessView(String roomId, String turnKey, Json patch) async {
+    final view = ProcessView.fromJson(await _send('PATCH', '${_process(roomId, turnKey)}/view', patch));
+    // 本机缓存的过程概要里还是旧的折叠偏好：删掉，下次从主机读。
+    await _cache?.remove(_process(roomId, turnKey));
+    return view;
+  }
 
   @override
   Future<void> relayControl(String roomId, RelayCommand command) =>
@@ -636,8 +794,7 @@ class RemoteBackend implements RoomBackend {
     int limit = 40,
     int? line,
   }) async {
-    final q = Uri(queryParameters: {'path': path, 'page': '$page', 'offset': '$offset', 'limit': '$limit', if (line != null) 'line': '$line'}).query;
-    return FilePreviewData.fromJson(await _send('GET', 'api/v1/projects/${_e(projectId)}/files/preview?$q'));
+    return _preview(FilePreviewRequest.projectFile(projectId, path, page: page, offset: offset, limit: limit, line: line));
   }
 
   @override
@@ -649,22 +806,69 @@ class RemoteBackend implements RoomBackend {
     int limit = 40,
     int? line,
   }) async {
-    final q = Uri(queryParameters: {'page': '$page', 'offset': '$offset', 'limit': '$limit', if (line != null) 'line': '$line'}).query;
-    return FilePreviewData.fromJson(await _send('GET', 'api/v1/rooms/${_e(roomId)}/artifacts/${_e(artifactId)}/preview?$q'));
+    return _preview(FilePreviewRequest.artifact(roomId, artifactId, page: page, offset: offset, limit: limit, line: line));
+  }
+
+  /// 预览给出的文件版本（etag），按文件记住：渲染图按“地址 + 版本”缓存，文件改了版本就变，自然读新的。
+  final _fileVersions = <String, String>{};
+
+  static String _fileKey(FilePreviewRequest r) => r.projectId != null
+      ? 'p:${r.projectId}:${r.path}'
+      : r.artifactId != null
+          ? 'a:${r.roomId}:${r.artifactId}'
+          : 'u:${r.roomId}:${r.attachmentId}';
+
+  String _previewPath(FilePreviewRequest r) {
+    final q = Uri(queryParameters: {
+      'path': ?r.path,
+      'page': '${r.page}',
+      'offset': '${r.offset}',
+      'limit': '${r.limit}',
+      if (r.line != null) 'line': '${r.line}',
+    }).query;
+    if (r.projectId != null) return 'api/v1/projects/${_e(r.projectId!)}/files/preview?$q';
+    if (r.artifactId != null) return 'api/v1/rooms/${_e(r.roomId!)}/artifacts/${_e(r.artifactId!)}/preview?$q';
+    return 'api/v1/rooms/${_e(r.roomId!)}/attachments/${_e(r.attachmentId!)}/preview?$q';
+  }
+
+  Future<FilePreviewData> _preview(FilePreviewRequest r) async {
+    final data = await _cachedGet(_previewPath(r), FilePreviewData.fromJson);
+    if (data.etag.isNotEmpty) _fileVersions[_fileKey(r)] = data.etag;
+    return data;
+  }
+
+  @override
+  Future<FilePreviewData?> cachedPreview(FilePreviewRequest request) async {
+    final data = await _peek(_previewPath(request), FilePreviewData.fromJson);
+    if (data != null && data.etag.isNotEmpty) _fileVersions.putIfAbsent(_fileKey(request), () => data.etag);
+    return data;
+  }
+
+  /// 二进制（图片、PDF 页面）缓存：只在知道版本时用（版本不同就是不同的键），否则照常联网。
+  Future<Uint8List> _cachedBytes(String path, {String? version}) async {
+    final cache = _cache;
+    final key = version == null ? null : '$path#$version';
+    if (cache != null && key != null) {
+      final hit = await cache.read(key);
+      if (hit != null) return hit.body;
+    }
+    final (bytes, _) = await _sendBytes('GET', path);
+    if (cache != null && key != null && bytes.isNotEmpty) unawaited(cache.write(key, bytes));
+    return bytes;
   }
 
   @override
   Future<Uint8List> renderProjectFile(String projectId, String path, {int page = 0, int edge = 1024}) async {
     final q = Uri(queryParameters: {'path': path, 'page': '$page', 'edge': '$edge'}).query;
-    final (bytes, _) = await _sendBytes('GET', 'api/v1/projects/${_e(projectId)}/files/render?$q');
-    return bytes;
+    return _cachedBytes('api/v1/projects/${_e(projectId)}/files/render?$q',
+        version: _fileVersions[_fileKey(FilePreviewRequest.projectFile(projectId, path))]);
   }
 
   @override
   Future<Uint8List> renderArtifact(String roomId, String artifactId, {int page = 0, int edge = 1024}) async {
     final q = Uri(queryParameters: {'page': '$page', 'edge': '$edge'}).query;
-    final (bytes, _) = await _sendBytes('GET', 'api/v1/rooms/${_e(roomId)}/artifacts/${_e(artifactId)}/render?$q');
-    return bytes;
+    return _cachedBytes('api/v1/rooms/${_e(roomId)}/artifacts/${_e(artifactId)}/render?$q',
+        version: _fileVersions[_fileKey(FilePreviewRequest.artifact(roomId, artifactId))]);
   }
 
   @override
@@ -1565,22 +1769,28 @@ class RemoteBackend implements RoomBackend {
   Future<BackendException> _responseError(HttpClientResponse res, String text, String method) async {
     final status = res.statusCode;
     final headerRequestId = res.headers.value('x-request-id');
-    if (status == HttpStatus.unauthorized && token != null && hasNativeBridge) {
+    // 转发服务器拒绝的是转发密钥，不是这台设备在主机上的配对：那时不能清掉设备令牌。
+    if (status == HttpStatus.unauthorized && token != null && !text.contains('"relay_key"')) {
       try {
-        await platform.invokeMethod<void>('forgetDeviceToken', {'host': _identity});
+        await DeviceTokens.forget(_identity);
       } on Object catch (e) {
         DiagLog.record('device.forgetToken', e);
       }
+      // 主机不再认这台设备：本机缓存的聊天和文件也一起删掉。
+      await LocalCache.forgetHost(_identity);
     }
     try {
       final j = jsonDecode(text);
       if (j is Map && j['error'] is String) {
+        final code = j['code'] is String ? j['code'] as String : null;
         return BackendException(
           j['error'] as String,
           status: status,
-          code: j['code'] is String ? j['code'] as String : null,
+          code: code,
           requestId: j['requestId'] is String ? j['requestId'] as String : headerRequestId,
           details: j['details'] is Map ? (j['details'] as Map).cast<String, Object?>() : const {},
+          // 转发服务器在，但那台电脑的主机不在线。
+          unreachable: code == 'host_offline' || code == 'host_busy',
         );
       }
     } on FormatException {
@@ -1601,48 +1811,112 @@ class RemoteBackend implements RoomBackend {
 
   Future<T> _readJson<T>(String method, String path, T Function(Json) parse,
       [Object? body, Map<String, String>? headers]) async {
-    final uri = base.resolve(path);
+    final reply = await _exchange(method, path, body, headers);
+    return _decode(reply.bytes, reply.headers, parse);
+  }
+
+  Future<T> _decode<T>(Uint8List bytes, HttpHeaders? headers, T Function(Json) parse, [int? cursor]) async {
     try {
-      final req = await _http.openUrl(method, uri);
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      if (token != null) req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-      headers?.forEach(req.headers.set);
-      if (body != null) {
-        req.headers.contentType = ContentType.json;
-        req.write(jsonEncode(body));
-      }
-      final res = await req.close().timeout(const Duration(seconds: 90));
-      final buffer = await res.timeout(const Duration(seconds: 90))
-          .fold<BytesBuilder>(BytesBuilder(copy: false), (acc, chunk) => acc..add(chunk));
-      final bytes = buffer.takeBytes();
-      if (res.statusCode >= 400) {
-        throw await _responseError(res, utf8.decode(bytes, allowMalformed: true), method);
-      }
       if (bytes.isEmpty) return parse(const {});
-      if (res.headers.contentType?.mimeType == 'text/markdown') return parse({'text': utf8.decode(bytes)});
-      if (bytes.length >= _backgroundJsonBytes) return await _parseLargePayload(bytes, parse);
-      final value = _parsePayload<T>(bytes, parse);
-      return value;
-    } on BackendException {
-      rethrow;
-    } on TimeoutException {
-      throw BackendException('请求超时：$method ${uri.path}');
-    } on SocketException catch (e) {
-      throw BackendException('连不上 ${uri.host}：${e.osError?.message ?? e.message}');
-    } on HandshakeException {
-      throw BackendException('TLS 握手失败：请检查中转服务器证书');
-    } on HttpException catch (e) {
-      throw BackendException('HTTP 错误：${e.message}');
+      if (headers?.contentType?.mimeType == 'text/markdown') return parse({'text': utf8.decode(bytes)});
+      return await _parseBytes(bytes, parse, cursor);
     } on FormatException {
       throw const BackendException('主机返回的不是 JSON');
     }
   }
 
-  Future<(Uint8List bytes, String? filename)> _sendBytes(String method, String path) async {
+  /// 带本机缓存的 GET：带着上次的内容摘要去问，没变就用本机那份（主机回 304，不重传正文）；
+  /// 变了就用新的，并存进缓存。
+  Future<T> _cachedGet<T>(String path, T Function(Json) parse) async {
+    final cache = _cache;
+    final entry = cache == null ? null : await cache.read(path);
+    if (offline) {
+      // 离线查看：有缓存就直接用，不等网络超时。
+      if (entry != null) return _decode(entry.body, null, parse);
+      throw const BackendException('现在连不上主机，这部分内容还没有缓存在这台设备上', unreachable: true);
+    }
+    final hash = entry?.hash;
+    final reply = await _exchange('GET', path, null, hash == null ? null : {_ifContentHashHeader: hash});
+    if (reply.status == HttpStatus.notModified) {
+      if (entry != null) {
+        try {
+          return await _decode(entry.body, null, parse, int.tryParse(reply.headers.value(_cursorHeader) ?? ''));
+        } on Object catch (e) {
+          DiagLog.record('cache.parse', e);
+          await cache?.remove(path);
+        }
+      }
+      final fresh = await _exchange('GET', path, null, null);
+      return _store(path, fresh, parse);
+    }
+    return _store(path, reply, parse);
+  }
+
+  Future<T> _store<T>(String path, _Reply reply, T Function(Json) parse) async {
+    final value = await _decode(reply.bytes, reply.headers, parse);
+    if (reply.status == HttpStatus.ok && reply.bytes.isNotEmpty) {
+      unawaited(_cache?.write(path, reply.bytes, hash: reply.headers.value(_contentHashHeader)));
+    }
+    return value;
+  }
+
+  /// 只看本机缓存，不联网：上次同样的请求主机返回了什么。没有缓存或解析不了时返回 null。
+  Future<T?> _peek<T>(String path, T Function(Json) parse) async {
+    final cache = _cache;
+    if (cache == null || _closed) return null;
+    final entry = await cache.read(path);
+    if (entry == null) return null;
+    try {
+      return await _parseBytes(entry.body, parse);
+    } on Object catch (e) {
+      DiagLog.record('cache.parse', e);
+      await cache.remove(path);
+      return null;
+    }
+  }
+
+  Future<_Reply> _exchange(String method, String path, Object? body, Map<String, String>? headers,
+      {Duration timeout = const Duration(seconds: 90)}) async {
     final uri = base.resolve(path);
+    if (offline) throw const BackendException('现在连不上主机，恢复连接后再试', unreachable: true);
     try {
       final req = await _http.openUrl(method, uri);
-      if (token != null) req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      _authorize(req);
+      headers?.forEach(req.headers.set);
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode(body));
+      }
+      final res = await req.close().timeout(timeout);
+      final buffer = await res.timeout(timeout)
+          .fold<BytesBuilder>(BytesBuilder(copy: false), (acc, chunk) => acc..add(chunk));
+      final bytes = buffer.takeBytes();
+      if (res.statusCode >= 400) {
+        throw await _responseError(res, utf8.decode(bytes, allowMalformed: true), method);
+      }
+      return (status: res.statusCode, bytes: bytes, headers: res.headers);
+    } on BackendException {
+      rethrow;
+    } on TimeoutException {
+      throw BackendException('请求超时：$method ${uri.path}', unreachable: true);
+    } on SocketException catch (e) {
+      throw BackendException('连不上 ${uri.host}：${e.osError?.message ?? e.message}', unreachable: true);
+    } on HandshakeException {
+      throw BackendException(viaRelay
+          ? '转发服务器的证书和记住的不一致：在连接页删除这条连接后重新添加并核对证书指纹'
+          : 'TLS 握手失败：请检查主机的 HTTPS 证书');
+    } on HttpException catch (e) {
+      throw BackendException('HTTP 错误：${e.message}', unreachable: true);
+    }
+  }
+
+  Future<(Uint8List bytes, String? filename)> _sendBytes(String method, String path) async {
+    final uri = base.resolve(path);
+    if (offline) throw const BackendException('现在连不上主机，恢复连接后再试', unreachable: true);
+    try {
+      final req = await _http.openUrl(method, uri);
+      _authorize(req);
       final res = await req.close().timeout(const Duration(seconds: 90));
       final chunks = await res.timeout(const Duration(seconds: 90))
           .fold<BytesBuilder>(BytesBuilder(copy: false), (acc, chunk) => acc..add(chunk));
@@ -1669,7 +1943,9 @@ class RemoteBackend implements RoomBackend {
     } on SocketException catch (e) {
       throw BackendException('连不上 ${uri.host}：${e.osError?.message ?? e.message}');
     } on HandshakeException {
-      throw const BackendException('TLS 握手失败：请检查中转服务器证书');
+      throw BackendException(viaRelay
+          ? '转发服务器的证书和记住的不一致：在连接页删除这条连接后重新添加并核对证书指纹'
+          : 'TLS 握手失败：请检查主机的 HTTPS 证书');
     } on HttpException catch (e) {
       throw BackendException('HTTP 错误：${e.message}');
     }
@@ -1683,7 +1959,11 @@ class RemoteBackend implements RoomBackend {
       queryParameters: {'cursor': '$_cursor', 'messageEvents': useLiveMessageEvents ? 'live' : 'patch'},
     );
     try {
-      final ws = await WebSocket.connect(wsUri.toString(), headers: {'Authorization': 'Bearer $token'});
+      final ws = await WebSocket.connect(
+        wsUri.toString(),
+        headers: {'Authorization': 'Bearer $token', relayKeyHeader: ?relayKey},
+        customClient: _http,
+      );
       if (_closed) { await ws.close(); return; }
       ws.pingInterval = const Duration(seconds: 20);
       _ws = ws;
@@ -1718,6 +1998,8 @@ class RemoteBackend implements RoomBackend {
     if (_rebasing || _closed) return;
     _rebasing = true;
     try {
+      // 主机刚刚通过事件流回话：网络是通的，不再按离线处理。
+      offline = false;
       final state=await bootstrap();
       if (_closed) return;
       _cursor=(state['cursor'] as num).toInt();

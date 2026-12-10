@@ -22,10 +22,17 @@
 完整解压 Windows 后端包，运行 **Start Backend.cmd**。主机地址是 `http://127.0.0.1:18820`，数据库在 `%LOCALAPPDATA%\AgentsHost`。已配对的设备可沿用现有令牌。通知区域的宿主图标可生成 5 分钟有效的六位配对码。运行原生成员需要对应 CLI、当前 Windows 用户的厂商登录，以及 Antigravity 桌面版。
 
 - 原生客户端请求 `GET /api/v1/health`，再向 `POST /api/v1/pair` 发送 `{"code":"六位码","deviceName":"我的客户端"}`。成功后将 `deviceToken` 作为 `Authorization: Bearer …` 发送。Windows 原生应用可以用系统凭据管理器保存令牌。受保护接口返回 401 时重新配对。
-- 浏览器开发启动脚本默认允许 `http://localhost:5173` 和 `http://127.0.0.1:5173`。其他前端端口可在**启动服务前**设置环境变量 `AGENTS_UI_ORIGINS`，多个完整 origin 用英文逗号隔开。CORS 预检允许 Authorization、Range 和条件请求头。宿主仍绑定回环地址。若已有本机反向代理，应转发正确 Host，或通过 `AGENTS_HOST_NAMES` 指定受信主机名。
+- 浏览器开发启动脚本默认允许 `http://localhost:5173` 和 `http://127.0.0.1:5173`。其他前端端口可在**启动服务前**设置环境变量 `AGENTS_UI_ORIGINS`，多个完整 origin 用英文逗号隔开。CORS 预检允许 Authorization、Range 和条件请求头。宿主仍绑定回环地址。若已有本机反向代理，应转发正确 Host，或通过 `AGENTS_HOST_NAMES` 指定受信主机名。主机 1.10 起，经转发服务器来的请求 Host 为 `relay.invalid`（主机已信任），并带 `X-Forwarded-For`，不算本机请求（转发协议见 [REMOTE_ACCESS.md](../REMOTE_ACCESS.md)）。
 - 配对后读取 `GET /api/v1/capabilities` 得到预览格式、大小上限、默认项目目录与 Git 可用性。读取 `GET /api/v1/bootstrap` 得到项目、成员、待审批及同一时点的事件游标。在线规范在 `GET /api/v1/openapi.json`。
 - 原生 WebSocket 在 `/api/v1/stream?cursor=N` 握手时带设备 Bearer。浏览器先调用 **POST /api/v1/stream/ticket**，再把返回的 ticket 用在 `ws://127.0.0.1:18820/api/v1/stream?cursor=N&ticket=…`。票据 30 秒有效，每次握手使用一张。收到 `{seq,type,data}` 后按顺序应用，记录已应用的 seq。断线时用最后已应用的 seq 重连。收到 `resync` 时重拉 bootstrap 和当前房间快照，再从新游标订阅。
 - 也可用 `GET /api/v1/events?cursor=N&limit=200` 分页补读，按 nextCursor 和 hasMore 继续；事件已过期时同样返回 resync。
+- **省流量与本地缓存（主机 1.11，能力位 `http.contentHash`、`bootstrap.capabilities`、`messages.slimTools`）**：
+  - 请求带 `Accept-Encoding: gzip` 时，1 KB 以上的 JSON 和文本响应按 gzip 压缩（`Content-Encoding: gzip`）。
+  - `/api/v1/` 下 GET 的 JSON 响应都带 `X-Content-Hash`。客户端存下正文和摘要，下次带 `X-If-Content-Hash: <摘要>` 请求；内容没变时返回 `304`、没有正文，客户端用本地那份。
+  - 带整数 `cursor` 的结果（房间快照、bootstrap、消息分页）计算摘要时不含 `cursor`（任何房间有事件游标都会变），当前游标另放在 `X-Cursor`，304 也带；用本地正文时把 `cursor` 换成这个值。
+  - `GET /api/v1/bootstrap` 另带 `host`（同 health）和 `capabilities`（同 capabilities），已配对的客户端连接时一次往返即可。
+  - 主机 1.12 起，主机连着转发服务器时 `bootstrap` 还带 `updates: {server, port, fingerprint}`（能力位 `updates.relay`）：客户端去 `https://server:port/updates/v1/latest.json` 检查新版本，证书按 `fingerprint` 固定（见 [REMOTE_ACCESS.md](../REMOTE_ACCESS.md#发布新版本检查更新)）。
+  - 房间快照、消息分页和单条消息里，带 `processRef` 的消息不再附带 `toolCalls`（聊天列表只显示过程卡片；工具明细走 `/turns/{turnKey}/process`）。没有 `processRef` 的旧消息照旧带。
 - `project.files.changed` 包含 projectId、operation 和 paths，表示通过本服务完成的文件操作。刷新相关目录或当前预览即可。宿主若在文件操作中途停止，重启后会发 refresh 通知，客户端应核对路径的实际状态，宿主不会自动重做写操作。原生 Git 或外部编辑器直接改盘后，前端重新检查 entry 和 git/changes。聊天、工作项、产物、附件和审批事件的载荷见规范的 `x-websocket-events`。
 
 用交付样例做首次验收：

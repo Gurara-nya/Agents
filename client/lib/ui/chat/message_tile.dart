@@ -542,12 +542,10 @@ Future<void> _promptForkRoom(BuildContext context, RoomController room, Message 
     final receipt = await app.forkRoom(room.roomId, fromMessageId: message.id, name: name);
     if (!context.mounted) return;
     final partial = receipt.partialMessageIds.isEmpty ? '' : '（${receipt.partialMessageIds.length} 条当时输出中的消息保留摘要）';
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      toastBar('已分叉新圆桌「$name」，复制 ${receipt.copiedMessages} 条消息$partial'),
-    );
+    Toasts.of(context).show('已分叉新圆桌「$name」，复制 ${receipt.copiedMessages} 条消息$partial');
   } on Object catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('分叉失败：$e'));
+      Toasts.of(context).show('分叉失败：$e');
     }
   }
 }

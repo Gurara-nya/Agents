@@ -229,6 +229,7 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "openUrl" -> result.success(openUrl(call.argument<String>("url").orEmpty()))
+                    "installApk" -> result.success(installApk(call.argument<String>("path").orEmpty()))
                     "pickFiles" -> pickFiles(result)
                     "saveBytes" -> saveBytes(
                         call.argument<String>("filename").orEmpty(),
@@ -240,6 +241,33 @@ class MainActivity : FlutterActivity() {
             } catch (e: Exception) {
                 result.error("native_error", e.message ?: e.javaClass.simpleName, null)
             }
+        }
+    }
+
+    /**
+     * 「检查更新」下载好的新版 APK：交给系统安装程序。还没允许“安装来自本应用的应用”时先打开那个设置页，
+     * 返回 "settings"；已交给安装程序返回 "installing"。只接受缓存目录 updates/ 里的文件。
+     */
+    private fun installApk(path: String): String {
+        val updates = File(cacheDir, "updates").canonicalFile
+        val apk = File(path).canonicalFile
+        if (apk.parentFile != updates || !apk.isFile || !apk.name.endsWith(".apk")) return "invalid"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return "settings"
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", apk)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            startActivity(intent)
+            "installing"
+        } catch (e: ActivityNotFoundException) {
+            "invalid"
         }
     }
 

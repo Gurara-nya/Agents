@@ -605,61 +605,34 @@ class RoomController extends ChangeNotifier {
   Future<void> load() async {
     final generation = ++_loadGeneration;
     final viewEdits = _viewEdits;
+    final bounded = capabilities.snapshotV2 || capabilities.messagesRounds;
     loading = true;
     error = null;
     if (_pendingDeltas.isNotEmpty) flushPendingDeltas();
     _notify();
+    final fresh = backend.loadRoom(roomId, bounded: bounded);
+    unawaited(fresh.then((_) {}, onError: (Object _) {}));
+    if (!hasSnapshot) {
+      // 先显示本机缓存（上次打开时的样子），同时照常向主机读取；主机的回复到了再换上。
+      // 在那之前 loading 仍为 true：这期间到达的事件先攒着，换上新快照后再按游标补上。
+      try {
+        final cached = await backend.cachedRoom(roomId, bounded: bounded);
+        if (cached != null && !_disposed && generation == _loadGeneration && !hasSnapshot) {
+          _applySnapshot(cached, viewEdits);
+          hasSnapshot = true;
+          showingCache = true;
+          _notify();
+        }
+      } on Object catch (e) {
+        DiagLog.record('room.cache:$roomId', e);
+      }
+    }
     try {
-      final snap = await backend.loadRoom(roomId, bounded: capabilities.snapshotV2 || capabilities.messagesRounds);
+      final snap = await fresh;
       if (_disposed || generation != _loadGeneration) return;
-      _snapshotCursor = snap.cursor;
       onSnapshot?.call(snap);
-      final oldMessages = Map<String, ValueNotifier<Message>>.of(_messages);
-      _order.clear();
-      _messages.clear();
-      for (final m in snap.messages) {
-        final existing = _messages[m.id];
-        if (existing != null) {
-          if (m.revision >= existing.value.revision) {
-            existing.value = m;
-          }
-          continue;
-        }
-        _order.add(m.id);
-        final reused = oldMessages.remove(m.id);
-        if (reused != null) {
-          reused.value = m;
-          _messages[m.id] = reused;
-        } else {
-          _messages[m.id] = ValueNotifier(m);
-        }
-      }
-      for (final stale in oldMessages.values) {
-        stale.dispose();
-      }
-      _rebuildRounds();
-      task = snap.task;
-      board = snap.board;
-      minutes = snap.minutes;
-      artifacts = snap.artifacts;
-      approvals = snap.approvals;
-      questions = snap.questions;
-      minutesCursor = snap.minutesCursor;
-      artifactsNextOffset = snap.artifactsNextOffset;
-      pendingApprovalsCursor = snap.pendingApprovalsCursor;
-      resolvedApprovalsCursor = snap.resolvedApprovalsCursor;
-      runs = snap.activeRuns;
-      runsNextBefore = snap.runsNextBefore;
-      if (runs.isNotEmpty) {
-        selectedRunId.value ??= (activeRuns.firstOrNull ?? runs.first).id;
-      }
-      selectedArtifact.value ??= artifacts.isEmpty ? null : artifacts.first.id;
-      _nextBefore = _order.isEmpty ? null : _order.first;
-      hasMoreHistory = capabilities.messagesRounds && snap.messages.length >= 80;
-      if (snap.view case final prefs?) {
-        if (_viewEdits == viewEdits) _applyViewPrefs(prefs);
-      }
-      if (snap.roundsPage case final page?) _applyRoundPage(page);
+      _applySnapshot(snap, viewEdits);
+      showingCache = false;
       loading = false;
       hasSnapshot = true;
       _replayBuffered();
@@ -687,6 +660,70 @@ class RoomController extends ChangeNotifier {
     }
     _finishOpening();
     _notify();
+  }
+
+  /// 正在显示本机缓存（主机的最新快照还没到）。
+  bool showingCache = false;
+
+  /// 主机每次改动消息都会提高 revision 并更新 updatedAt；流式草稿和实时工具调用另外比对。
+  static bool _sameMessage(Message a, Message b) =>
+      identical(a, b) ||
+      (a.revision == b.revision &&
+          a.updatedAt == b.updatedAt &&
+          a.state == b.state &&
+          a.body == b.body &&
+          a.thoughts == b.thoughts &&
+          a.toolCalls.length == b.toolCalls.length);
+
+  void _applySnapshot(RoomSnapshot snap, int viewEdits) {
+    _snapshotCursor = snap.cursor;
+    final oldMessages = Map<String, ValueNotifier<Message>>.of(_messages);
+    _order.clear();
+    _messages.clear();
+    for (final m in snap.messages) {
+      final existing = _messages[m.id];
+      if (existing != null) {
+        if (m.revision >= existing.value.revision) {
+          existing.value = m;
+        }
+        continue;
+      }
+      _order.add(m.id);
+      final reused = oldMessages.remove(m.id);
+      if (reused != null) {
+        // 本机缓存换成主机快照时，没变的消息不重建（打开圆桌那一帧就不会因为整屏重排而卡一下）。
+        if (!_sameMessage(reused.value, m)) reused.value = m;
+        _messages[m.id] = reused;
+      } else {
+        _messages[m.id] = ValueNotifier(m);
+      }
+    }
+    for (final stale in oldMessages.values) {
+      stale.dispose();
+    }
+    _rebuildRounds();
+    task = snap.task;
+    board = snap.board;
+    minutes = snap.minutes;
+    artifacts = snap.artifacts;
+    approvals = snap.approvals;
+    questions = snap.questions;
+    minutesCursor = snap.minutesCursor;
+    artifactsNextOffset = snap.artifactsNextOffset;
+    pendingApprovalsCursor = snap.pendingApprovalsCursor;
+    resolvedApprovalsCursor = snap.resolvedApprovalsCursor;
+    runs = snap.activeRuns;
+    runsNextBefore = snap.runsNextBefore;
+    if (runs.isNotEmpty) {
+      selectedRunId.value ??= (activeRuns.firstOrNull ?? runs.first).id;
+    }
+    selectedArtifact.value ??= artifacts.isEmpty ? null : artifacts.first.id;
+    _nextBefore = _order.isEmpty ? null : _order.first;
+    hasMoreHistory = capabilities.messagesRounds && snap.messages.length >= 80;
+    if (snap.view case final prefs?) {
+      if (_viewEdits == viewEdits) _applyViewPrefs(prefs);
+    }
+    if (snap.roundsPage case final page?) _applyRoundPage(page);
   }
 
   void _applyViewPrefs(RoomViewPrefs prefs) {
@@ -1159,7 +1196,19 @@ class RoomController extends ChangeNotifier {
     loadingOlder = true;
     _notify();
     try {
-      final page = await backend.listMessages(roomId, before: cursor, limit: limit);
+      final fresh = backend.listMessages(roomId, before: cursor, limit: limit);
+      unawaited(fresh.then((_) {}, onError: (Object _) {}));
+      // 翻过的历史再翻到时先用本机缓存里的这一页（立刻出现），再用主机的回复核对、补齐。
+      try {
+        final cached = await backend.cachedMessages(roomId, before: cursor, limit: limit);
+        if (cached != null && cached.items.isNotEmpty && !_disposed) {
+          _mergeMessages(cached.items, pruneFromEnd: true);
+          _notify();
+        }
+      } on Object catch (e) {
+        DiagLog.record('room.cacheOlder', e);
+      }
+      final page = await fresh;
       if (_disposed) return false;
       _nextBefore = page.nextBefore;
       hasMoreHistory = page.nextBefore != null && page.items.isNotEmpty;
@@ -1195,7 +1244,7 @@ class RoomController extends ChangeNotifier {
     for (final m in incoming) {
       final existing = _messages[m.id];
       if (existing != null) {
-        if (m.revision >= existing.value.revision) {
+        if (m.revision >= existing.value.revision && !_sameMessage(existing.value, m)) {
           existing.value = m;
         }
       } else {

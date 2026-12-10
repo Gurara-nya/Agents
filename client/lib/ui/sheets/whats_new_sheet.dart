@@ -13,13 +13,12 @@ import 'shortcuts_sheet.dart';
 
 /// 本版的新功能（升级后第一次进入工作区时自动展示一次，也可以从设置里打开）。
 const whatsNew = <(IconData, String, String)>[
-  (Icons.route_rounded, '输入路径自动补全', '在输入框里打 src/、./ 或 lib\\，按目录列出项目里的文件和文件夹；@ 加文件名在整个项目里模糊搜索。↑↓ 选择，Tab 补全。'),
-  (Icons.folder_copy_outlined, '项目文件：快速打开与浏览', 'Ctrl+P 搜索或逐级浏览项目文件，显示最近修改；Enter 预览，Ctrl+Enter 把路径插入输入框。'),
-  (Icons.code_rounded, '更好的文件预览', '源码按语言高亮，Ctrl+F 查找、Ctrl+G 跳到行、Alt+Z 切换自动换行；引用的行自动定位并高亮。消息里的代码块和差异视图也按语言着色。'),
-  (Icons.link_rounded, '更准的文件识别', '回复里紧贴中文的路径（“修改src/a.py的第3行”）也能点开；文件胶囊显示所在目录；Node.js 这类名词不再误认成文件。'),
-  (Icons.short_text_rounded, '不再悄悄截断', '名称、路径、状态放不下时可以悬停（手机上长按）看全文；路径从中间省略，始终保留文件名；窄屏下卡片和状态行自动换行。'),
-  (Icons.notifications_none_rounded, '统一的操作反馈', '所有提示条使用同一种样式，按成功、提醒、失败着色；宽屏上不再横跨整个窗口。'),
-  (Icons.keyboard_outlined, '键盘优先', 'Ctrl+/ 查看全部快捷键，Ctrl+, 打开设置；刚进入工作区或关掉弹层后快捷键立即可用。'),
+  (Icons.cloud_off_rounded, '连不上主机也能翻看', '主机关机或网络断了，照样能进入工作区查看本机缓存的圆桌、历史和文件，顶部提示“连不上主机”；后台自动重连，恢复后自动同步。'),
+  (Icons.system_update_alt_rounded, '检查更新、一键升级', '设置 › 更新：从转发服务器检查新版本，下载时显示进度、可以断点续传并核对校验；安卓直接打开安装程序，Windows 解压后自动打开新版本。'),
+  (Icons.notifications_active_outlined, '统一的提示', '操作结果、连接状态、审批请求和新版本提示都在窗口顶部同一个位置，外观和动画一致，不会被弹出的窗口挡住；同一句话不会重复堆叠。'),
+  (Icons.offline_bolt_outlined, '打开过的内容存在本机', '打开过的圆桌、翻过的历史、回合过程和文件预览都存在这台设备上：再次打开先显示本机这份，同时向主机核对，没变就不重新下载。默认最多占 1 GB，可以在设置 › 连接里调整或清除。'),
+  (Icons.speed_rounded, '更快、更流畅', '经转发服务器打开圆桌要下载的数据少了约九成，连接只需一次往返；成员工作时只读取有变化的步骤；滚动和没人操作时装饰动画停下，省电也不卡。'),
+  (Icons.hub_outlined, '经转发服务器连回家里和公司的电脑', '几台电脑的主机可以共用一台转发服务器。连接页选「经转发服务器」，填服务器地址、端口和转发密钥，核对一次证书指纹，就能从在线主机列表里选要连的那台。'),
 ];
 
 Future<void> showWhatsNewSheet(BuildContext context) =>
@@ -55,7 +54,7 @@ class WhatsNewSheet extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('Agents $kClientVersion 新功能', style: context.textStyles.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
-                Text('文件补全、快速打开、预览与整体界面的打磨', style: TextStyle(fontSize: 12, color: c.textSecondary)),
+                Text('历史连接、远程访问与连接页改进', style: TextStyle(fontSize: 12, color: c.textSecondary)),
               ]),
             ),
             IconAction(icon: Icons.close_rounded, tooltip: '关闭', onTap: () => Navigator.maybePop(context)),

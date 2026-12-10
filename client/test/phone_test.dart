@@ -50,7 +50,7 @@ void main() {
     // 连接页：三步说明与地址提示都按手机写。
     expect(find.text('① 电脑运行主机'), findsOneWidget);
     expect(find.textContaining('adb reverse tcp:18820 tcp:18820'), findsOneWidget);
-    expect(find.textContaining('远程填 https://'), findsOneWidget);
+    expect(find.textContaining('经转发服务器'), findsWidgets);
     expect(tester.takeException(), isNull);
 
     await tester.ensureVisible(find.text('进入演示模式'));

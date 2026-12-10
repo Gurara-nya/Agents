@@ -91,9 +91,7 @@ class _WorktreeMergeDialogState extends State<_WorktreeMergeDialog> {
       final res = await app.backend.mergeWorktree(widget.roomId, widget.memberId, action: action);
       if (!mounted) return;
       setState(() => _preview = res);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        toastBar(action == 'merge' ? '已将 ${widget.memberName} 的 Worktree 合并回主工作区' : '已执行清理'),
-      );
+      Toasts.of(context).show(action == 'merge' ? '已将 ${widget.memberName} 的 Worktree 合并回主工作区' : '已执行清理');
     } on Object catch (e) {
       if (mounted) setState(() => _error = describeMemberError(e));
     } finally {

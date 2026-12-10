@@ -7,12 +7,12 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
-import '../widgets/glass.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
 
-/// 新的原生权限请求从顶部滑入；处理后或超时自动收起。
+/// 新的原生权限请求出现在全应用统一的提示层里（和其他提示同一位置、外观与动画）；
+/// 在别处处理掉、点「稍后处理」或 14 秒后自动收起。
 class ApprovalToastHost extends StatefulWidget {
   const ApprovalToastHost({super.key, required this.child});
   final Widget child;
@@ -23,13 +23,15 @@ class ApprovalToastHost extends StatefulWidget {
 
 class _ApprovalToastHostState extends State<ApprovalToastHost> {
   AppController? _app;
+  ToastSink? _toasts;
   final Set<String> _seen = {};
-  ApprovalRequest? _current;
-  Timer? _timer;
+  String? _currentId;
+  ToastHandle? _handle;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _toasts = Toasts.of(context);
     final app = AppScope.read(context);
     if (!identical(app, _app)) {
       _app?.pendingApprovals.removeListener(_onChange);
@@ -41,7 +43,7 @@ class _ApprovalToastHostState extends State<ApprovalToastHost> {
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _handle?.close();
     _app?.pendingApprovals.removeListener(_onChange);
     super.dispose();
   }
@@ -49,76 +51,46 @@ class _ApprovalToastHostState extends State<ApprovalToastHost> {
   void _onChange() {
     if (!mounted) return;
     final list = _app!.pendingApprovals.value;
-    var next = _current;
-    if (next != null && !list.any((a) => a.id == next!.id)) next = null;
+    if (_currentId != null && !list.any((a) => a.id == _currentId)) _dismiss();
     final fresh = list.where((a) => !_seen.contains(a.id)).toList();
-    if (fresh.isNotEmpty) {
-      _seen.addAll(fresh.map((a) => a.id));
-      next = fresh.last;
-      _timer?.cancel();
-      _timer = Timer(const Duration(seconds: 14), _dismiss);
-    }
-    if (!identical(next, _current)) setState(() => _current = next);
+    if (fresh.isEmpty) return;
+    _seen.addAll(fresh.map((a) => a.id));
+    final next = fresh.last;
+    _handle?.close();
+    _currentId = next.id;
+    _handle = (_toasts ?? Toasts.of(context)).custom(
+      'approval',
+      (context) => _Toast(approval: next, onLater: _dismiss, onView: () => _view(next)),
+      duration: const Duration(seconds: 14),
+      onTimeout: () {
+        _handle = null;
+        _currentId = null;
+      },
+    );
   }
 
   void _dismiss() {
-    _timer?.cancel();
-    _timer = null;
-    if (mounted) setState(() => _current = null);
+    _handle?.close();
+    _handle = null;
+    _currentId = null;
+  }
+
+  void _view(ApprovalRequest approval) {
+    _dismiss();
+    if (!mounted) return;
+    final app = AppScope.read(context);
+    final targetRoomId = approval.roomId;
+    if (app.roomId != targetRoomId) {
+      app.selectRoom(targetRoomId, syncProject: true);
+    }
+    app.showContext(ContextTab.approvals);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final top = MediaQuery.paddingOf(context).top;
-    return Stack(
-      children: [
-        Positioned.fill(child: widget.child),
-        Positioned(
-          // 停在标题栏下方，不遮住圆桌标题和右上角工具。
-          top: top + (MediaQuery.sizeOf(context).width < 720 ? 64 : 76),
-          left: 12,
-          right: 12,
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: AnimatedSwitcher(
-              duration: Motion.slow,
-              reverseDuration: Motion.medium,
-              // 从顶部弹入（不用透明度：玻璃在半透明图层里会失去模糊）。
-              transitionBuilder: (child, a) {
-                final curved = CurvedAnimation(parent: a, curve: Motion.spring, reverseCurve: Curves.easeInCubic);
-                return SlideTransition(
-                  position: Tween(begin: const Offset(0, -1.6), end: Offset.zero).animate(curved),
-                  child: ScaleTransition(scale: Tween(begin: 0.9, end: 1.0).animate(curved), child: child),
-                );
-              },
-              child: _current == null
-                  ? const SizedBox.shrink(key: ValueKey('none'))
-                  : ConstrainedBox(
-                      key: ValueKey(_current!.id),
-                      constraints: const BoxConstraints(maxWidth: 560),
-                      child: _Toast(
-                        approval: _current!,
-                        onLater: _dismiss,
-                        onView: () {
-                          final targetRoomId = _current?.roomId;
-                          _dismiss();
-                          final app = AppScope.read(context);
-                          if (targetRoomId != null && app.roomId != targetRoomId) {
-                            app.selectRoom(targetRoomId, syncProject: true);
-                          }
-                          app.showContext(ContextTab.approvals);
-                        },
-                      ),
-                    ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => widget.child;
 }
 
-/// 紧凑的玻璃提醒胶囊：谁 · 要做什么 · 命令，一行内直接批准或拒绝。
+/// 审批提醒的内容：谁 · 要做什么 · 命令，一行内直接批准或拒绝。
 class _Toast extends StatefulWidget {
   const _Toast({required this.approval, required this.onLater, required this.onView});
   final ApprovalRequest approval;
@@ -139,7 +111,7 @@ class _ToastState extends State<_Toast> {
     } on Object catch (e) {
       if (!mounted) return;
       setState(() => _busy = null);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('提交失败：$e'));
+      Toasts.of(context).show('提交失败：$e');
     }
   }
 
@@ -152,11 +124,8 @@ class _ToastState extends State<_Toast> {
     final reject = a.options.where((o) => !o.kind.isAllow).firstOrNull;
     return Material(
       type: MaterialType.transparency,
-      child: LiquidGlass(
-        radius: 24,
-        elevation: 1.8,
-        interactive: true,
-        padding: const EdgeInsets.fromLTRB(8, 7, 7, 7),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 1),
         child: Row(
           children: [
             MemberAvatar(memberId: a.memberId, size: 34, status: MemberStatus.awaitingApproval),

@@ -23,6 +23,8 @@ import '../sidebar/sidebar.dart';
 import '../widgets/common.dart';
 import '../widgets/page_reveal.dart';
 import 'approval_toast.dart';
+import 'offline_notice.dart';
+import 'update_notice.dart';
 import 'page_stack.dart';
 import '../widgets/fit_text.dart';
 
@@ -320,7 +322,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
       child: Focus(focusNode: _keys, child: Scaffold(
         backgroundColor: Colors.transparent,
         body: ApprovalToastHost(
-          child: LayoutBuilder(
+          child: OfflineNotice(child: UpdateNotice(child: LayoutBuilder(
             builder: (context, cons) {
               final w = cons.maxWidth;
               final compact = w < Breakpoints.medium;
@@ -346,7 +348,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
                 child: body,
               );
             },
-          ),
+          ))),
         ),
       )),
     );

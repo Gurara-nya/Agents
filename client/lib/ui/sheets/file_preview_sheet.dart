@@ -174,18 +174,18 @@ String? _deriveLocalAbsPath(AppController app, PreviewTarget target) {
 Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget) async {
   final app = AppScope.read(context);
   final target = _normalizeTarget(app, rawTarget);
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final toasts = Toasts.of(context);
   try {
     final Uint8List bytes;
     final String filename;
     if (target.isLocalOnly) {
       if (!app.isLocalHost || isPhone) {
-        messenger?.showSnackBar(toastBar('此路径不在已登记项目内，远程连接无法直接读取'));
+        toasts.show('此路径不在已登记项目内，远程连接无法直接读取');
         return;
       }
       final f = File(target.localPath!);
       if (!f.existsSync()) {
-        messenger?.showSnackBar(toastBar('本地文件不存在：${target.localPath}'));
+        toasts.show('本地文件不存在：${target.localPath}');
         return;
       }
       bytes = await f.readAsBytes();
@@ -206,7 +206,7 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
     if (Platform.isAndroid) {
       // 系统“另存为”：用户选位置，原生侧把内容写进去；取消时返回 null。
       final saved = await RemoteBackend.platform.invokeMethod<String>('saveBytes', {'filename': filename, 'bytes': bytes});
-      if (saved != null) messenger?.showSnackBar(toastBar('已保存：$saved'));
+      if (saved != null) toasts.show('已保存：$saved');
       return;
     }
     String? destPath;
@@ -229,20 +229,17 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
     }
     final file = File(destPath);
     await file.writeAsBytes(bytes, flush: true);
-    messenger?.showSnackBar(
-      toastBar('已保存到 ${file.path}', action: Platform.isWindows
-            ? SnackBarAction(
-                label: '打开位置',
-                onPressed: () {
-                  unawaited(RemoteBackend.platform
-                      .invokeMethod<void>('revealLocalPath', {'path': file.path})
-                      .catchError((Object _) {}));
-                },
-              )
-            : null),
+    toasts.show(
+      '已保存到 ${file.path}',
+      actionLabel: Platform.isWindows ? '打开位置' : null,
+      onAction: Platform.isWindows
+          ? () => unawaited(RemoteBackend.platform
+              .invokeMethod<void>('revealLocalPath', {'path': file.path})
+              .catchError((Object _) {}))
+          : null,
     );
   } on Object catch (e) {
-    messenger?.showSnackBar(toastBar('下载失败：$e'));
+    toasts.show('下载失败：$e');
   }
 }
 
@@ -250,9 +247,9 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
 Future<void> revealPreviewTarget(BuildContext context, PreviewTarget rawTarget) async {
   final app = AppScope.read(context);
   final target = _normalizeTarget(app, rawTarget);
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final toasts = Toasts.of(context);
   if (!app.canRevealLocalFiles || target.isAttachment) {
-    messenger?.showSnackBar(toastBar(target.isAttachment ? '消息附件托管在主机附件库中，请使用「下载」保存到本地' : '远程连接不支持直接打开宿主文件位置，请使用「下载」'));
+    toasts.show(target.isAttachment ? '消息附件托管在主机附件库中，请使用「下载」保存到本地' : '远程连接不支持直接打开宿主文件位置，请使用「下载」');
     return;
   }
   try {
@@ -263,20 +260,20 @@ Future<void> revealPreviewTarget(BuildContext context, PreviewTarget rawTarget) 
           ? await app.backend.revealArtifact(target.roomId!, target.artifactId!)
           : await app.backend.revealProjectFile(target.projectId!, target.path!);
       if (app.isDemo) {
-        messenger?.showSnackBar(toastBar('演示模式模拟打开位置：$absPath'));
+        toasts.show('演示模式模拟打开位置：$absPath');
       } else {
-        messenger?.showSnackBar(toastBar('已在资源管理器中定位：$absPath'));
+        toasts.show('已在资源管理器中定位：$absPath');
       }
       return;
     }
     final abs = _deriveLocalAbsPath(app, target);
     if (abs == null || !Platform.isWindows) {
-      messenger?.showSnackBar(toastBar('无法确定本地文件路径，请先升级/重启本机宿主或改用「下载」'));
+      toasts.show('无法确定本地文件路径，请先升级/重启本机宿主或改用「下载」');
       return;
     }
     final native = abs.replaceAll('/', r'\');
     if (!File(native).existsSync() && !Directory(native).existsSync()) {
-      messenger?.showSnackBar(toastBar('本机未找到文件：$native'));
+      toasts.show('本机未找到文件：$native');
       return;
     }
     try {
@@ -284,9 +281,9 @@ Future<void> revealPreviewTarget(BuildContext context, PreviewTarget rawTarget) 
     } on MissingPluginException {
       await Process.start('explorer.exe', [Directory(native).existsSync() ? native : '/select,$native'], runInShell: false);
     }
-    messenger?.showSnackBar(toastBar('已在资源管理器中定位：$native'));
+    toasts.show('已在资源管理器中定位：$native');
   } on Object catch (e) {
-    messenger?.showSnackBar(toastBar('打开所在位置失败：$e'));
+    toasts.show('打开所在位置失败：$e');
   }
 }
 
@@ -387,12 +384,12 @@ Future<void> showFileContextMenu(
     case 'copy_path':
       await Clipboard.setData(ClipboardData(text: ref.localAbsolutePath ?? ref.rawPath));
       if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制文件路径', duration: Duration(milliseconds: 1400)));
+        Toasts.of(context).show('已复制文件路径', duration: Duration(milliseconds: 1400));
       }
     case 'copy_name':
       await Clipboard.setData(ClipboardData(text: ref.fileName));
       if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制文件名', duration: Duration(milliseconds: 1400)));
+        Toasts.of(context).show('已复制文件名', duration: Duration(milliseconds: 1400));
       }
   }
 }
@@ -456,6 +453,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       }
       _page = p;
     });
+    var showingCache = false;
     try {
       final t = _normalizeTarget(app, _target);
       if (t.isLocalOnly) {
@@ -463,6 +461,23 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
         return;
       }
       final line = append ? null : _citationLine;
+      if (!append) {
+        // 打开过的文件先显示本机缓存里的那一份，同时向主机核对（没变时主机回 304，不重传）。
+        final request = t.isAttachment
+            ? FilePreviewRequest.attachment(t.roomId!, t.attachmentId!, page: p, offset: offset, limit: 80, line: line)
+            : t.isArtifact
+                ? FilePreviewRequest.artifact(t.roomId!, t.artifactId!, page: p, offset: offset, limit: 80, line: line)
+                : FilePreviewRequest.projectFile(t.projectId!, t.path!, page: p, offset: offset, limit: 80, line: line);
+        final cached = await app.backend.cachedPreview(request);
+        if (cached != null && mounted && seq == _loadSeq) {
+          showingCache = true;
+          setState(() {
+            _data = cached;
+            _loading = false;
+          });
+          if (cached.canRenderRaster && !_pdfTextMode) unawaited(_loadRaster(p));
+        }
+      }
       final res = t.isAttachment
           ? await app.backend.previewAttachment(t.roomId!, t.attachmentId!, page: p, offset: offset, limit: 80, line: line)
           : t.isArtifact
@@ -516,6 +531,11 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       }
     } on Object catch (e) {
       if (!mounted || seq != _loadSeq) return;
+      if (showingCache && !(e is BackendException && e.status != null)) {
+        // 连不上主机：继续显示本机缓存的那一份。
+        Toasts.of(context).show('暂时连不上主机，显示的是上次打开时的内容');
+        return;
+      }
       if (!append && e is BackendException && e.status == 404 && widget.fallback != null && _target != widget.fallback) {
         _target = widget.fallback!;
         await _load(page: p);
@@ -648,7 +668,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       final opened = await RemoteBackend.platform.invokeMethod<bool>('openUrl', {'url': uri.toString()});
       if (opened != true) throw const FormatException('手机上没有可用的播放器或浏览器');
     } on Object catch (e) {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('播放失败：$e'));
+      if (mounted) Toasts.of(context).show('播放失败：$e');
     } finally {
       if (mounted) setState(() => _openingMedia = false);
     }
@@ -697,7 +717,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       if (d?.text?.isNotEmpty == true)
         (label: '复制', icon: Icons.content_copy_rounded, run: () {
           Clipboard.setData(ClipboardData(text: d!.text!));
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('已复制预览内容'));
+          Toasts.of(context).show('已复制预览内容');
         }),
       if (_target.readableOn(app))
         (label: _downloading ? '正在下载…' : '下载', icon: Icons.download_rounded, run: _downloading ? null : _download),

@@ -10,6 +10,14 @@ from .wizard import add_wizard
 UPGRADE_CODE = "{B40513C5-72DB-49D0-857B-29DCD4A043C9}"
 SETTINGS_KEY = r"Software\AgentsWorkbench\AgentsHost"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+# Relay settings asked by the wizard; kept in SETTINGS_KEY so upgrades show them again and the host reads them.
+RELAY_VALUES = (
+    ("RelayServer", "RELAYSERVER"),
+    ("RelayPort", "RELAYPORT"),
+    ("RelayKey", "RELAYKEY"),
+    ("RelayName", "RELAYNAME"),
+    ("RelayFingerprint", "RELAYFP"),
+)
 
 
 def guid(name):
@@ -105,6 +113,12 @@ def payload(msi, db, folder):
         "Registry",
         [
             ("SavedPort", 1, SETTINGS_KEY, "Port", "[HOSTPORT]", "Settings"),
+            ("SavedRelayEnabled", 1, SETTINGS_KEY, "RelayEnabled", "[RELAYENABLED]", "Settings"),
+            ("SavedRelayServer", 1, SETTINGS_KEY, "RelayServer", "[RELAYSERVER]", "Settings"),
+            ("SavedRelayPort", 1, SETTINGS_KEY, "RelayPort", "[RELAYPORT]", "Settings"),
+            ("SavedRelayKey", 1, SETTINGS_KEY, "RelayKey", "[RELAYKEY]", "Settings"),
+            ("SavedRelayName", 1, SETTINGS_KEY, "RelayName", "[RELAYNAME]", "Settings"),
+            ("SavedRelayFingerprint", 1, SETTINGS_KEY, "RelayFingerprint", "[RELAYFP]", "Settings"),
             (
                 "LoginEntry",
                 1,
@@ -117,6 +131,7 @@ def payload(msi, db, folder):
     )
     shortcuts = (
         ("StartHost", "Start|启动 AgentsHost", "[#HostExe]", "start --port [HOSTPORT]", "启动主机并显示连接地址和配对步骤"),
+        ("HostSettings", "Settings|主机设置", "[#HostExe]", "settings --port [HOSTPORT]", "远程访问（经你的服务器转发）、配对码和已配对设备"),
         ("DiagnoseHost", "Diagnose|环境诊断", "[#HostExe]", "diagnose --port [HOSTPORT]", "连不上或成员不回答时，查看原因和解决办法"),
         ("Guide", "Guide|使用指南", "[INSTALLFOLDER]QUICKSTART.txt", None, "第一次连接、安装 AI 工具和升级的说明"),
     )
@@ -142,9 +157,15 @@ def sequences(msi, db, version):
         [
             ("PortLookup", 1, SETTINGS_KEY, "Port", 18),
             ("LoginLookup", 1, RUN_KEY, "AgentsHostBackend", 18),
-        ],
+        ]
+        + [(f"{name}Lookup", 1, SETTINGS_KEY, name, 18) for name, _ in RELAY_VALUES],
     )
-    msi.add_data(db, "AppSearch", [("SAVEDPORT", "PortLookup"), ("SAVEDLOGIN", "LoginLookup")])
+    msi.add_data(
+        db,
+        "AppSearch",
+        [("SAVEDPORT", "PortLookup"), ("SAVEDLOGIN", "LoginLookup")]
+        + [(f"SAVED{prop}", f"{name}Lookup") for name, prop in RELAY_VALUES],
+    )
     msi.add_data(
         db,
         "CustomAction",
@@ -157,7 +178,12 @@ def sequences(msi, db, version):
             ("MaintenanceCaption", 51, "ApplyCaption", "保存并修复"),
             ("RepairInstalled", 51, "REINSTALL", "ALL"),
             ("StartHost", 18 + 192, "HostExe", "start --port [HOSTPORT]"),
-        ],
+            ("DefaultRelayPort", 51, "RELAYPORT", "18900"),
+            ("DefaultRelayName", 51, "RELAYNAME", "[ComputerName]"),
+            ("RelayOn", 51, "RELAYENABLED", "1"),
+            ("RelayOff", 51, "RELAYENABLED", "0"),
+        ]
+        + [(f"Read{prop}", 51, prop, f"[SAVED{prop}]") for _, prop in RELAY_VALUES],
     )
     msi.add_data(
         db,
@@ -179,6 +205,14 @@ def sequences(msi, db, version):
                 'REMOVE="ALL" OR AUTOSTART="0" OR AUTOSTART="1"',
                 "AUTOSTART 请填写 0 或 1。",
             ),
+            (
+                'REMOVE="ALL" OR NOT RELAYSERVER OR RELAYKEY',
+                "填写了转发服务器（RELAYSERVER）时也要填写转发密钥（RELAYKEY）。",
+            ),
+            (
+                'REMOVE="ALL" OR NOT RELAYSERVER OR (RELAYPORT >= 1 AND RELAYPORT <= 65535)',
+                "转发端口（RELAYPORT）必须是 1 至 65535 的整数。",
+            ),
         ],
     )
     common = [
@@ -188,7 +222,12 @@ def sequences(msi, db, version):
         ("DefaultPort", "NOT HOSTPORT", 402),
         ("ReadLogin", "NOT AUTOSTART AND SAVEDLOGIN", 403),
         ("DefaultLogin", "NOT AUTOSTART", 404),
-        ("LaunchConditions", None, 410),
+    ]
+    common += [(f"Read{prop}", f"NOT {prop} AND SAVED{prop}", 405 + i) for i, (_, prop) in enumerate(RELAY_VALUES)]
+    common += [
+        ("DefaultRelayPort", "NOT RELAYPORT", 407 + len(RELAY_VALUES)),
+        ("DefaultRelayName", "NOT RELAYNAME", 408 + len(RELAY_VALUES)),
+        ("LaunchConditions", None, 420),
         ("CostInitialize", None, 800),
         ("FileCost", None, 900),
         ("CostFinalize", None, 1000),
@@ -230,7 +269,11 @@ def sequences(msi, db, version):
         db,
         "InstallExecuteSequence",
         common
-        + [("RepairInstalled", "Installed AND NOT REMOVE AND NOT REINSTALL", 420)]
+        + [
+            ("RepairInstalled", "Installed AND NOT REMOVE AND NOT REINSTALL", 425),
+            ("RelayOn", "RELAYSERVER AND RELAYKEY", 430),
+            ("RelayOff", "NOT (RELAYSERVER AND RELAYKEY)", 431),
+        ]
         + [(name, None, pos) for name, pos in actions],
     )
 
@@ -279,8 +322,10 @@ def build(folder, target, version):
                 ("ARPNOMODIFY", "1"),
                 (
                     "SecureCustomProperties",
-                    "OLDERPRODUCT;NEWERPRODUCT;HOSTPORT;AUTOSTART;INSTALLFOLDER;HOSTMENU",
+                    "OLDERPRODUCT;NEWERPRODUCT;HOSTPORT;AUTOSTART;INSTALLFOLDER;HOSTMENU;"
+                    "RELAYSERVER;RELAYPORT;RELAYKEY;RELAYNAME;RELAYFP;RELAYENABLED",
                 ),
+                ("MsiHiddenProperties", "RELAYKEY;SAVEDRELAYKEY"),
                 ("MSIRESTARTMANAGERCONTROL", "DisableShutdown"),
                 ("DefaultUIFont", "Body"),
                 ("ErrorDialog", "SystemErrorDlg"),

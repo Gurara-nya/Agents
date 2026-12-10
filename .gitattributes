@@ -3,3 +3,5 @@
 *.yml text eol=lf
 *.yaml text eol=lf
 *.bat text eol=crlf
+# Deployed to Linux servers as-is (shebang, sha256 in the deploy prompt).
+server/room_server/relay/*.py text eol=lf

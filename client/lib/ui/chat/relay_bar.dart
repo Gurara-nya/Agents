@@ -103,7 +103,7 @@ class _Strip extends StatelessWidget {
     void runAction(Future<void> Function() fn) {
       unawaited(fn().catchError((Object e) {
         if (context.mounted) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(toastBar('操作失败：$e'));
+          Toasts.of(context).show('操作失败：$e');
         }
       }));
     }

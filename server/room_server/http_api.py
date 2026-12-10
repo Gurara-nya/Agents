@@ -30,6 +30,7 @@ from .file_api import FileApi, local_only, reveal_route
 from .file_store import ApiError, disk_error, number
 from .fleet import Conflict, Fleet
 from .hooks import HookBus
+from .http_cache import CONTENT_HASH, CURSOR, IF_CONTENT_HASH, finish, json_result, slim_message, slim_messages
 from .host_settings import HostSettings
 from .ledger import Ledger, digest
 from .mcp_tools import McpRouter
@@ -38,8 +39,10 @@ from .message_events import LegacyMessages, event_mode
 from .minutes_service import MinutesService
 from .models import utc_now_iso
 from .projects import discover
+from .relay_link import FORWARDED_HOST, RelayLink
 from .room_pages import approval_page, bounded_extras, minutes_page
 from .scheduler import Scheduler
+from .settings_page import SettingsPage
 from .storage import RoomDatabase
 from .table_routes import TableRoutes
 from .timeline_search import TimelineSearch
@@ -47,6 +50,7 @@ from .version import HOST_VERSION
 from .work_items import WorkItems
 
 REQUEST_ID = web.RequestKey("request_id", str) if hasattr(web, "RequestKey") else "request_id"
+LOOPBACK_NAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 CORS_ORIGIN = web.RequestKey("cors", str) if hasattr(web, "RequestKey") else "cors"
 
 
@@ -70,6 +74,7 @@ class RoomHttpServer(TableRoutes):
             raise ValueError("宿主仅监听回环接口")
         self.db, self.hooks, self.board, self.minutes, self.mcp = db, hooks, board, minutes, mcp
         self.host, self.port = host, port
+        self.data_dir = Path(data_dir).resolve() if data_dir is not None else None
         self.s = Ledger(db)
         self.f = Fleet(self.s, data_dir or Path.cwd(), **({"factory": factory} if factory else {}))
         self.production = live_scribe
@@ -110,9 +115,14 @@ class RoomHttpServer(TableRoutes):
         self.allowed_origins = {
             s.strip().rstrip("/") for s in os.environ.get("AGENTS_UI_ORIGINS", "").split(",") if s.strip()
         }
-        self.allowed_hosts = {"127.0.0.1", "localhost", "::1"} | {
+        self.trusted_hosts = {"127.0.0.1", "localhost", "::1"} | {
             v.strip().lower() for v in os.environ.get("AGENTS_HOST_NAMES", "").split(",") if v.strip()
         }
+        # Requests from the user's relay server arrive with Host: relay.invalid and X-Forwarded-For, so they
+        # pass the host check but are never treated as local (settings page, /mcp, reveal stay local-only).
+        self.allowed_hosts = self.trusted_hosts | {FORWARDED_HOST}
+        self.relay = RelayLink(self.data_dir) if self.data_dir else None
+        self.settings_page = SettingsPage(self)
 
     def renew_pairing(self):
         self.pair_code = f"{secrets.randbelow(1000000):06d}"
@@ -138,6 +148,9 @@ class RoomHttpServer(TableRoutes):
             with self.s.transaction():
                 self.s.sql.execute("DELETE FROM member_tokens")
         self.f.url = f"http://127.0.0.1:{self.port}/mcp"
+        self.settings_page.publish()
+        if self.relay:
+            await self.relay.start(self.port)
         self.q.recovery = asyncio.create_task(self.q.recover())
 
         def prepare_existing(task):
@@ -177,6 +190,9 @@ class RoomHttpServer(TableRoutes):
     async def stop(self):
         self.db.event_listener = None
         self.wake_streams()
+        if self.relay:
+            await self.relay.close()
+        self.settings_page.withdraw()
         await self.orchestrator.e.conductor.close()
         await self.autocomplete.close()
         await self.search.close()
@@ -201,7 +217,8 @@ class RoomHttpServer(TableRoutes):
             response.headers["Access-Control-Allow-Origin"] = req[CORS_ORIGIN]
             response.headers["Vary"] = "Origin"
             response.headers["Access-Control-Expose-Headers"] = (
-                "ETag, X-Source-ETag, Content-Length, Content-Range, Accept-Ranges, Content-Disposition, X-Request-Id"
+                "ETag, X-Source-ETag, Content-Length, Content-Range, Accept-Ranges, Content-Disposition, X-Request-Id, "
+                f"{CONTENT_HASH}, {CURSOR}"
             )
 
     @staticmethod
@@ -237,6 +254,18 @@ class RoomHttpServer(TableRoutes):
         )
 
     async def handle(self, req):
+        return await finish(req, await self._handle(req))
+
+    def health(self):
+        return {
+            "protocol": 1,
+            "appId": "agents-host",
+            "name": socket.gethostname(),
+            "version": HOST_VERSION,
+            "runtimes": ["Codex App Server", "Agy ACP", "DeepSeek Harness ACP"],
+        }
+
+    async def _handle(self, req):
         incoming = req.headers.get("X-Request-Id", "")
         req[REQUEST_ID] = incoming if re.fullmatch("[A-Za-z0-9._-]{1,80}", incoming) else uuid.uuid4().hex
         try:
@@ -259,11 +288,15 @@ class RoomHttpServer(TableRoutes):
                     status=204,
                     headers={
                         "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS",
-                        "Access-Control-Allow-Headers": "Authorization, Content-Type, If-Match, If-None-Match, If-Range, Range, X-Request-Id",
+                        "Access-Control-Allow-Headers": "Authorization, Content-Type, If-Match, If-None-Match, If-Range, Range, X-Request-Id, "
+                        + IF_CONTENT_HASH,
                         "Access-Control-Max-Age": "300",
                     },
                 )
             if req.path == "/mcp" and req.method == "POST":
+                if (hostname or "").lower() not in LOOPBACK_NAMES:
+                    # Native runtimes reach MCP at 127.0.0.1; never through a published domain.
+                    raise ApiError(403, "local_only", "成员工具接口只接受本机连接")
                 status, data = await self.mcp.handle_jsonrpc(
                     await req.json(), authorization=req.headers.get("Authorization")
                 )
@@ -272,19 +305,13 @@ class RoomHttpServer(TableRoutes):
                     if data is not None
                     else web.Response(status=status)
                 )
+            if self.settings_page.handles(req.path):
+                return await self.settings_page.handle(req)
             if not req.path.startswith("/api/v1/"):
                 raise web.HTTPNotFound()
             parts = req.path[len("/api/v1/") :].strip("/").split("/")
             if parts == ["health"] and req.method == "GET":
-                return web.json_response(
-                    {
-                        "protocol": 1,
-                        "appId": "agents-host",
-                        "name": socket.gethostname(),
-                        "version": HOST_VERSION,
-                        "runtimes": ["Codex App Server", "Agy ACP", "DeepSeek Harness ACP"],
-                    }
-                )
+                return web.json_response(self.health())
             if len(parts) == 2 and parts[0] == "views":
                 return await self.files.view(req, parts[1])
             if parts == ["pair"] and req.method == "POST":
@@ -344,7 +371,14 @@ class RoomHttpServer(TableRoutes):
             result = await self.route(req.method, parts, dict(req.query), body, device)
             if isinstance(result, web.StreamResponse):
                 return result
-            return web.json_response(result)
+            if parts == ["bootstrap"] and isinstance(result, dict):
+                # One round trip instead of three when connecting from far away (relay, phone).
+                result = {**result, "host": self.health(), "capabilities": self.files.capabilities(req)}
+                # 客户端「检查更新」去这台主机所连的转发服务器（主机 1.12 起）。
+                updates = self.relay.update_source() if self.relay else None
+                if updates:
+                    result["updates"] = updates
+            return json_result(req, result)
         except ApiError as e:
             return self.error(req, e.status, e.code, str(e), e.details)
         except Conflict as e:
@@ -429,8 +463,8 @@ class RoomHttpServer(TableRoutes):
         return dict(
             room=self.s.room(room, device),
             cursor=self.s.cursor(),
-            messages=self.s.messages(
-                room, min(500, max(1, int(query.get("limit", 80)))), query.get("before")
+            messages=slim_messages(
+                self.s.messages(room, min(500, max(1, int(query.get("limit", 80)))), query.get("before"))
             ),
             members=self.members(room),
             scribe=self.q.scribe_info(room),
@@ -620,9 +654,10 @@ class RoomHttpServer(TableRoutes):
             if not sub and method == "GET":
                 return self.snapshot(room, device, query)
             if len(sub) == 2 and sub[0] == "messages" and method == "GET":
-                return self.s.message(room, sub[1])
+                return slim_message(self.s.message(room, sub[1]))
             if sub == ["messages"] and method == "GET":
-                return self.s.timeline.page(room, query)
+                page = self.s.timeline.page(room, query)
+                return {**page, "items": slim_messages(page["items"])}
             if sub == ["rounds"] and method == "GET":
                 return self.s.timeline.rounds(room, query)
             if len(sub) == 3 and sub[0] == "rounds" and sub[2] == "flow" and method == "GET":
