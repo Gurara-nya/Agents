@@ -287,6 +287,9 @@ MemberStyle memberStyle(String id, {String? name}) {
 /// 品牌渐变：三位成员的颜色串在一起（只用于标志和少量装饰）。
 const brandGradient = [Color(0xFFB59CFF), Color(0xFF4FE3C8), Color(0xFFFFC069)];
 
+/// 浅色界面上的成员色：同一组颜色调深一些，小号光球在白底上也看得清（加载动画用）。
+const brandGradientOnLight = [Color(0xFF6E5BF5), Color(0xFF1C9FD8), Color(0xFFF2862E)];
+
 /// 圆角体系：外层面板与内层元素同心（外圆角 = 内圆角 + 内边距）。
 abstract final class Radii {
   static const double window = 24;

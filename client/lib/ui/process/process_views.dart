@@ -19,6 +19,7 @@ import '../widgets/bounded_scroll.dart';
 import '../widgets/common.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 工作过程的通用渲染：终端输出（ANSI 颜色）、逐文件差异、步骤图标与一行摘要、用量。
 /// 时间线里的“工作过程”卡、流程视图的成员卡片和详情面板共用。
@@ -176,7 +177,7 @@ class _TerminalBlockState extends State<TerminalBlock> {
                   ),
                   const SizedBox(width: 8),
                   if (w.status.isLive)
-                    SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: c.accent))
+                    SizedBox(width: 12, height: 12, child: OrbitSpinner())
                   else if (w.exitCode != null)
                     Tag('exit ${w.exitCode}', color: w.exitCode == 0 ? c.success : c.danger, mono: true)
                   else if (failed)
@@ -548,7 +549,7 @@ class StepStatusIcon extends StatelessWidget {
       child: switch (status) {
         StepStatus.running || StepStatus.pending => Padding(
             padding: EdgeInsets.all(size * 0.12),
-            child: CircularProgressIndicator(strokeWidth: 1.5, color: ink),
+            child: OrbitSpinner(color: ink),
           ),
         StepStatus.waiting => Icon(Icons.front_hand_rounded, size: size, color: c.warning),
         StepStatus.done => Icon(Icons.check_rounded, size: size, color: c.success),
@@ -757,7 +758,7 @@ class _StopTurnButtonState extends State<StopTurnButton> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (_stopping)
-              SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.4, color: c.danger))
+              SizedBox(width: 10, height: 10, child: OrbitSpinner(color: c.danger))
             else
               Icon(Icons.stop_circle_outlined, size: widget.compact ? 12 : 14, color: c.danger),
             const SizedBox(width: 4),

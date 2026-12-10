@@ -16,7 +16,7 @@ import '../../state/app_controller.dart';
 import '../context/diff_view.dart';
 import '../widgets/code_viewer.dart';
 import '../widgets/common.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/markdown_text.dart';
 import 'sheet.dart';
 import '../widgets/toast.dart';
@@ -777,7 +777,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
   Widget _buildBody(BuildContext context, FilePreviewData? d) {
     final c = context.colors;
     if (_loading) {
-      return const FlowLoading('正在读取文件');
+      return const OrbitLoading('正在读取文件');
     }
     if (_error != null) {
       return Center(
@@ -825,7 +825,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
           if (d.pages != null && d.pages! > 1) _pager(context, d.pages!),
           Expanded(
             child: _loadingRaster
-                ? const FlowLoading('正在加载页面图像')
+                ? const OrbitLoading('正在加载页面图像')
                 : _raster != null
                     ? InteractiveViewer(
                         minScale: 0.4,

@@ -449,6 +449,13 @@ Windows 0.2.0 的连接、全机目录、会话移交、持久化与真实模型
 - **闲置时不出帧**（[app.dart](client/lib/app.dart) `_IdleWatcher`，`DecorBeat.setAsleep`）：20 秒没有触摸、鼠标和键盘操作，也没有成员在工作或输出时，装饰动画（壁纸、光环、跳动的点）整体休眠，界面一帧都不画；窗口缩到托盘或切到后台时也休眠。一有操作或新动静立刻醒来。
 - 回归测试：`test/toast_test.dart`（盖在对话框之上、到时收起、去重、最多三条、点按关闭、带按钮、自绘提示、没有提示层时挂到 Overlay）；`test/local_cache_test.dart` 新增离线查看端到端；`test/update_test.dart`（版本比较、分块 SHA-256、HTTPS 固定证书下载与断点续传、校验失败删除、证书不对拒绝、按平台选安装包）；`test/adaptive_test.dart` 新增装饰动画休眠；转发服务器 `tests/test_relay.py` 新增发布与下载（公开只读、Range、HEAD、416、文件名校验、旧包清理）。
 
+## 1.13：新的加载动画「圆桌轨道」（2026-12-10 · 只改客户端，任何版本的主机都可以）
+
+- **[orbit_loading.dart](client/lib/ui/widgets/orbit_loading.dart)** 替换原来的流动线条 `FlowLoading` 和系统转圈 `CircularProgressIndicator`：三颗成员色光球沿倾斜的椭圆追逐，角度 `a = 2πp + 0.9·sin 2πp + π/2`，经过前方（下方）时最快、绕到后方几乎停住，于是时而聚拢时而散开；按深度排序，近大远小、近亮远暗，和 [OrbitLogo](client/lib/ui/widgets/orbit_logo.dart) 同一套图形。一圈 1.8 秒，按屏幕刷新率出帧（装饰节拍约 30 帧，前方最快处会一跳一跳，所以不用）。
+- **`OrbitLoading(说明)`**：整块区域的等待（读取圆桌、打开文件、连接主机…），112×68 的图形带拖尾（每颗 6 个影子，前方拉开、后方叠住）和光晕，下面一行说明；空间不够时整体等比缩小。**`OrbitSpinner(size, color)`**：按钮、标签和状态行里的小号，跟随父级尺寸，椭圆更圆、没有拖尾；给了颜色（主按钮上的白色、状态色、危险色）就画成单色，不给用成员色；不到 11 像素只画光球。浅色界面用调深的成员色 `brandGradientOnLight`，小号光球在白底上也看得清。圆桌顶部的同步提示改成胶囊：小号图形 + “正在同步圆桌”。
+- **减弱动效**（系统设置或应用里的「减弱动效」）：光球停在三角站位（90°、210°、330°），只留 2.4 秒一次的呼吸（透明度和大小轻微起伏）。启动第一帧（`StartupSurface`）画静止的图形。
+- 回归测试：`test/orbit_loading_test.dart`（一圈 1.8 秒、不显示说明时读屏仍可读到、小号跟随父级与单色、减弱动效只呼吸且可切回、浅色配色、移除后不留动画）。
+
 ## 代码结构
 
 ```
@@ -473,6 +480,7 @@ client/
                chat/path_completion（输入框路径补全）· sheets/file_finder_sheet（Ctrl+P 项目文件）
                sheets/shortcuts_sheet（Ctrl+/ 快捷键）· sheets/whats_new_sheet（本版新功能）
                widgets/fit_text（FitText 截断才提示全文、PathText 中间省略路径）· widgets/toast（统一提示条）
+               widgets/orbit_loading（加载动画：大号 OrbitLoading、小号 OrbitSpinner）
                widgets/code_viewer（预览里的代码查看器：高亮、查找、跳行、换行）
   docs/API.md               客户端 ↔ 主机接口契约
   docs/BACKEND_REQUESTS.md  需要后端补充的接口

@@ -10,6 +10,7 @@ import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 新的原生权限请求出现在全应用统一的提示层里（和其他提示同一位置、外观与动画）；
 /// 在别处处理掉、点「稍后处理」或 14 秒后自动收起。
@@ -199,7 +200,7 @@ class _ToastButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
         ),
         child: busy
-            ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: fg))
+            ? SizedBox(width: 14, height: 14, child: OrbitSpinner(color: fg))
             : Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: fg)),
       ),
     );

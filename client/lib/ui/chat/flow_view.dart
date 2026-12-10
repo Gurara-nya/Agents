@@ -20,6 +20,7 @@ import '../widgets/common.dart';
 import '../widgets/flow_graph.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/orbit_loading.dart';
 import '../windows/app_windows.dart';
 import 'round_block.dart' show excerpt;
 import 'debate_labels.dart';
@@ -1188,7 +1189,7 @@ class _StateBadge extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (live) ...[
-              SizedBox(width: 8, height: 8, child: CircularProgressIndicator(strokeWidth: 1.3, color: color)),
+              SizedBox(width: 8, height: 8, child: OrbitSpinner(color: color)),
               const SizedBox(width: 4),
             ],
             Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color)),

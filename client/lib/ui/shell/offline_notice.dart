@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
 import '../../state/app_controller.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/toast.dart';
 
 /// 离线查看时，在统一的提示层里常驻一条“连不上主机”（带「重试」），恢复连接后换成“已重新连上”。
@@ -104,7 +105,7 @@ class _OfflineCardState extends State<_OfflineCard> {
               key: const ValueKey('offline.retry'),
               onPressed: _trying ? null : _retry,
               child: _trying
-                  ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: c.accent))
+                  ? SizedBox(width: 14, height: 14, child: OrbitSpinner())
                   : const Text('重试'),
             ),
           ],

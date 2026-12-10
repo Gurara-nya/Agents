@@ -13,6 +13,7 @@ import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 这一轮是谁、以什么身份交给他的。
 @immutable
@@ -281,7 +282,7 @@ class _TurnExchangeState extends State<TurnExchange> {
         if (_loading)
           Row(
             children: [
-              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8)),
+              const SizedBox(width: 14, height: 14, child: OrbitSpinner()),
               const SizedBox(width: 8),
               Text('正在取回实际发出的提示词…', style: TextStyle(fontSize: 12, color: c.textTertiary)),
             ],

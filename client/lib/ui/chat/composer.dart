@@ -27,6 +27,7 @@ import 'ghost_text_controller.dart';
 import 'path_completion.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 final _mentionPattern = RegExp(r'@([\w一-龥]*)$');
 
@@ -1822,7 +1823,7 @@ class _DraftAttachmentChip extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (attachment.uploading)
-              SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.7, color: tint))
+              SizedBox(width: 13, height: 13, child: OrbitSpinner(color: tint))
             else
               Icon(attachment.error != null ? Icons.error_outline_rounded : visual.icon, size: 14, color: tint),
             const SizedBox(width: 6),
@@ -2370,7 +2371,7 @@ class _SendButton extends StatelessWidget {
               ? const Padding(
                   key: ValueKey('sending'),
                   padding: EdgeInsets.all(8),
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  child: OrbitSpinner(color: Colors.white),
                 )
               : Icon(icon, key: ValueKey(mode), size: 18, color: enabled ? Colors.white : c.textTertiary),
         ),

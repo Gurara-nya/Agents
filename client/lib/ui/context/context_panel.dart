@@ -22,6 +22,7 @@ import 'minutes_tab.dart';
 import 'plan_card.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 右栏「协作面板」：任务、纪要、产物与差异、权限审批。
 class ContextPanel extends StatelessWidget {
@@ -278,7 +279,7 @@ class _ArtifactsAndDiffTab extends StatelessWidget {
                 child: TextButton.icon(
                   onPressed: room.loadingMoreArtifacts ? null : () => unawaited(room.loadMoreArtifacts()),
                   icon: room.loadingMoreArtifacts
-                      ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8))
+                      ? const SizedBox(width: 13, height: 13, child: OrbitSpinner())
                       : const Icon(Icons.expand_more_rounded, size: 16),
                   label: Text(room.loadingMoreArtifacts ? '加载中…' : '加载更多产物'),
                 ),
@@ -572,7 +573,7 @@ class _ApprovalsTab extends StatelessWidget {
                 child: TextButton.icon(
                   onPressed: room.loadingMoreApprovals ? null : () => unawaited(room.loadMoreApprovals(resolved: true)),
                   icon: room.loadingMoreApprovals
-                      ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8))
+                      ? const SizedBox(width: 13, height: 13, child: OrbitSpinner())
                       : const Icon(Icons.expand_more_rounded, size: 16),
                   label: Text(room.loadingMoreApprovals ? '加载中…' : '加载更多历史审批'),
                 ),
@@ -782,7 +783,7 @@ class _ArtifactReviewSectionState extends State<_ArtifactReviewSection> {
               Text('审阅与行内批注 · ${_comments.length}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text)),
               const Spacer(),
               if (_loading)
-                const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6))
+                const SizedBox(width: 12, height: 12, child: OrbitSpinner())
               else
                 TextButton(
                   style: TextButton.styleFrom(visualDensity: VisualDensity.compact),

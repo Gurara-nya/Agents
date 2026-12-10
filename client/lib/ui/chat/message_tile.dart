@@ -26,6 +26,7 @@ import '../process/turn_exchange.dart' show failureReason;
 import 'turn_report.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 时间线上的一条：用户气泡、成员卡片或系统事件。
 class MessageTile extends StatelessWidget {
@@ -805,7 +806,7 @@ class _ToolChip extends StatelessWidget {
     final (Color fg, Widget status) = switch (call.status) {
       ToolStatus.running => (
           color,
-          SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.6, color: color)),
+          SizedBox(width: 11, height: 11, child: OrbitSpinner(color: color)),
         ),
       ToolStatus.pending => (c.warning, Icon(Icons.front_hand_rounded, size: 12, color: c.warning)),
       ToolStatus.done => (c.textSecondary, Icon(Icons.check_rounded, size: 13, color: c.success)),

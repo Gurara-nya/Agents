@@ -13,6 +13,7 @@ import '../widgets/common.dart';
 import '../widgets/segmented_pill.dart';
 import 'sheet.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 设置页 · Tab 输入补全配置面板（严格前后端分离：保存/拉取模型/测试连接均由后端完成）。
 class AutocompleteSettingsPane extends StatefulWidget {
@@ -1388,7 +1389,7 @@ class _GlassActionButton extends StatelessWidget {
               SizedBox(
                 width: compact ? 12 : 14,
                 height: compact ? 12 : 14,
-                child: CircularProgressIndicator(strokeWidth: 1.8, color: fg),
+                child: OrbitSpinner(color: fg),
               )
             else
               Icon(icon, size: compact ? 14 : 15, color: fg),

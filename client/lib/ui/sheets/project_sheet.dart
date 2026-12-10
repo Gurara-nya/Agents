@@ -12,6 +12,7 @@ import '../widgets/segmented_pill.dart';
 import 'host_folder_picker.dart';
 import 'sheet.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 enum ProjectSheetTab {
   open('打开项目'),
@@ -803,7 +804,7 @@ class _PickerButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (busy)
-              SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.6, color: c.accent))
+              SizedBox(width: 14, height: 14, child: OrbitSpinner())
             else
               Icon(Icons.folder_open_rounded, size: 15, color: c.accent),
             const SizedBox(width: 6),
@@ -908,7 +909,7 @@ class _SheetPrimaryButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (busy)
-              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.white))
+              const SizedBox(width: 14, height: 14, child: OrbitSpinner(color: Colors.white))
             else
               Icon(icon, size: 15, color: Colors.white),
             const SizedBox(width: 7),

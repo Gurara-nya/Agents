@@ -16,6 +16,7 @@ import 'member_sheet.dart';
 import 'sheet.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 成员管理：邀请（已有角色 / 新建角色）、换工作目录、目录总览；成员编辑统一跳转单页成员管理。
 ///
@@ -2071,7 +2072,7 @@ class _Spinner extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
         width: 15,
         height: 15,
-        child: CircularProgressIndicator(strokeWidth: 1.8, color: color ?? context.colors.textTertiary),
+        child: OrbitSpinner(color: color ?? context.colors.textTertiary),
       );
 }
 

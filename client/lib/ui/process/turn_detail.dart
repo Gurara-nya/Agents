@@ -23,7 +23,7 @@ import '../sheets/sheet.dart';
 import '../widgets/bounded_scroll.dart';
 import '../widgets/clamped.dart';
 import '../widgets/common.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
@@ -689,7 +689,7 @@ class _TurnDetailState extends State<TurnDetail> {
         else if (!p.stepsLoaded && p.error == null)
           const Padding(
             padding: EdgeInsets.all(16),
-            child: FlowLoading('正在读取本轮步骤'),
+            child: OrbitLoading('正在读取本轮步骤'),
           ),
         for (final s in steps)
           if (s.kind == 'narration' || s.kind == 'summary')
@@ -796,7 +796,7 @@ class _TurnDetailState extends State<TurnDetail> {
                     ),
                   ),
                   if (_loadingContext)
-                    const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8)),
+                    const SizedBox(width: 13, height: 13, child: OrbitSpinner()),
                 ],
               ),
             ),
@@ -883,7 +883,7 @@ class _TurnDetailState extends State<TurnDetail> {
               FilledButton.icon(
                 onPressed: _steering ? null : () => _sendSteer(app, m),
                 icon: _steering
-                    ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.white))
+                    ? const SizedBox(width: 13, height: 13, child: OrbitSpinner(color: Colors.white))
                     : const Icon(Icons.campaign_outlined, size: 16),
                 label: const Text('插话'),
               ),
@@ -980,7 +980,7 @@ class _TurnDetailState extends State<TurnDetail> {
       );
     }
     if (p.filesLoading && p.files.isEmpty) {
-      return const FlowLoading('正在读取回合过程');
+      return const OrbitLoading('正在读取回合过程');
     }
     final files = p.files;
     final changed = [for (final f in files) if (f.changed) f];
@@ -1098,7 +1098,7 @@ class _RailEntry extends StatelessWidget {
                     height: 16,
                     decoration: BoxDecoration(color: tone.withValues(alpha: 0.15), shape: BoxShape.circle),
                     child: live
-                        ? Padding(padding: const EdgeInsets.all(3), child: CircularProgressIndicator(strokeWidth: 1.4, color: tone))
+                        ? Padding(padding: const EdgeInsets.all(3), child: OrbitSpinner(color: tone))
                         : Icon(icon, size: 10, color: tone),
                   ),
                 ),
@@ -1304,7 +1304,7 @@ class _StatusChip extends StatelessWidget {
             if (live)
               Padding(
                 padding: const EdgeInsets.only(right: 5),
-                child: SizedBox(width: 9, height: 9, child: CircularProgressIndicator(strokeWidth: 1.4, color: color)),
+                child: SizedBox(width: 9, height: 9, child: OrbitSpinner(color: color)),
               )
             else
               Padding(
@@ -1505,7 +1505,7 @@ class _StepBody extends StatelessWidget {
                     child: item.done
                         ? Icon(Icons.check_circle_rounded, size: 14, color: c.success)
                         : item.active
-                            ? SizedBox(width: 14, height: 14, child: Padding(padding: const EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 1.6, color: ink)))
+                            ? SizedBox(width: 14, height: 14, child: Padding(padding: const EdgeInsets.all(2), child: OrbitSpinner(color: ink)))
                             : Icon(Icons.radio_button_unchecked_rounded, size: 14, color: c.textTertiary),
                   ),
                   const SizedBox(width: 8),

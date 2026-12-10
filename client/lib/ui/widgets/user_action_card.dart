@@ -7,6 +7,7 @@ import '../../data/models.dart';
 import 'common.dart';
 import 'fit_text.dart';
 import 'member_avatar.dart';
+import 'orbit_loading.dart';
 
 enum UserActionTone { accent, info, warning, danger, success }
 
@@ -218,7 +219,7 @@ class UserActionButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (busy)
-                SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8, color: fg))
+                SizedBox(width: 13, height: 13, child: OrbitSpinner(color: fg))
               else if (icon != null)
                 Icon(icon, size: 15, color: fg),
               if (busy || icon != null) const SizedBox(width: 6),

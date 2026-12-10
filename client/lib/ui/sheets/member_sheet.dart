@@ -5,7 +5,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../members/agent_page.dart';
 import '../widgets/common.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import 'member_admin.dart';
 import 'sheet.dart';
 import '../widgets/toast.dart';
@@ -122,7 +122,7 @@ class _WorktreeMergeDialogState extends State<_WorktreeMergeDialog> {
           ),
           const SizedBox(height: 12),
           if (_loading)
-            const Padding(padding: EdgeInsets.all(24), child: FlowLoading('正在读取成员'))
+            const Padding(padding: EdgeInsets.all(24), child: OrbitLoading('正在读取成员'))
           else if (p != null) ...[
             SheetRow(label: '分支', icon: Icons.account_tree_outlined, child: Text(p.branch, style: monoStyle(context, size: 12))),
             if (p.baseCommit != null && p.baseCommit!.isNotEmpty)
@@ -181,7 +181,7 @@ class _WorktreeMergeDialogState extends State<_WorktreeMergeDialog> {
               FilledButton.icon(
                 onPressed: _running || p == null || !p.canMerge ? null : () => _execute('merge'),
                 icon: _running
-                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.white))
+                    ? const SizedBox(width: 14, height: 14, child: OrbitSpinner(color: Colors.white))
                     : const Icon(Icons.call_merge_rounded, size: 16),
                 label: const Text('合并回主工作区'),
               ),

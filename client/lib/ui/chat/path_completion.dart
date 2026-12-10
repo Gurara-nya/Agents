@@ -10,6 +10,7 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 输入框光标前正在输入的路径片段。
 ///
@@ -342,7 +343,7 @@ class _PathSuggestPanelState extends State<PathSuggestPanel> {
                 ),
                 if (ctl.loading) ...[
                   const SizedBox(width: 8),
-                  SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.4, color: c.textTertiary)),
+                  SizedBox(width: 10, height: 10, child: OrbitSpinner(color: c.textTertiary)),
                 ],
                 const Spacer(),
                 if (!isTouchLayout(context))

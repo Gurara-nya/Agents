@@ -11,7 +11,7 @@ import '../../data/models.dart';
 import '../../data/remote_backend.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import 'sheet.dart';
 import '../widgets/fit_text.dart';
 
@@ -202,7 +202,7 @@ class _HostFolderPickerState extends State<HostFolderPicker> {
     final c = context.colors;
     if (l == null) {
       if (_error != null) return _ErrorView(message: _error!, onRetry: () => _open(null));
-      return const FlowLoading('正在读取主机目录');
+      return const OrbitLoading('正在读取主机目录');
     }
     final rows = <Widget>[
       if (_error != null)

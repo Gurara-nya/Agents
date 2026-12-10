@@ -6,6 +6,7 @@ import '../../data/models.dart';
 import '../widgets/common.dart';
 import '../widgets/segmented_pill.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 嵌入在成员单页「权限」标签中的审批规则与固定守卫区块。
 class RulesSection extends StatefulWidget {
@@ -90,7 +91,7 @@ class _RulesSectionState extends State<RulesSection> {
         if (widget.loading && doc == null)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 18),
-            child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+            child: Center(child: SizedBox(width: 18, height: 18, child: OrbitSpinner())),
           )
         else ...[
           if (allowRules.isNotEmpty) ...[
@@ -203,7 +204,7 @@ class _RulesSectionState extends State<RulesSection> {
                     FilledButton.tonal(
                       onPressed: widget.busy ? null : _addRule,
                       child: widget.busy
-                          ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8))
+                          ? const SizedBox(width: 13, height: 13, child: OrbitSpinner())
                           : const Text('添加'),
                     ),
                   ],

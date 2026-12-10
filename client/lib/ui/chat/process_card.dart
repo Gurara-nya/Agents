@@ -18,6 +18,7 @@ import '../widgets/fit_text.dart';
 import '../widgets/bounded_scroll.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
+import '../widgets/orbit_loading.dart';
 
 String fmtDuration(int? ms) {
   if (ms == null) return '';
@@ -187,7 +188,7 @@ class _ProcessCardState extends State<ProcessCard> {
                 ],
                 const SizedBox(width: 8),
                 if (live) ...[
-                  SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.5, color: ink)),
+                  SizedBox(width: 10, height: 10, child: OrbitSpinner(color: ink)),
                   const SizedBox(width: 6),
                 ],
                 if (elapsed != null) Text(fmtDuration(elapsed), style: monoStyle(context, size: 11, color: c.textTertiary)),
@@ -258,7 +259,7 @@ class _ProcessCardState extends State<ProcessCard> {
                 const SizedBox(width: 8),
                 if (twoLine) const Spacer(),
                 if (liveStatus != null) ...[
-                  SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.5, color: liveStatus.$2)),
+                  SizedBox(width: 10, height: 10, child: OrbitSpinner(color: liveStatus.$2)),
                   const SizedBox(width: 6),
                   Flexible(
                     child: FitText(liveStatus.$1, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: liveStatus.$2)),
@@ -591,7 +592,7 @@ class _PlanList extends StatelessWidget {
                   child: item.done
                       ? Icon(Icons.check_circle_rounded, size: 14, color: c.success.withValues(alpha: 0.85))
                       : item.active
-                          ? SizedBox(width: 14, height: 14, child: Padding(padding: const EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 1.6, color: ink)))
+                          ? SizedBox(width: 14, height: 14, child: Padding(padding: const EdgeInsets.all(2), child: OrbitSpinner(color: ink)))
                           : Icon(Icons.radio_button_unchecked_rounded, size: 14, color: c.textTertiary),
                 ),
                 const SizedBox(width: 8),
@@ -916,7 +917,7 @@ class _StatusIcon extends StatelessWidget {
       child: switch (status) {
         StepStatus.running || StepStatus.pending => Padding(
             padding: EdgeInsets.all(size * 0.12),
-            child: CircularProgressIndicator(strokeWidth: 1.5, color: ink),
+            child: OrbitSpinner(color: ink),
           ),
         StepStatus.waiting => Icon(Icons.front_hand_rounded, size: size, color: c.warning),
         StepStatus.done => Icon(Icons.check_rounded, size: size, color: c.success),

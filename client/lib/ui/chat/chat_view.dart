@@ -22,7 +22,7 @@ import '../sheets/memory_sheet.dart';
 import '../sheets/search_sheet.dart';
 import '../sheets/settings_sheet.dart';
 import '../widgets/common.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/page_reveal.dart';
 import '../widgets/glass.dart';
 import '../widgets/member_avatar.dart';
@@ -300,9 +300,16 @@ class _ChatViewState extends State<ChatView> {
               builder: (context, _) {
                 final room = widget.room;
                 if (!room.hasSnapshot || (!room.loading && room.error == null)) return const SizedBox.shrink();
-                return Center(child: Material(color: context.colors.paneSolid, borderRadius: BorderRadius.circular(12),
+                return Center(child: Material(color: context.colors.paneSolid, borderRadius: BorderRadius.circular(room.loading ? 15 : 12),
                   child: room.loading
-                      ? const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: FlowLoading('正在同步圆桌'))
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            const OrbitSpinner(size: 16),
+                            const SizedBox(width: 8),
+                            Text('正在同步圆桌', style: TextStyle(fontSize: 12, color: context.colors.textSecondary)),
+                          ]),
+                        )
                       : TextButton.icon(onPressed: room.load, icon: const Icon(Icons.refresh_rounded), label: const Text('同步失败，重试')),
                 ));
               },
@@ -373,9 +380,9 @@ class _ChatViewState extends State<ChatView> {
   Widget _buildList(BuildContext context, double hPad, double top, double bottom, {bool flow = false}) {
     final room = widget.room;
     Widget centered(Widget child) => Padding(padding: EdgeInsets.only(top: top, bottom: bottom), child: child);
-    if (room.loading && !room.hasSnapshot) return centered(const FlowLoading('正在读取圆桌'));
+    if (room.loading && !room.hasSnapshot) return centered(const OrbitLoading('正在读取圆桌'));
     if (room.error != null && !room.hasSnapshot) return centered(_ErrorState(error: room.error!, onRetry: room.load));
-    if (!_composerMeasured) return centered(const FlowLoading('正在排版消息'));
+    if (!_composerMeasured) return centered(const OrbitLoading('正在排版消息'));
     if (room.count == 0) return centered(const _EmptyState());
     final rounds = [for (final r in room.rounds) if (_roundVisible(room, r)) r];
     if (rounds.isEmpty) return centered(_FilterEmpty(room: room));
@@ -1106,7 +1113,7 @@ class _HistoryTopBanner extends StatelessWidget {
               child: TextButton.icon(
                 onPressed: room.loadingOlder ? null : () => unawaited(room.loadOlderHistory()),
                 icon: room.loadingOlder
-                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8))
+                    ? const SizedBox(width: 14, height: 14, child: OrbitSpinner())
                     : const Icon(Icons.history_rounded, size: 16),
                 label: Text(room.loadingOlder ? '正在加载更早历史…' : '加载更早历史消息'),
               ),

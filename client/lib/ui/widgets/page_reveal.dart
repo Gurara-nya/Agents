@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../core/motion.dart';
 import '../../core/theme.dart';
-import 'flow_loading.dart';
+import 'orbit_loading.dart';
 
 /// Let the native window present a small first frame before starting the animated connection form.
 class StartupSurface extends StatefulWidget {
@@ -32,7 +32,7 @@ class _StartupSurfaceState extends State<StartupSurface> {
     return ColoredBox(
       color: colors.bg,
       child: Center(
-        child: FlowMark(phase: const AlwaysStoppedAnimation<double>(.32), start: colors.accent, end: colors.info),
+        child: OrbitMark(phase: const AlwaysStoppedAnimation<double>(.08), dark: widget.dark),
       ),
     );
   }

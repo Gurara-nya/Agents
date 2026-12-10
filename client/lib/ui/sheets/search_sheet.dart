@@ -10,7 +10,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../widgets/common.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
 import '../windows/app_windows.dart';
@@ -194,7 +194,7 @@ class _RoomSearchBodyState extends State<_RoomSearchBody> {
                   if (_loading)
                     const Padding(
                       padding: EdgeInsets.only(right: 8),
-                      child: SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 1.8)),
+                      child: SizedBox(width: 15, height: 15, child: OrbitSpinner()),
                     ),
                   if (_query.text.isNotEmpty)
                     IconAction(
@@ -280,7 +280,7 @@ class _RoomSearchBodyState extends State<_RoomSearchBody> {
                           ),
                         )
                       : _result.items.isEmpty && _loading
-                          ? const FlowLoading('正在搜索圆桌')
+                          ? const OrbitLoading('正在搜索圆桌')
                           : _result.items.isEmpty
                           ? Padding(
                               padding: const EdgeInsets.symmetric(vertical: 38, horizontal: 20),

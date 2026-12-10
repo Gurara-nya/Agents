@@ -6,6 +6,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../sheets/settings_sheet.dart';
 import '../widgets/common.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/segmented_pill.dart';
 
 enum ModelEditScope { seat, profile }
@@ -92,7 +93,7 @@ class _ModelEffortPickerState extends State<ModelEffortPicker> {
                   style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                   onPressed: widget.refreshingCatalog ? null : widget.onRefreshCatalog,
                   icon: widget.refreshingCatalog
-                      ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.8))
+                      ? const SizedBox(width: 12, height: 12, child: OrbitSpinner())
                       : const Icon(Icons.refresh_rounded, size: 15),
                   label: const Text('刷新目录', style: TextStyle(fontSize: 11.5)),
                 ),
@@ -159,7 +160,7 @@ class _ModelEffortPickerState extends State<ModelEffortPicker> {
               Text('思考强度', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text)),
               const SizedBox(width: 8),
               if (widget.loadingOptions)
-                const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.8))
+                const SizedBox(width: 12, height: 12, child: OrbitSpinner())
               else if (opt?.defaultReasoningEffort != null)
                 Text('默认：${reasoningEffortLabel(opt!.defaultReasoningEffort)}', style: TextStyle(fontSize: 11.5, color: c.textTertiary)),
             ],

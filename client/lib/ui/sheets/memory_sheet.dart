@@ -9,7 +9,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../widgets/common.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import 'sheet.dart';
 
 /// F19 / B28：圆桌长期记忆编辑器（ETag 并发保护）+ 书记员记忆修订提案审批。
@@ -153,7 +153,7 @@ class _RoomMemoryBodyState extends State<_RoomMemoryBody> {
             child: _loading
                 ? const Padding(
                     padding: EdgeInsets.all(40),
-                    child: FlowLoading('正在读取圆桌记忆'),
+                    child: OrbitLoading('正在读取圆桌记忆'),
                   )
                 : SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
@@ -254,7 +254,7 @@ class _RoomMemoryBodyState extends State<_RoomMemoryBody> {
                 FilledButton.icon(
                   onPressed: _loading || _saving || _memory == null ? null : _save,
                   icon: _saving
-                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.white))
+                      ? const SizedBox(width: 14, height: 14, child: OrbitSpinner(color: Colors.white))
                       : const Icon(Icons.save_outlined, size: 16),
                   label: const Text('保存记忆'),
                 ),

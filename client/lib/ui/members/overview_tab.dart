@@ -13,6 +13,7 @@ import '../sheets/sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 成员单页「概况」标签：状态、当前回合操作、模型/权限一行摘要、会话与工作目录、系统席位摘要。
 class OverviewTab extends StatelessWidget {
@@ -287,7 +288,7 @@ class OverviewTab extends StatelessWidget {
                       verifying
                           ? const Padding(
                               padding: EdgeInsets.all(7),
-                              child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8)),
+                              child: SizedBox(width: 14, height: 14, child: OrbitSpinner()),
                             )
                           : IconAction(
                               icon: Icons.fact_check_outlined,
@@ -326,7 +327,7 @@ class OverviewTab extends StatelessWidget {
                   past == null
                       ? const Padding(
                           padding: EdgeInsets.all(8),
-                          child: Center(child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8))),
+                          child: Center(child: SizedBox(width: 14, height: 14, child: OrbitSpinner())),
                         )
                       : past!.isEmpty
                           ? Padding(
@@ -704,7 +705,7 @@ class _PastSessionRowState extends State<_PastSessionRow> {
                       }
                     },
               child: _restoring
-                  ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6))
+                  ? const SizedBox(width: 12, height: 12, child: OrbitSpinner())
                   : const Text('恢复此会话', style: TextStyle(fontSize: 11.5)),
             ),
           IconAction(

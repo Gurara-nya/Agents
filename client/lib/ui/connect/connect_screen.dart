@@ -21,7 +21,7 @@ import '../../state/connections.dart';
 import '../sheets/member_admin.dart' show confirmAction;
 import '../widgets/common.dart';
 import '../widgets/fit_text.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/glass.dart';
 import '../widgets/orbit_logo.dart';
 import '../widgets/segmented_pill.dart';
@@ -998,7 +998,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
                         padding: const EdgeInsets.only(top: 16),
                         child: Column(mainAxisSize: MainAxisSize.min, children: [
                           Row(children: [
-                            const Expanded(child: FlowLoading('正在连接主机', showLabel: false)),
+                            const Expanded(child: OrbitLoading('正在连接主机', showLabel: false)),
                             TextButton(onPressed: _cancel, child: const Text('取消连接')),
                           ]),
                           _Steps(done: _done, current: _step),
@@ -1047,7 +1047,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (_busy && _demo)
-                        SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
+                        SizedBox(width: 16, height: 16, child: OrbitSpinner())
                       else
                         Icon(Icons.auto_awesome_rounded, size: 17, color: c.accent),
                       const SizedBox(width: 8),
@@ -1464,7 +1464,7 @@ class _SavedTile extends StatelessWidget {
               child: connecting
                   ? Padding(
                       padding: const EdgeInsets.all(9),
-                      child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+                      child: OrbitSpinner(),
                     )
                   : Icon(
                       entry.viaRelay
@@ -1656,7 +1656,7 @@ class _PrimaryButton extends StatelessWidget {
                       key: ValueKey('busy'),
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      child: OrbitSpinner(color: Colors.white),
                     )
                   : const Icon(Icons.bolt_rounded, key: ValueKey('idle'), size: 18, color: Colors.white),
             ),
@@ -1702,7 +1702,7 @@ class _Steps extends StatelessWidget {
                         ? Padding(
                             key: const ValueKey('run'),
                             padding: const EdgeInsets.all(2),
-                            child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+                            child: OrbitSpinner(),
                           )
                         : Icon(Icons.circle_outlined, key: const ValueKey('wait'), size: 16, color: c.textTertiary),
                   ),

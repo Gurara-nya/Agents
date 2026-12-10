@@ -20,6 +20,7 @@ import '../sheets/sheet.dart';
 import '../widgets/fit_text.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 左栏（macOS 源列表风格）：项目切换 · 圆桌 · 成员 · 底部状态条。
 ///
@@ -1074,7 +1075,7 @@ class _CreateRoomDialogBodyState extends State<_CreateRoomDialogBody> {
               FilledButton(
                 onPressed: _creating ? null : _submit,
                 child: _creating
-                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8))
+                    ? const SizedBox(width: 14, height: 14, child: OrbitSpinner())
                     : const Text('创建圆桌'),
               ),
             ],

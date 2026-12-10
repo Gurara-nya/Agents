@@ -9,6 +9,7 @@ import '../../state/room_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/orbit_loading.dart';
 
 /// 指挥者工作安排卡：用于时间线内嵌确认，以及指挥台草案态展示。
 class OrchestratorPlanCard extends StatefulWidget {
@@ -209,7 +210,7 @@ class _OrchestratorPlanCardState extends State<OrchestratorPlanCard> {
             Row(
               children: [
                 if (isCompiling) ...[
-                  SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent)),
+                  SizedBox(width: 14, height: 14, child: OrbitSpinner()),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text('指挥者正在拟定安排…', style: TextStyle(fontSize: 12.5, color: c.textSecondary)),
@@ -483,7 +484,7 @@ class _OrchestratorPlanCardState extends State<OrchestratorPlanCard> {
                       FilledButton.icon(
                         onPressed: _confirming ? null : _confirm,
                         icon: _confirming
-                            ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            ? const SizedBox(width: 13, height: 13, child: OrbitSpinner(color: Colors.white))
                             : const Icon(Icons.play_arrow_rounded, size: 16),
                         label: const Text('确认开工'),
                       ),

@@ -9,7 +9,7 @@ import '../../data/backend.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/segmented_pill.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
@@ -249,7 +249,7 @@ class _HostOpsPaneState extends State<HostOpsPane> {
     final app = AppScope.of(context);
     final c = context.colors;
     if (_loading) {
-      return const Padding(padding: EdgeInsets.all(40), child: FlowLoading('正在读取主机状态'));
+      return const Padding(padding: EdgeInsets.all(40), child: OrbitLoading('正在读取主机状态'));
     }
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
@@ -367,7 +367,7 @@ class _HostOpsPaneState extends State<HostOpsPane> {
               child: FilledButton.icon(
                 onPressed: _saving ? null : _saveSettings,
                 icon: _saving
-                    ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.white))
+                    ? const SizedBox(width: 13, height: 13, child: OrbitSpinner(color: Colors.white))
                     : const Icon(Icons.save_outlined, size: 15),
                 label: const Text('保存主机配置'),
               ),
@@ -542,7 +542,7 @@ class _UsagePaneState extends State<UsagePane> {
           ),
           const SizedBox(height: 12),
           if (_loading)
-            const Padding(padding: EdgeInsets.all(32), child: FlowLoading('正在读取用量'))
+            const Padding(padding: EdgeInsets.all(32), child: OrbitLoading('正在读取用量'))
           else if (_error != null)
             Text(_error!, style: TextStyle(fontSize: 12, color: c.danger))
           else if (r != null) ...[
@@ -801,7 +801,7 @@ class _AcpAndAutomationsPaneState extends State<AcpAndAutomationsPane> {
     final app = AppScope.of(context);
     final c = context.colors;
     if (_loading) {
-      return const Padding(padding: EdgeInsets.all(40), child: FlowLoading('正在读取运行时配置'));
+      return const Padding(padding: EdgeInsets.all(40), child: OrbitLoading('正在读取运行时配置'));
     }
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),

@@ -12,7 +12,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/fit_text.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/toast.dart';
 import 'file_preview_sheet.dart';
 import 'sheet.dart';
@@ -381,7 +381,7 @@ class _FileFinderSheetState extends State<FileFinderSheet> {
 
   Widget _body(BuildContext context, AppController app, List<DirEntry> rows) {
     final c = context.colors;
-    if (_loading && rows.isEmpty) return const FlowLoading('正在读取项目文件');
+    if (_loading && rows.isEmpty) return const OrbitLoading('正在读取项目文件');
     if (_error != null) {
       return Center(
         child: Padding(

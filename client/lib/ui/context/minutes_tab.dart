@@ -13,6 +13,7 @@ import '../sheets/memory_sheet.dart';
 import '../widgets/fit_text.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/segmented_pill.dart';
 import '../widgets/toast.dart';
 
@@ -257,7 +258,7 @@ class _MinutesTabState extends State<MinutesTab> {
                 child: TextButton.icon(
                   onPressed: widget.room.loadingMoreMinutes ? null : () => unawaited(widget.room.loadMoreMinutes()),
                   icon: widget.room.loadingMoreMinutes
-                      ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8))
+                      ? const SizedBox(width: 13, height: 13, child: OrbitSpinner())
                       : const Icon(Icons.history_rounded, size: 16),
                   label: Text(widget.room.loadingMoreMinutes ? '加载中…' : '加载更早纪要'),
                 ),

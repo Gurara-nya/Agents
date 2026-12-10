@@ -11,7 +11,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../widgets/common.dart';
-import '../widgets/flow_loading.dart';
+import '../widgets/orbit_loading.dart';
 import '../widgets/flow_graph.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/segmented_pill.dart';
@@ -249,7 +249,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
               Expanded(
                 child: run == null
                     ? _runPlaceholder(context)
-                    : !_canvasReady ? const FlowLoading('正在排布任务图') : LayoutBuilder(
+                    : !_canvasReady ? const OrbitLoading('正在排布任务图') : LayoutBuilder(
                         builder: (context, cons) {
                           // 右侧抽屉并排时，编排图画布至少保留约 600px；放不下时概览排在编排图下方，
                           // 选中任务 / 渠道的详情以浮层贴在画布右侧，点哪个节点都能立刻看到详情。
@@ -574,7 +574,7 @@ class _OrchestratorConsoleState extends State<OrchestratorConsole> {
       ));
     }
     if (room.loading || room.loadingRuns || room.selectedRunSummary != null) {
-      return const FlowLoading('正在读取指挥运行');
+      return const OrbitLoading('正在读取指挥运行');
     }
     return _buildEmptyState(context);
   }
