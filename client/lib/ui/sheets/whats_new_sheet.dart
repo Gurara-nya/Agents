@@ -13,6 +13,8 @@ import 'shortcuts_sheet.dart';
 
 /// 本版的新功能（升级后第一次进入工作区时自动展示一次，也可以从设置里打开）。
 const whatsNew = <(IconData, String, String)>[
+  (Icons.system_update_alt_rounded, 'Android 更新安装', '下载并校验安装包后，点「安装」打开系统确认页。首次使用时按提示允许 Agents 安装应用，返回后继续确认。'),
+  (Icons.dns_outlined, '主机也能检查更新', '在 Windows 主机托盘选择「检查主机更新」，或在 Ubuntu 运行 agents-host check-update，查看适用于主机的发行版本。'),
   (Icons.auto_awesome_rounded, '新的加载动画', '读取圆桌、打开文件时，三颗成员色光球沿着倾斜的轨道追逐，经过前方时加速、绕到后方时放慢，和左上角的标志是同一套图形；按钮和状态行里的小转圈也换成了它。系统开了“减弱动效”时光球停在原位，只留缓慢的呼吸。'),
   (Icons.cloud_off_rounded, '连不上主机也能翻看', '主机关机或网络断了，照样能进入工作区查看本机缓存的圆桌、历史和文件，顶部提示“连不上主机”；后台自动重连，恢复后自动同步。'),
   (Icons.system_update_alt_rounded, '检查更新、一键升级', '设置 › 更新：从转发服务器检查新版本，下载时显示进度、可以断点续传并核对校验；安卓直接打开安装程序，Windows 解压后自动打开新版本。'),

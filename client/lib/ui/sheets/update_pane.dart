@@ -203,9 +203,9 @@ class _StatusCard extends StatelessWidget {
           if (u.stage == UpdateStage.downloaded)
             FilledButton.icon(
               key: const ValueKey('update.install'),
-              onPressed: onInstall,
+              onPressed: u.openingInstaller ? null : onInstall,
               icon: const Icon(Icons.system_update_alt_rounded, size: 16),
-              label: Text(u.downloading?.kind == 'zip' ? '安装并重新打开' : '安装'),
+              label: Text(u.openingInstaller ? '正在打开…' : u.downloading?.kind == 'zip' ? '安装并重新打开' : '安装'),
             ),
           if (u.hasNewer && u.hostPackage != null && u.stage != UpdateStage.downloading)
             TextButton.icon(

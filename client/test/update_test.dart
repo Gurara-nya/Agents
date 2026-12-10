@@ -6,12 +6,16 @@ import 'package:agents_client/data/backend.dart';
 import 'package:agents_client/data/updates.dart';
 import 'package:agents_client/state/settings.dart';
 import 'package:agents_client/state/update_controller.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// server/tests/fixtures/relay_test.crt 的 SHA-256 指纹。
 const _pin = 'FF:06:7D:C5:20:E0:60:0A:F9:A2:E8:17:F2:32:A6:7E:81:DA:DE:AF:EE:9B:AD:74:9F:5F:49:C0:6B:92:82:CF';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // These tests use a real loopback TLS fixture.
+  HttpOverrides.global = null;
   test('版本号比较', () {
     expect(compareVersions('1.12.0', '1.11.9'), greaterThan(0));
     expect(compareVersions('1.12.0', '1.12.0+21'), 0);
@@ -92,6 +96,57 @@ void main() {
     });
 
     UpdateSource source({String pin = _pin}) => UpdateSource(server: '127.0.0.1', port: server.port, fingerprint: pin);
+
+    test('Android 下载与安装共用原生私有目录，安装时带清单摘要', () async {
+      const channel = MethodChannel('agents/window');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      MethodCall? install;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'getUpdateDirectory') return dir.path;
+        install = call;
+        return 'settings';
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final settings = AppSettings()
+        ..updateServer = '127.0.0.1:${server.port}'
+        ..updateFingerprint = _pin;
+      final updates = UpdateController(settings: settings, backend: () => null, platform: 'android');
+      addTearDown(updates.dispose);
+      await updates.check();
+      await updates.download();
+      expect(updates.stage, UpdateStage.downloaded);
+      expect(updates.downloaded?.parent.path, dir.path);
+      expect(await updates.install(), contains('自动'));
+      expect(install?.method, 'installApk');
+      expect(install?.arguments, {'path': updates.downloaded!.path, 'sha256': hexOf(sha256(apk))});
+      messenger.setMockMethodCallHandler(channel, (_) async {
+        throw PlatformException(code: 'no_installer', message: '系统安装程序不可用');
+      });
+      expect(await updates.install(), '系统安装程序不可用');
+    });
+
+    test('下载前拒绝含路径的文件名', () async {
+      final file = UpdateFile(
+        name: '../outside.apk', platform: 'android', kind: 'apk',
+        size: apk.length, sha256: hexOf(sha256(apk)), url: 'files/agents-1.99.0-android.apk',
+      );
+      await expectLater(downloadUpdate(source(), file, Directory('${dir.path}/updates')),
+          throwsA(isA<BackendException>().having((e) => e.message, 'message', contains('文件名'))));
+      expect(ranges, isEmpty);
+      expect(dir.listSync(), isEmpty);
+    });
+
+    test('旧目录中通过清单校验的 APK 可以直接用于更新', () async {
+      final info = await fetchLatestUpdate(source());
+      final file = info.file('android', 'apk')!;
+      final legacy = Directory('${dir.path}/code_cache/updates')..createSync(recursive: true);
+      final current = Directory('${dir.path}/cache/updates');
+      File('${legacy.path}/${file.name}').writeAsBytesSync(apk);
+      final got = await downloadUpdate(source(), file, current, legacyDirectory: legacy);
+      expect(got.parent.path, current.path);
+      expect(got.readAsBytesSync(), apk);
+      expect(ranges, isEmpty);
+    });
 
     test('读清单，断点续传下载并核对 SHA-256；校验不对时删掉重来', () async {
       final info = await fetchLatestUpdate(source());

@@ -47,6 +47,7 @@ class UpdateController extends ChangeNotifier {
   DownloadCancel? _cancel;
   Timer? _timer;
   bool _disposed = false;
+  bool openingInstaller = false;
 
   String get _platform => platform ?? (Platform.isAndroid ? 'android' : Platform.isWindows ? 'windows' : 'linux');
 
@@ -121,7 +122,7 @@ class UpdateController extends ChangeNotifier {
       latest = info;
       checkedFrom = src;
       lastCheck = DateTime.now();
-      final same = downloaded != null && downloading?.name == package?.name;
+      final same = downloaded != null && downloading?.name == package?.name && downloading?.sha256 == package?.sha256;
       stage = !hasNewer
           ? UpdateStage.upToDate
           : same
@@ -140,8 +141,12 @@ class UpdateController extends ChangeNotifier {
     _notify();
   }
 
-  Directory _downloadDir() {
-    if (Platform.isAndroid) return Directory('${Directory.systemTemp.path}/updates');
+  Future<Directory> _downloadDir() async {
+    if (_platform == 'android') {
+      final path = await _channel.invokeMethod<String>('getUpdateDirectory');
+      if (path == null || path.isEmpty) throw const BackendException('无法取得 Android 更新目录');
+      return Directory(path);
+    }
     final env = Platform.environment;
     if (Platform.isWindows) {
       final local = env['LOCALAPPDATA'] ?? env['APPDATA'] ?? Directory.systemTemp.path;
@@ -158,6 +163,7 @@ class UpdateController extends ChangeNotifier {
     final file = host ? hostPackage : package;
     if (src == null || file == null || stage == UpdateStage.downloading) return;
     _cancel = DownloadCancel();
+    downloaded = null;
     downloading = file;
     received = 0;
     total = file.size;
@@ -169,7 +175,8 @@ class UpdateController extends ChangeNotifier {
       final result = await downloadUpdate(
         src,
         file,
-        _downloadDir(),
+        await _downloadDir(),
+        legacyDirectory: Platform.isAndroid ? Directory('${Directory.systemTemp.path}/updates') : null,
         cancel: _cancel,
         onProgress: (got, all) {
           received = got;
@@ -185,11 +192,15 @@ class UpdateController extends ChangeNotifier {
       if (_disposed) return;
       downloaded = result;
       stage = UpdateStage.downloaded;
-    } on BackendException catch (e) {
+    } on Object catch (e) {
       DiagLog.record('update.download', e);
       if (_disposed) return;
       stage = _cancel?.cancelled == true ? UpdateStage.available : UpdateStage.failed;
-      error = _cancel?.cancelled == true ? null : e.message;
+      error = _cancel?.cancelled == true ? null : switch (e) {
+        BackendException() => e.message,
+        PlatformException() => e.message ?? '无法取得 Android 更新目录',
+        _ => '保存安装包失败：$e',
+      };
     } finally {
       _cancel = null;
     }
@@ -206,12 +217,27 @@ class UpdateController extends ChangeNotifier {
     try {
       switch (what.kind) {
         case 'apk':
-          final r = await _channel.invokeMethod<String>('installApk', {'path': file.path});
-          return switch (r) {
-            'installing' => '已打开系统安装程序',
-            'settings' => '请在打开的设置里允许 Agents「安装未知应用」，然后回来再点一次「安装」',
-            _ => '无法打开安装程序',
-          };
+          if (openingInstaller) return '正在打开系统安装程序';
+          openingInstaller = true;
+          _notify();
+          try {
+            final r = await _channel.invokeMethod<String>('installApk', {'path': file.path, 'sha256': what.sha256});
+            return switch (r) {
+              'installing' => '已打开系统安装程序',
+              'settings' => '请允许 Agents「安装未知应用」，返回后会自动打开系统安装程序',
+              _ => '系统安装程序未返回启动状态，请重试',
+            };
+          } on PlatformException catch (e) {
+            DiagLog.record('update.install', e);
+            if (e.code == 'missing_apk' || e.code == 'invalid_digest') {
+              downloaded = null;
+              stage = UpdateStage.available;
+            }
+            return e.message ?? '安装失败（${e.code}）';
+          } finally {
+            openingInstaller = false;
+            _notify();
+          }
         case 'host-msi':
           await Process.start('msiexec', ['/i', file.path], mode: ProcessStartMode.detached);
           return '已打开主机安装向导：先在任务栏右下角的 AgentsHost 图标上选「停止主机」再安装';

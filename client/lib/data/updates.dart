@@ -154,12 +154,32 @@ Future<File> downloadUpdate(
   Directory dir, {
   void Function(int received, int total)? onProgress,
   DownloadCancel? cancel,
+  Directory? legacyDirectory,
 }) async {
+  if (file.name.isEmpty || file.name == '.' || file.name == '..' ||
+      file.name.contains(RegExp(r'[\\/:\x00-\x1f]'))) {
+    throw const BackendException('更新清单中的安装包文件名无效');
+  }
   await dir.create(recursive: true);
   final target = File('${dir.path}${Platform.pathSeparator}${file.name}');
-  if (await target.exists() && await target.length() == file.size && await sha256OfFile(target) == file.sha256) {
+  Future<bool> matches(File candidate) async =>
+      await candidate.exists() && await candidate.length() == file.size && await sha256OfFile(candidate) == file.sha256;
+  if (await matches(target)) {
     onProgress?.call(file.size, file.size);
     return target;
+  }
+  // Older Android builds used Dart's temporary directory (usually code_cache).
+  if (legacyDirectory != null && legacyDirectory.path != dir.path && !await target.exists()) {
+    final previous = File('${legacyDirectory.path}${Platform.pathSeparator}${file.name}');
+    try {
+      if (await matches(previous)) {
+        await previous.rename(target.path);
+        onProgress?.call(file.size, file.size);
+        return target;
+      }
+    } on FileSystemException {
+      // Android may evict a cache file at any point. Continue with a normal download.
+    }
   }
   final part = File('${target.path}.part');
   var have = await part.exists() ? await part.length() : 0;
