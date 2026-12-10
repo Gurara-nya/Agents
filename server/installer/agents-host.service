@@ -1,0 +1,16 @@
+[Unit]
+Description=Agents roundtable host
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/agents-host serve --no-tray
+Environment="PATH=%h/.local/bin:%h/bin:/usr/local/bin:/usr/bin:/bin:/snap/bin"
+EnvironmentFile=-%h/.config/agents-host/environment
+UMask=0077
+Restart=on-failure
+RestartSec=3
+KillMode=mixed
+TimeoutStopSec=45
+
+[Install]
+WantedBy=default.target

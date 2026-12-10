@@ -39,7 +39,7 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import unquote
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 PROTOCOL = 1
 DEFAULT_PORT = 18900
 DEFAULT_DATA = "/var/lib/agents-relay"
@@ -933,7 +933,7 @@ def _kind(name):
     if name.endswith(".zip"):
         return "windows", "zip"
     if name.endswith(".deb"):
-        return "linux", "deb"
+        return "linux", "host-deb" if name.startswith("agents-host_") else "deb"
     if name.endswith(".tar.gz"):
         return "linux", "tar"
     return "other", "file"

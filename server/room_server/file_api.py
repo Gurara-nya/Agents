@@ -23,6 +23,7 @@ from aiohttp import web
 
 from . import git_api
 from .attachments import Attachments
+from .file_search import ProjectSearch
 from .file_store import (
     COPY_LIMIT,
     TEXT_LIMIT,
@@ -33,7 +34,6 @@ from .file_store import (
     project_root,
     relative,
 )
-from .file_search import ProjectSearch
 from .file_transport import io_job, receive, send_bytes, send_stream
 from .previews import (
     DOCUMENT_LIMIT,
@@ -126,8 +126,6 @@ def local_only():
 
 
 def launch_explorer(ref):
-    if os.name != "nt":
-        raise ApiError(501, "reveal_unavailable", "本机定位需要 Windows 资源管理器")
     explorer = Path(os.environ["SystemRoot"]) / "explorer.exe"
     subprocess.Popen(
         ["explorer.exe", str(ref) if ref.is_dir() else f"/select,{ref}"],
@@ -144,7 +142,9 @@ class FileApi:
         self.h = host
         self.fs = WorkspaceFiles()
         self.search = ProjectSearch()
-        self.reveal_launcher = launch_explorer if reveal_launcher is None else reveal_launcher
+        self.reveal_launcher = reveal_launcher
+        if reveal_launcher is None and os.name == "nt":
+            self.reveal_launcher = launch_explorer
         self.attachments = Attachments(host.s, host.f.root)
         self.home = Path(
             os.environ.get("AGENTS_PROJECTS_DIR") or Path.home() / "Documents" / "Agents Projects"
@@ -235,7 +235,6 @@ class FileApi:
                     "board.expectedVersion",
                     "approvals.rules",
                     "questions",
-                    "files.revealLocal",
                     "turns.phase",
                     "turns.cancelQueued",
                     "agy.turbo",
@@ -279,7 +278,7 @@ class FileApi:
                     "bootstrap.capabilities",
                     "updates.relay",
                     "openapi",
-                }
+                } | ({"files.revealLocal"} if self.reveal_launcher is not None else set())
             ),
         }
 
@@ -312,6 +311,8 @@ class FileApi:
     async def reveal(self, req, parts):
         if not is_local_client(req):
             raise local_only()
+        if self.reveal_launcher is None:
+            raise ApiError(501, "reveal_unavailable", "当前宿主未提供本机文件定位")
         body = await self.h.json_body(req)
         if parts[0] == "projects":
             root = self.project(parts[1])

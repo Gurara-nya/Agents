@@ -9,6 +9,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from agy_acp import AcpError, AcpRpcError
+from agy_acp.processes import external_environment
 
 from . import native
 from .agent_settings import ACCESS, model_option
@@ -42,7 +43,7 @@ def find_dsh():
 
 def launch_args(executable, args):
     path = Path(executable)
-    env = dict(native._desktop_environment or os.environ)
+    env = external_environment(native._desktop_environment)
     for name in ("DSH_HOME", "DEEPSEEK_BASE_URL", "DEEPSEEK_API_KEY"):
         if name in os.environ:
             env[name] = os.environ[name]

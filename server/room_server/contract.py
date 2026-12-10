@@ -1216,9 +1216,9 @@ def specification():
     return {
         "openapi": "3.1.0",
         "info": {
-            "title": "AgentsHost Windows Local API",
+            "title": "AgentsHost Local API",
             "version": HOST_VERSION,
-            "description": "API v1，路径均在 Windows 宿主上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
+            "description": "API v1，路径在运行 AgentsHost 的 Windows 或 Ubuntu 主机上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
         },
         "servers": [
             {"url": "http://127.0.0.1:18820", "description": "使用本版本的默认宿主"},

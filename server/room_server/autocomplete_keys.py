@@ -1,9 +1,11 @@
-"""Windows DPAPI. Service logons without a user profile also require a private host entropy file."""
+"""Host-local protection for autocomplete provider credentials."""
 
 import ctypes
 import os
 import secrets
 import stat
+import sys
+import tempfile
 from ctypes import wintypes
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from .file_store import ApiError
 
 
 def unavailable():
-    return ApiError(503, "autocomplete_key_store_unavailable", "Windows 无法使用宿主的私有补全密钥存储")
+    return ApiError(503, "autocomplete_key_store_unavailable", "无法使用主机的私有补全密钥存储")
 
 
 class Blob(ctypes.Structure):
@@ -98,8 +100,40 @@ def private_file(path):
 
 class HostKeys:
     def __init__(self, folder):
-        self.path = Path(folder) / "autocomplete.entropy" if folder is not None else None
+        filename = "autocomplete.key" if sys.platform == "linux" else "autocomplete.entropy"
+        self.path = Path(folder) / filename if folder is not None else None
         self.memory_salt = secrets.token_bytes(32) if folder is None else None
+
+    def linux_key(self, create):
+        if self.path is None:
+            return self.memory_salt
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        try:
+            fd = os.open(self.path, flags)
+        except FileNotFoundError:
+            if not create:
+                raise
+            with tempfile.NamedTemporaryFile(dir=self.path.parent, prefix=".autocomplete-") as temp:
+                temp.write(secrets.token_bytes(32))
+                temp.flush()
+                os.fsync(temp.fileno())
+                try:
+                    os.link(temp.name, self.path)
+                except FileExistsError:
+                    pass
+                else:
+                    directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(directory)
+                    finally:
+                        os.close(directory)
+            fd = os.open(self.path, flags)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o077 or info.st_size != 32):
+                raise unavailable()
+            return stream.read(32)
 
     def entropy(self, create):
         if self.path is None:
@@ -131,9 +165,17 @@ class HostKeys:
         return self.path.read_bytes()
 
     def protect(self, key, provider):
+        salt = ("AgentsHost/autocomplete/v1/" + provider).encode()
+        if sys.platform == "linux":
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+            try:
+                nonce = secrets.token_bytes(12)
+                return b"L1" + nonce + AESGCM(self.linux_key(True)).encrypt(nonce, key.encode(), salt)
+            except (OSError, ValueError):
+                raise unavailable() from None
         if os.name != "nt":
             raise unavailable()
-        salt = ("AgentsHost/autocomplete/v1/" + provider).encode()
         try:
             try:
                 return b"U1" + dpapi(key.encode(), salt)
@@ -146,9 +188,17 @@ class HostKeys:
             raise unavailable() from None
 
     def unprotect(self, blob, provider):
+        salt = ("AgentsHost/autocomplete/v1/" + provider).encode()
+        if sys.platform == "linux" and blob[:2] == b"L1":
+            from cryptography.exceptions import InvalidTag
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+            try:
+                return AESGCM(self.linux_key(False)).decrypt(blob[2:14], blob[14:], salt).decode()
+            except (OSError, ValueError, InvalidTag):
+                raise unavailable() from None
         if os.name != "nt" or blob[:2] not in (b"U1", b"M1"):
             raise unavailable()
-        salt = ("AgentsHost/autocomplete/v1/" + provider).encode()
         try:
             if blob[:2] == b"M1":
                 salt += self.entropy(False)

@@ -1,4 +1,4 @@
-"""Interactive startup and diagnostics for the Windows user-session host."""
+"""Interactive Windows startup and local host diagnostics."""
 
 import http.client
 import json
@@ -9,6 +9,7 @@ import subprocess
 import time
 
 from .native import executable
+from .settings_page import read_page_file
 from .version import HOST_VERSION
 
 
@@ -85,9 +86,17 @@ def startup_check(command, root, port, *, no_tray=False, env=None):
 
 
 def diagnostics(root, port):
-    info = health(port)
+    if os.name == "nt":
+        info = health(port)
+        stopped = "没有运行（可从开始菜单启动 AgentsHost）"
+    else:
+        found = read_page_file(root)
+        if found:
+            port = found[0]
+        info = health(port) if found else None
+        stopped = "没有运行（可使用 systemctl --user start agents-host）"
     lines = [
-        f"主机状态  {'正在运行，可以连接 · ' + str(info.get('version', '')) if info else '没有运行（可从开始菜单启动 AgentsHost）'}",
+        f"主机状态  {'正在运行，可以连接 · ' + str(info.get('version', '')) if info else stopped}",
         f"连接地址  http://127.0.0.1:{port}",
         f"数据目录  {root}",
         f"诊断日志  {root / 'host.log'}",
@@ -106,5 +115,7 @@ def diagnostics(root, port):
         except (OSError, RuntimeError, subprocess.SubprocessError):
             lines.append(f"{name}  未找到。要让这类成员回答，请先安装并登录它（或设置环境变量 {override} 指向它）。")
     lines.append(f"Git  {shutil.which('git') or '未找到。项目要用 Git 时再安装即可。'}")
-    lines.append("\n提示：用哪家的 AI 成员，就先在这台电脑上用当前 Windows 账户登录那家的工具。")
+    lines.append("\n提示：用哪家的 AI 成员，就先在这台电脑上用运行主机的账户登录那家的工具。")
+    if os.name != "nt":
+        lines.append("配对码请运行 agents-host pair；远程访问和设备管理请运行 agents-host settings。")
     return "\n".join(lines)

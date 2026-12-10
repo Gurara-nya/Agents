@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -15,6 +16,7 @@ from jsonschema import Draft202012Validator
 from PIL import Image
 from room_server.contract import specification
 from room_server.http_api import create_default_server
+from room_server.models import GitState
 
 
 def office(parts):
@@ -61,12 +63,9 @@ class WorkspaceApi(unittest.IsolatedAsyncioTestCase):
         )
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.host = create_default_server(
-            self.root / "state" / "rooms.sqlite3", port=0, native_projects=False
-        )
-        self.addCleanup(self.host.db.close)
-        self.base = f"http://127.0.0.1:{await self.host.start()}"
-        self.addAsyncCleanup(self.host.stop)
+        self.host = None
+        self.addAsyncCleanup(self.close_host)
+        await self.start_host()
         self.http = ClientSession()
         self.addAsyncCleanup(self.http.close)
         self.auth = {}
@@ -86,6 +85,21 @@ class WorkspaceApi(unittest.IsolatedAsyncioTestCase):
         )
         self.rid = room["id"]
         self.room = "rooms/" + self.rid
+
+    async def start_host(self):
+        self.host = create_default_server(
+            self.root / "state" / "rooms.sqlite3", port=0, native_projects=False
+        )
+        self.base = f"http://127.0.0.1:{await self.host.start()}"
+
+    async def close_host(self):
+        host = self.host
+        self.host = None
+        if host is not None:
+            try:
+                await host.stop()
+            finally:
+                host.db.close()
 
     async def req(self, method, path, *, auth=True, headers=None, **kwargs):
         url = self.base + path if path.startswith("/") else self.base + "/api/v1/" + path
@@ -210,6 +224,113 @@ class WorkspaceApi(unittest.IsolatedAsyncioTestCase):
             ],
             400,
         )
+
+    async def test_init_explicit_native_parent_preserves_path_and_display_name(self):
+        parent = self.root / "custom parent"
+        parent.mkdir()
+        target = parent / "worktree"
+        code, created, _ = await self.req(
+            "POST", "projects/init", json={"path": str(target), "name": "Display Name"}
+        )
+        self.assertEqual(
+            (code, created["project"]["path"], created["project"]["name"]),
+            (201, str(target.resolve()), "Display Name"),
+        )
+        self.assertTrue((target / ".git").is_dir())
+
+    @unittest.skipUnless(os.name == "posix", "Requires POSIX paths")
+    async def test_init_accepts_windows_client_join_from_posix_parent(self):
+        parent = self.root / "custom parent"
+        parent.mkdir()
+        name = "中文 项目"
+        payload = {"path": str(parent) + "\\" + name, "name": name}
+        code, created, _ = await self.req("POST", "projects/init", json=payload)
+        self.assertEqual(code, 201, created)
+        target = parent / name
+        self.assertEqual(created["project"]["path"], str(target.resolve()))
+        self.assertTrue((target / ".git").is_dir())
+        self.assertFalse(Path(payload["path"]).exists())
+        _, repeated, _ = await self.req("POST", "projects/init", json=payload)
+        self.assertEqual(
+            (repeated["initialized"], repeated["project"]["id"]), (False, created["project"]["id"])
+        )
+
+    @unittest.skipUnless(os.name == "posix", "Requires POSIX paths")
+    async def test_init_preserves_explicit_posix_path_with_literal_backslash(self):
+        parent = self.root / "custom parent"
+        parent.mkdir()
+        target = self.root / "custom parent\\worktree"
+        target.mkdir()
+        code, created, _ = await self.req(
+            "POST", "projects/init", json={"path": str(target), "name": "worktree"}
+        )
+        self.assertEqual(code, 201, created)
+        self.assertEqual(created["project"]["path"], str(target.resolve()))
+        self.assertTrue((target / ".git").is_dir())
+        self.assertFalse((parent / "worktree").exists())
+
+    @unittest.skipUnless(os.name == "posix", "Requires POSIX symlinks")
+    async def test_init_windows_client_join_does_not_bypass_parent_protection(self):
+        link = self.root / "linked"
+        actual = self.root / "actual"
+        actual.mkdir()
+        link.symlink_to(actual, target_is_directory=True)
+        code, error, _ = await self.req(
+            "POST", "projects/init", json={"path": str(link) + "\\repo", "name": "repo"}
+        )
+        self.assertEqual((code, error["code"]), (403, "protected_path"))
+        self.assertFalse((actual / "repo").exists())
+
+    @unittest.skipUnless(os.name == "posix", "Requires a case-sensitive filesystem")
+    async def test_posix_project_ids_survive_reopen_with_legacy_case_collision(self):
+        temp = tempfile.TemporaryDirectory(dir="/tmp", prefix="agents-project-case-")
+        self.addCleanup(temp.cleanup)
+        parent = Path(temp.name).resolve()
+        old, new, upper = (parent / name for name in ("CaseRepo", "caserepo", "CASEREPO"))
+        with Repo.init(str(old), mkdir=True, default_branch=b"main"):
+            pass
+        self.assertEqual(str(old).casefold(), str(new))
+        legacy = "project_" + hashlib.sha256(str(new).encode()).hexdigest()[:18]
+        self.host.db.upsert_project(project_id=legacy, name=old.name, path=str(old), git=GitState())
+        _, room, _ = await self.req(
+            "POST", f"projects/{legacy}/rooms", json={"name": "persisted", "memberIds": ["sol"]}
+        )
+        projects = {old: legacy}
+        for path in (new, upper):
+            code, created, _ = await self.req("POST", "projects/init", json={"path": str(path)})
+            self.assertEqual(code, 201, created)
+            projects[path] = created["project"]["id"]
+        self.assertEqual(len(set(projects.values())), 3)
+        await self.close_host()
+        await self.start_host()
+
+        for path, expected in projects.items():
+            code, project, _ = await self.req("POST", "projects", json={"path": str(path)})
+            self.assertEqual((code, project["id"], project["path"]), (200, expected, str(path)))
+            (path / "identity.txt").write_text(path.name, encoding="utf-8")
+            code, content, _ = await self.req(
+                "GET", f"projects/{expected}/files/content", params={"path": "identity.txt"}
+            )
+            self.assertEqual((code, content), (200, path.name.encode()))
+        code, data, _ = await self.req("GET", f"projects/{legacy}/rooms")
+        self.assertEqual((code, [item["id"] for item in data["rooms"]]), (200, [room["id"]]))
+
+    async def test_headless_host_does_not_advertise_local_reveal(self):
+        if os.name == "nt":
+            await self.close_host()
+            with patch("room_server.file_api.os", wraps=os) as host_os:
+                host_os.name = "posix"
+                await self.start_host()
+        _, caps, _ = await self.req("GET", "capabilities")
+        self.assertTrue(caps["localClient"])
+        self.assertNotIn("files.revealLocal", caps["features"])
+        (self.work / "example.txt").write_text("example", encoding="utf-8")
+        endpoint = self.files + "/reveal"
+        payload = {"path": "example.txt"}
+        code, error, _ = await self.req("POST", endpoint, json=payload)
+        self.assertEqual((code, error["code"]), (501, "reveal_unavailable"))
+        code, error, _ = await self.req("POST", endpoint, json=payload, headers={"Via": "relay"})
+        self.assertEqual((code, error["code"]), (403, "local_only"))
 
     async def test_writes_optimistic_lock_recycle_restore_and_restart(self):
         path = "两 次.txt"

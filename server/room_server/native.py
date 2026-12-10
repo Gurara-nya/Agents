@@ -14,6 +14,7 @@ from collections import deque
 from pathlib import Path
 
 from agy_acp.paths import find_agy_binary, normalize_workspace_path
+from agy_acp.processes import kill_owned_process, spawn_external
 
 from agy_acp import AgyAcpClient
 
@@ -83,7 +84,8 @@ def executable(vendor):
         raise NativeFailure("配置的官方 CLI 路径不存在")
     if vendor == "google":
         return find_agy_binary()
-    path = shutil.which("codex.exe") or shutil.which("codex")
+    path = shutil.which("codex.exe") if os.name == "nt" else None
+    path = path or shutil.which("codex")
     if not path and os.name == "nt":
         query = "(Get-AppxPackage OpenAI.Codex | Select-Object -First 1).InstallLocation"
         result = subprocess.run(
@@ -136,7 +138,7 @@ class Codex:
 
             for tool in getattr(self, "roundtable_tools", TOOLS_CATALOG):
                 args.extend(["-c", f'mcp_servers.roundtable.tools.{tool["name"]}.approval_mode="approve"'])
-        self.proc = await asyncio.create_subprocess_exec(
+        self.proc = await spawn_external(
             *args,
             cwd=self.cwd,
             env=env,
@@ -534,19 +536,20 @@ class Codex:
         try:
             await asyncio.wait_for(self.proc.wait(), 4)
         except TimeoutError:
-            self.proc.kill()
-            await self.proc.wait()
+            pass
+        if self.job:
+            self.job.close()
+        kill_owned_process(self.proc)
+        await self.proc.wait()
         await asyncio.gather(self.reader, *tuple(self.approval_tasks), return_exceptions=True)
         if self.stderr_task:
             await asyncio.gather(self.stderr_task, return_exceptions=True)
-        if self.job:
-            self.job.close()
 
 
 async def agy_supports_turbo():
     """Inspect the installed ACP launcher without creating a session or using model quota."""
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_external(
             executable("google"),
             "acp",
             "--help",
@@ -564,9 +567,8 @@ async def agy_supports_turbo():
     except TimeoutError:
         return False
     finally:
-        if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+        kill_owned_process(proc)
+        await proc.communicate()
 
 
 class Agy:

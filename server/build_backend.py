@@ -24,17 +24,20 @@ DOCS = ("DEEPSEEK_HARNESS.md", "MEMBER_CALLS.md", "MANUAL_SEAT.md", "AGENT_PAGE.
 
 
 def host_command(work):
+    platform_args = (
+        ["--windowed", "--icon", str(ROOT / "client/windows/runner/resources/app_icon.ico"),
+         "--hidden-import", "pystray._win32"]
+        if os.name == "nt" else ["--console", "--exclude-module", "pystray"]
+    )
     return [
         sys.executable,
         "-m",
         "PyInstaller",
         "--noconfirm",
         "--onedir",
-        "--windowed",
+        *platform_args,
         "--name",
         "AgentsHost",
-        "--icon",
-        str(ROOT / "client/windows/runner/resources/app_icon.ico"),
         "--add-data",
         f"{HERE / 'room_server/agents.png'}:room_server",
         "--add-data",
@@ -47,8 +50,6 @@ def host_command(work):
         str(HERE),
         "--paths",
         str(ROOT / "agy_acp"),
-        "--hidden-import",
-        "pystray._win32",
         "--collect-all",
         "pypdfium2_raw",
         "--collect-data",
@@ -100,7 +101,8 @@ def zip_folder(folder, target):
 def notices(folder):
     folder.mkdir(exist_ok=True)
     spec = tomllib.loads((HERE / "pyproject.toml").read_text(encoding="utf8"))
-    queue = [Requirement(s).name for s in spec["project"]["dependencies"]] + ["pyinstaller"]
+    requirements = (Requirement(s) for s in spec["project"]["dependencies"])
+    queue = [r.name for r in requirements if r.marker is None or r.marker.evaluate()] + ["pyinstaller"]
     seen = set()
     manifest = []
     while queue:

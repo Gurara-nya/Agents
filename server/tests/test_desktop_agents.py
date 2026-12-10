@@ -1,3 +1,5 @@
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -97,6 +99,39 @@ class DesktopAgents(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(ApiError),
         ):
             await codex_project(Peer(), p, None)
+
+    @unittest.skipUnless(os.name == "posix", "Requires case-sensitive paths")
+    async def test_codex_creates_two_projects_for_case_distinct_roots(self):
+        class Peer:
+            def __init__(self):
+                self.rows = {}
+
+            async def request(self, method, payload):
+                if method == "project/list":
+                    return {"data": list(self.rows.values())}
+                if method == "project/create":
+                    key = payload["idempotencyKey"]
+                    project = self.rows.setdefault(
+                        key, {"id": key, "name": payload["name"], "roots": payload["roots"]}
+                    )
+                    return {"project": project}
+                if method == "project/read":
+                    return {"project": self.rows[payload["projectId"]]}
+                raise AssertionError(method)
+
+        peer = Peer()
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch("room_server.native_projects.desktop_project", return_value=None),
+        ):
+            roots = [Path(temp).resolve() / name for name in ("Project", "project")]
+            projects = []
+            for root in roots:
+                root.mkdir()
+                project = SimpleNamespace(path=str(root), name=root.name)
+                projects.append(await codex_project(peer, project, None))
+            self.assertNotEqual(projects[0]["id"], projects[1]["id"])
+            self.assertEqual([p["roots"] for p in projects], [[str(root)] for root in roots])
 
     async def test_empty_native_thread_is_reserved_until_first_message(self):
         class Peer:

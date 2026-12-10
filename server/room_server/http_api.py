@@ -30,15 +30,23 @@ from .file_api import FileApi, local_only, reveal_route
 from .file_store import ApiError, disk_error, number
 from .fleet import Conflict, Fleet
 from .hooks import HookBus
-from .http_cache import CONTENT_HASH, CURSOR, IF_CONTENT_HASH, finish, json_result, slim_message, slim_messages
 from .host_settings import HostSettings
+from .http_cache import (
+    CONTENT_HASH,
+    CURSOR,
+    IF_CONTENT_HASH,
+    finish,
+    json_result,
+    slim_message,
+    slim_messages,
+)
 from .ledger import Ledger, digest
 from .mcp_tools import McpRouter
 from .member_api import MemberApi
 from .message_events import LegacyMessages, event_mode
 from .minutes_service import MinutesService
 from .models import utc_now_iso
-from .projects import discover
+from .projects import discover, project_path_key
 from .relay_link import FORWARDED_HOST, RelayLink
 from .room_pages import approval_page, bounded_extras, minutes_page
 from .scheduler import Scheduler
@@ -157,7 +165,7 @@ class RoomHttpServer(TableRoutes):
             if not task.cancelled() and not task.exception() and self.runner:
                 for room in self.db.list_rooms():
                     with self.s.transaction():
-                        self.effects.native_pending(room.id)
+                        self.effects.native_pending(room.id, startup=True)
 
         self.q.recovery.add_done_callback(prepare_existing)
         self.maintenance = asyncio.create_task(self._maintain())
@@ -783,7 +791,7 @@ class RoomHttpServer(TableRoutes):
     async def register_project(self, body):
         folder = Path(str(body.get("path", "")))
         if not folder.is_absolute() or not folder.is_dir():
-            raise ValueError("请输入 Windows 本机现有 Git 项目的绝对路径")
+            raise ValueError("请输入宿主上现有 Git 项目的绝对路径")
 
         root = await asyncio.to_thread(discover, folder)
         if root is None:
@@ -796,12 +804,12 @@ class RoomHttpServer(TableRoutes):
         return await self.register_root(root, body.get("name"))
 
     async def register_root(self, root, name):
-        pid = "project_" + digest(str(root).casefold())[:18]
+        git = await asyncio.to_thread(self.board._probe_git, str(root))
+        pid = "project_" + digest(project_path_key(root))[:18]
         for old in self.db.list_projects():
-            if Path(old.path).resolve() == root:
+            if Path(old.path) == root:
                 pid = old.id
                 break
-        git = await asyncio.to_thread(self.board._probe_git, str(root))
         project = self.db.upsert_project(project_id=pid, name=str(name or root.name), path=str(root), git=git)
         data = project.to_json(self.db.list_rooms(pid))
         self.db.record_event(event_type="project.updated", room_id=None, data=data)

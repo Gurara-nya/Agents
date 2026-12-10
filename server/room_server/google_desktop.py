@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import aiohttp
+from agy_acp.processes import kill_owned_process, spawn_external
 
 from .file_store import ApiError
 from .google_history import copy_history, publish, session_file
@@ -21,17 +22,25 @@ from .win_process import OwnedJob
 
 def desktop_binary():
     override = os.environ.get("AGENTS_AGY_DESKTOP_SERVER")
-    paths = (
-        [Path(override)]
-        if override
-        else [
+    if override:
+        paths = [Path(override)]
+    elif os.name == "nt":
+        paths = [
             Path(os.environ.get("LOCALAPPDATA", ""))
             / "Programs/antigravity/resources/bin/language_server.exe",
             Path(os.environ.get("ProgramFiles", "")) / "Antigravity/resources/bin/language_server.exe",
         ]
-    )
+    else:
+        paths = [
+            Path(root) / relative
+            for root in ("/usr/share/antigravity", "/opt/antigravity", "/opt/Antigravity")
+            for relative in (
+                "resources/bin/language_server",
+                "resources/app/extensions/antigravity/bin/language_server_linux_x64",
+            )
+        ]
     for path in paths:
-        if path.is_absolute() and path.is_file():
+        if path.is_absolute() and path.is_file() and (os.name == "nt" or os.access(path, os.X_OK)):
             return path
     raise ApiError(503, "native_desktop_unavailable", "未找到 Antigravity 桌面版的本机项目服务")
 
@@ -85,7 +94,7 @@ class GoogleDesktop:
         ]
         if self.profile is not None:
             args.extend(["-gemini_dir", str(self.profile)])
-        self.proc = await asyncio.create_subprocess_exec(
+        self.proc = await spawn_external(
             *args,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
@@ -131,9 +140,9 @@ class GoogleDesktop:
             try:
                 await asyncio.wait_for(self.proc.wait(), 5)
             except TimeoutError:
-                if self.proc.returncode is None:
-                    self.proc.kill()
-                await self.proc.wait()
+                pass
+            kill_owned_process(self.proc)
+            await self.proc.wait()
         if self.reader:
             await asyncio.gather(self.reader, return_exceptions=True)
 

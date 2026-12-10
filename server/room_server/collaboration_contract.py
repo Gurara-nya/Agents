@@ -190,6 +190,7 @@ def types(s):
             obj("component failures", component=S, roomId=NS, failures=I, lastError=S, nextRetryAt=NS)
         ),
         effects=ANY,
+        roomIssues=arr(obj("roomId component lastError", roomId=S, component=S, lastError=S)),
         hookFailures=I,
     )
     s["HostDiagnostics"] = obj(

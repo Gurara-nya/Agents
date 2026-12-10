@@ -13,8 +13,10 @@ import asyncio
 import hmac
 import json
 import os
+import re
 import secrets
 import socket
+import tempfile
 import time
 from importlib.resources import files
 
@@ -48,9 +50,24 @@ def read_page_file(root):
     """``(port, key)`` written by a running host, or None."""
     try:
         data = json.loads((root / PAGE_FILE).read_text(encoding="utf8"))
-        return int(data["port"]), str(data["key"])
+        port, key = data["port"], data["key"]
+        if type(port) is int and 0 < port <= 65535 and isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]+", key):
+            return port, key
+        return None
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def write_private_text(path, text):
+    """Atomically publish per-run credentials with owner-only permissions on POSIX."""
+    fd, staged = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf8") as stream:
+            stream.write(text)
+        os.replace(staged, path)
+    finally:
+        if os.path.exists(staged):
+            os.unlink(staged)
 
 
 class SettingsPage:
@@ -70,9 +87,7 @@ class SettingsPage:
         if not self.file:
             return
         self.file.parent.mkdir(parents=True, exist_ok=True)
-        staged = self.file.with_suffix(".tmp")
-        staged.write_text(json.dumps({"port": self.h.port, "key": self.key, "pid": os.getpid()}), encoding="utf8")
-        os.replace(staged, self.file)
+        write_private_text(self.file, json.dumps({"port": self.h.port, "key": self.key, "pid": os.getpid()}))
 
     def withdraw(self):
         if self.file and read_page_file(self.h.data_dir) == (self.h.port, self.key):

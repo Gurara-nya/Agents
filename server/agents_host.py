@@ -1,22 +1,26 @@
-"""Windows user-session host and tray entry point."""
+"""User-session host with Windows tray and headless command-line entry points."""
 
 import argparse
 import asyncio
 import ctypes
+import errno
+import http.client
 import json
 import logging
 import multiprocessing
 import os
+import signal
 import subprocess
 import sys
 import time
 import webbrowser
+from contextlib import ExitStack
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from room_server.host_launcher import health, startup_check
 from room_server.http_api import create_default_server
-from room_server.settings_page import PAGE_FILE, read_page_file
+from room_server.settings_page import KEY_HEADER, PAGE_FILE, PREFIX, read_page_file, write_private_text
 from room_server.version import HOST_VERSION
 from room_server.win_process import logon_environment
 
@@ -25,6 +29,13 @@ def executable_args():
     if getattr(sys, "frozen", False):
         return [sys.executable]
     return [sys.executable, str(Path(__file__).resolve())]
+
+
+def default_data_dir():
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AgentsHost"
+    xdg = Path(os.environ.get("XDG_DATA_HOME", ""))
+    return (xdg if xdg.is_absolute() else Path.home() / ".local" / "share") / "agents-host"
 
 
 def startup(enable):
@@ -162,25 +173,73 @@ def open_settings(root, port, *, opener=webbrowser.open, start=None, wait=10.0):
     return True, ""
 
 
+def running_host_command(command, root):
+    found = read_page_file(root)
+    if not found:
+        return False, f"未找到正在运行的 AgentsHost。数据目录  {root}"
+    port, key = found
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        action = "pair" if command == "pair" else "state"
+        method = "POST" if command == "pair" else "GET"
+        connection.request(method, f"{PREFIX}/api/{action}", headers={KEY_HEADER: key})
+        response = connection.getresponse()
+        if response.status == 200:
+            if command == "settings":
+                return True, f"http://127.0.0.1:{port}{PREFIX}#key={key}"
+            code = json.loads(response.read(8192))["code"]
+            if isinstance(code, str) and code.isascii() and code.isdigit() and len(code) == 6:
+                return True, code
+    except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException):
+        pass
+    finally:
+        connection.close()
+    return False, f"无法验证此数据目录对应的主机。数据目录  {root}"
+
+
+def lock_host(owner):
+    """Keep the lock file in place; the kernel releases ownership when the descriptor closes."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            owner.seek(0)
+            msvcrt.locking(owner.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EAGAIN):
+            return False
+        raise
+    return True
+
+
 async def serve(args):
     root = Path(args.data_dir).resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    # Kernel byte-range lock is released by Windows even after a crash.
-    import msvcrt
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "nt" and (root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077):
+        print(f"AgentsHost 需要当前用户专用的数据目录（权限 0700）：{root}", file=sys.stderr)
+        return 1
+    with ExitStack() as resources:
+        owner = resources.enter_context((root / "host.lock").open("a+b"))
+        if not lock_host(owner):
+            if os.name == "nt":
+                return 0
+            print(f"AgentsHost 已在使用数据目录 {root}", file=sys.stderr)
+            return 1
+        log = RotatingFileHandler(root / "host.log", maxBytes=2_000_000, backupCount=2, encoding="utf8")
+        logger = logging.getLogger()
+        logger.addHandler(log)
+        resources.callback(log.close)
+        resources.callback(logger.removeHandler, log)
+        return await run_host(args, root)
 
-    owner = (root / "host.lock").open("a+b")
-    owner.seek(0)
-    try:
-        msvcrt.locking(owner.fileno(), msvcrt.LK_NBLCK, 1)
-    except OSError:
-        owner.close()
-        return 0
-    logging.getLogger().addHandler(
-        RotatingFileHandler(root / "host.log", maxBytes=2_000_000, backupCount=2, encoding="utf8")
-    )
+
+async def run_host(args, root):
     server = create_default_server(root / "rooms.sqlite3", mirror_dir=root / "exports", port=args.port)
-    default_home = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AgentsHost").resolve()
-    if server.relay is not None and root == default_home:
+    if os.name == "nt" and server.relay is not None and root == default_data_dir().resolve():
         # Relay server, key and display name chosen in the installer wizard (per-user registry). Only the
         # user's real host uses them: instances with their own --data-dir never join the user's relay.
         from room_server import installer_config
@@ -191,61 +250,79 @@ async def serve(args):
             logging.getLogger(__name__).warning("Could not read installer relay settings: %s", e)
         server.relay.persist = installer_config.write
     done = asyncio.Event()
-    try:
-        await server.start()
-    except OSError as e:
-        logging.getLogger(__name__).error("无法监听本机端口 %s: %s", args.port, e)
-        server.db.close()
-        owner.close()
-        return 1
+    loop = asyncio.get_running_loop()
     icon = None
     try:
-        if not args.no_tray:
-            icon = tray(server, asyncio.get_running_loop(), done, root)
+        if os.name != "nt":
+            loop.add_signal_handler(signal.SIGTERM, done.set)
+        try:
+            await server.start()
+        except OSError as exc:
+            logging.getLogger(__name__).error("无法启动本机主机，端口 %s: %s", args.port, exc)
+            if os.name != "nt":
+                print(f"AgentsHost 启动失败：{exc}", file=sys.stderr)
+            return 1
+        if os.name == "nt" and not args.no_tray:
+            icon = tray(server, loop, done, root)
         if args.pair_file:
-            # Used only with an explicitly supplied private integration-test directory.
-            Path(args.pair_file).write_text(f"{server.port} {server.pair_code}", encoding="utf8")
+            write_private_text(Path(args.pair_file), f"{server.port} {server.pair_code}")
         if sys.stdout and args.no_tray:
-            print(f"AgentsHost 127.0.0.1:{server.port}  配对码 {server.pair_code}", flush=True)
+            notice = f"AgentsHost 127.0.0.1:{server.port}"
+            if os.name == "nt":
+                notice += f"  配对码 {server.pair_code}"
+            print(notice, flush=True)
         await done.wait()
     finally:
-        if icon:
-            icon.stop()
-        await server.stop()
-        server.db.close()
-        owner.close()
+        try:
+            if icon:
+                icon.stop()
+            await server.stop()
+        finally:
+            server.db.close()
+            if os.name != "nt":
+                loop.remove_signal_handler(signal.SIGTERM)
     return 0
 
 
 def main():
     multiprocessing.freeze_support()
     parser = argparse.ArgumentParser()
+    commands = ["serve", "diagnose", "settings", "pair"]
+    if os.name == "nt":
+        commands += ["start", "launch", "enable-startup", "disable-startup"]
     parser.add_argument(
         "command",
         nargs="?",
         default="serve",
-        choices=["serve", "start", "diagnose", "settings", "launch", "enable-startup", "disable-startup"],
+        choices=commands,
     )
     parser.add_argument(
-        "--data-dir", default=str(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AgentsHost")
+        "--data-dir", default=str(default_data_dir())
     )
     parser.add_argument("--port", type=int, default=18820)
     parser.add_argument("--no-tray", action="store_true")
     parser.add_argument("--quiet", action="store_true", help="omit startup and diagnostics dialogs")
     parser.add_argument("--pair-file")
     args = parser.parse_args()
+    root = Path(args.data_dir).resolve()
+    if args.command == "pair" or (args.command == "settings" and os.name != "nt"):
+        ok, message = running_host_command(args.command, root)
+        if sys.stdout:
+            print(message, file=sys.stdout if ok else sys.stderr)
+        elif os.name == "nt":
+            notify("AgentsHost", message, error=not ok)
+        return 0 if ok else 1
     if args.command in ("start", "diagnose"):
         from room_server.host_launcher import diagnostics
 
         if not 1 <= args.port <= 65535:
             parser.error("--port must be between 1 and 65535")
-        root = Path(args.data_dir).resolve()
         ok = True
         if args.command == "start":
             ok, message = startup_check(executable_args(), root, args.port, no_tray=args.no_tray)
         else:
             message = diagnostics(root, args.port)
-        if not args.quiet:
+        if os.name == "nt" and not args.quiet:
             notify("AgentsHost · 启动" if args.command == "start" else "AgentsHost · 环境诊断", message, error=not ok)
         elif sys.stdout:
             print(message)
@@ -263,7 +340,7 @@ def main():
     elif args.command.endswith("-startup"):
         startup(args.command == "enable-startup")
     else:
-        if getattr(sys, "frozen", False):
+        if os.name == "nt" and getattr(sys, "frozen", False):
             from room_server.native import use_windows_logon_environment
 
             use_windows_logon_environment()

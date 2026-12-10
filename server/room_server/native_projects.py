@@ -10,6 +10,7 @@ from .codex_desktop import desktop_project, sidebar_assignment
 from .file_store import ApiError
 from .google_desktop import GoogleDesktop
 from .models import utc_now_iso
+from .projects import project_path_key
 
 
 def codex_roots(project):
@@ -51,7 +52,7 @@ async def codex_project(peer, project, prior):
             "project/create",
             {
                 "idempotencyKey": str(
-                    uuid.uuid5(uuid.NAMESPACE_URL, "agentshost/codex/" + str(root).casefold())
+                    uuid.uuid5(uuid.NAMESPACE_URL, "agentshost/codex/" + project_path_key(root))
                 ),
                 "name": project.name,
                 "roots": [{"path": str(root)}],
@@ -95,7 +96,7 @@ async def verify_codex(peer, sid, project):
     turns = await peer.request("thread/turns/list", {"threadId": sid, "limit": 1})
     if not turns.get("data"):
         return "afterFirstMessage"
-    raise ApiError(409, "native_project_mismatch", "Codex 项目未列出有历史的会话")
+    raise ApiError(409, "native_thread_not_listed", "当前 Codex 账号的项目列表中未找到此会话，请核对登录账号和会话可见性后重新启动圆桌")
 
 
 class NativeProjects:
@@ -330,8 +331,12 @@ class NativeProjects:
             async def reconcile():
                 while True:
                     revision = self.revisions[room]
+                    effects = self.f.store.db.effects
+                    job = effects.native_job(room) if effects else None
                     result = await self.start_room(room)
                     if self.revisions[room] == revision:
+                        if job and job["state"] in ("failed", "blocked", "done"):
+                            effects.finish_native_check(room, job, result)
                         return result
 
             self.jobs[room] = asyncio.create_task(reconcile())

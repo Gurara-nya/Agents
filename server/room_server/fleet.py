@@ -11,6 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from agy_acp.paths import normalize_workspace_path
+from agy_acp.processes import kill_owned_process, spawn_external
 
 from .agent_settings import AgentSettings, config_options, model_details, model_option
 from .errors import NotFound
@@ -438,16 +439,15 @@ class Fleet:
                         from .deepseek import launch_args
 
                         args, env = launch_args(path, ["--version"])
-                    p = await asyncio.create_subprocess_exec(
+                    p = await spawn_external(
                         *args, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                     )
                     try:
                         raw, _ = await asyncio.wait_for(p.communicate(), 8)
-                    except TimeoutError:
-                        p.kill()
-                        await p.wait()
-                        raise
+                    finally:
+                        kill_owned_process(p)
+                        await p.communicate()
                     if p.returncode:
                         raise RuntimeError(f"{info['name']} 版本查询失败，退出码 {p.returncode}")
                     self.versions[vendor] = (str(path), raw.decode(errors="replace").strip())

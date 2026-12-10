@@ -1,4 +1,4 @@
-"""Host-owned autocomplete settings, CurrentUser DPAPI credentials and aggregate usage."""
+"""Host-owned autocomplete settings, protected credentials and aggregate usage."""
 
 import asyncio
 import json

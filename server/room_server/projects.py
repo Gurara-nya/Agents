@@ -11,7 +11,7 @@ from dulwich.errors import NotGitRepository
 from dulwich.refs import check_ref_format
 from dulwich.repo import Repo
 
-from .file_store import ApiError, leaf, reparse
+from .file_store import PRIVATE, ApiError, leaf, reparse
 from .models import GitState
 
 
@@ -23,6 +23,11 @@ def discover(path):
             return Path(repo.path).resolve()
     except NotGitRepository:
         return None
+
+
+def project_path_key(root):
+    # A POSIX path's key must not collide with a case-folded key saved by an older host.
+    return str(root).casefold() if os.name == "nt" else "posix:" + str(root)
 
 
 def embedded_status(path):
@@ -61,9 +66,25 @@ def initialize(body, home):
         raise ApiError(400, "invalid_parameter", "allowNonEmpty 必须是布尔值")
     if "path" in body:
         path = body["path"]
-        if not isinstance(path, str) or not Path(path).is_absolute() or path.startswith(("\\\\", "//")):
+        if (
+            not isinstance(path, str)
+            or "\x00" in path
+            or not Path(path).is_absolute()
+            or path.startswith(("\\\\", "//"))
+        ):
             raise ApiError(400, "invalid_path", "新项目路径必须是主机本地绝对路径")
         target = Path(path)
+        if os.name == "posix" and name:
+            # Windows clients join the selected host parent and project name with a backslash.
+            parent, sep, child = path.rpartition("\\")
+            if (
+                sep
+                and child == name
+                and Path(parent).is_absolute()
+                and not reparse(target)
+                and not target.exists()
+            ):
+                target = Path(parent) / leaf(child)
     else:
         if not name:
             raise ApiError(400, "invalid_project_name", "请传入 name 或 path")
@@ -73,7 +94,10 @@ def initialize(body, home):
     if target == Path(target.anchor) or not target.parent.is_dir():
         raise ApiError(400, "invalid_path", "请选择现有父目录中的项目文件夹")
     for part in target.parts[1:]:
-        leaf(part)
+        if os.name == "nt":
+            leaf(part)
+        elif part == ".." or part.casefold() == PRIVATE:
+            raise ApiError(400, "invalid_path", "新项目路径不能包含父目录跳转或 Git 内部目录")
     if any(reparse(p) for p in [target, *target.parents]):
         raise ApiError(403, "protected_path", "新项目路径不能穿过重解析点")
     target = target.resolve()

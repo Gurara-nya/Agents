@@ -6,7 +6,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aiohttp import ClientSession
-
 from room_server.file_search import ProjectSearch, Row, scan, score
 from room_server.http_api import create_default_server
 
@@ -102,6 +101,17 @@ class Scanning(unittest.TestCase):
         both = search.search(self.root, "src new")
         self.assertEqual([i["path"] for i in both["items"]], ["src/new.py"])
 
+    def test_posix_folder_scope_distinguishes_case(self):
+        touch(self.root, "Src/upper.py")
+        expected = []
+        if os.name == "posix" and not (self.root / "src").exists():
+            touch(self.root, "src/lower.py")
+            expected = ["src/lower.py"]
+        with patch("room_server.file_search.os", wraps=os) as search_os:
+            search_os.name = "posix"
+            result = ProjectSearch().search(self.root, "PY", base="src")
+        self.assertEqual([i["path"] for i in result["items"]], expected)
+
 
 class SearchApi(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -153,6 +163,14 @@ class SearchApi(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, body["code"]), (400, "invalid_filter"))
         status, body = await self.get(f"projects/{self.pid}/files/search", q="x", path="../outside")
         self.assertEqual(status, 400)
+
+    @unittest.skipUnless(os.name == "nt", "Requires Windows paths")
+    async def test_windows_folder_scope_accepts_case_variant(self):
+        touch(self.project_root, "Src/nested/retry.py")
+        touch(self.project_root, "Src-other/second.py")
+        status, body = await self.get(f"projects/{self.pid}/files/search", q="PY", path="src")
+        self.assertEqual(status, 200, body)
+        self.assertEqual([i["path"] for i in body["items"]], ["Src/nested/retry.py"])
 
 
 if __name__ == "__main__":

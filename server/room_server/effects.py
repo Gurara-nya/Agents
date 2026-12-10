@@ -5,7 +5,30 @@ import json
 import logging
 import time
 
+from .file_store import ApiError
 from .tool_activity import clean
+
+
+def native_problem(records):
+    """A room dependency may need an operator. Unknown or mixed failures retain the retry policy."""
+    reasons = []
+    blocked = True
+    for record in records:
+        if record["status"] == "ready":
+            continue
+        code = record.get("code")
+        if code == "workspace_unavailable":
+            reason = "恢复项目或成员工作目录后重新启动圆桌"
+        elif code == "native_thread_not_listed" or (
+            code == "native_project_mismatch" and record.get("error") == "Codex 项目未列出有历史的会话"
+        ):
+            reason = "核对 Codex 登录账号和项目会话可见性后重新启动圆桌"
+        else:
+            blocked = False
+            reason = str(code or "native_unavailable")[:80]
+        if reason not in reasons:
+            reasons.append(reason)
+    return blocked and bool(reasons), "；".join(reasons) or "原生项目尚未就绪"
 
 
 class Effects:
@@ -40,12 +63,18 @@ class Effects:
                 else None,
             }
             for k, r, n, e, t, st in self.sql.execute(
-                "SELECT kind,room,attempts,last_error,due_at,state FROM effects WHERE last_error IS NOT NULL AND state!='done' ORDER BY due_at DESC LIMIT 100"
+                "SELECT kind,room,attempts,last_error,due_at,state FROM effects WHERE last_error IS NOT NULL AND state!='done' AND NOT (kind='native_schedule' AND state='blocked') ORDER BY due_at DESC LIMIT 100"
             )
         ]
         return {
             "status": "degraded" if degraded or self.h.search.last_error or self.h.hooks.failures else "ok",
             "degraded": degraded,
+            "roomIssues": [
+                {"roomId": room, "component": "native_schedule", "lastError": reason}
+                for room, reason in self.sql.execute(
+                    "SELECT room,last_error FROM effects WHERE kind='native_schedule' AND state='blocked' ORDER BY rowid DESC LIMIT 100"
+                )
+            ],
             "effects": dict(self.sql.execute("SELECT state,count(*) FROM effects GROUP BY state")),
             "failures": failures,
             "hookFailures": self.h.hooks.failures,
@@ -57,7 +86,7 @@ class Effects:
         self.sql.execute(
             """INSERT INTO effects(kind,room,key,payload,due_at) VALUES(?,?,?,?,?) ON CONFLICT(kind,room,key)
             DO UPDATE SET payload=excluded.payload,state='queued',due_at=excluded.due_at,attempts=0,last_error=NULL,generation=generation+1
-            WHERE effects.payload!=excluded.payload""",
+            WHERE effects.payload!=excluded.payload OR (effects.kind='native_schedule' AND effects.state IN ('failed','blocked'))""",
             (kind, room, key, encoded, time.time() + delay),
         )
         self.s.db.after_commit(self.wake.set)
@@ -70,15 +99,68 @@ class Effects:
             return
         self.enqueue("search_index", "", "dirty", {"batch": job["generation"] + 1 if job else 1})
 
-    def native_pending(self, room):
-        if self.h.f.native.enabled:
-            with self.s.transaction():
-                self.enqueue(
-                    "native_schedule",
+    def native_job(self, room):
+        return self.sql.execute(
+            "SELECT state,generation,last_error,attempts,due_at FROM effects WHERE kind='native_schedule' AND room=? AND key='roster'",
+            (room,),
+        ).fetchone()
+
+    def native_pending(self, room, *, startup=False):
+        native = self.h.f.native
+        if not native.enabled:
+            return
+        with self.s.transaction():
+            rec = self.h.db.get_room(room)
+            job = self.native_job(room)
+            if startup and job:
+                if job["state"] in ("blocked", "queued", "running"):
+                    return
+                if job["state"] == "failed" and job["last_error"] == "原生项目尚未就绪":
+                    try:
+                        records = [native.seat(room, mid) for mid in [*rec.member_ids, "scribe"]]
+                    except (ApiError, OSError):
+                        # Incomplete historical evidence needs a fresh, durable check.
+                        records = []
+                    if records:
+                        records.extend(native.mapping(rec.project_id, v) for v in ("openai", "google"))
+                        blocked, reason = native_problem(records)
+                        if blocked:
+                            self.update_native_terminal(room, job, "blocked", reason)
+                            return
+            self.enqueue(
+                "native_schedule",
+                room,
+                "roster",
+                {"generation": self.s.cursor(), "members": rec.member_ids},
+            )
+            if job and job["last_error"]:
+                self.s.event("host.health.updated", None, self.status())
+
+    def finish_native_check(self, room, job, result):
+        if result["status"] == "ready":
+            self.update_native_terminal(room, job, "done", None)
+        else:
+            blocked, reason = native_problem([*result["members"], *result["projects"]])
+            self.update_native_terminal(room, job, "blocked" if blocked else "queued", reason)
+
+    def update_native_terminal(self, room, job, state, reason):
+        with self.s.transaction():
+            changed = self.sql.execute(
+                """UPDATE effects SET state=?,last_error=?,attempts=?,due_at=? WHERE kind='native_schedule' AND room=? AND key='roster'
+                   AND generation=? AND state IN ('failed','blocked','done') AND (state!=? OR last_error IS NOT ?)""",
+                (
+                    state,
+                    reason,
+                    1 if state == "queued" else job["attempts"],
+                    time.time() + 2 if state == "queued" else job["due_at"],
                     room,
-                    "roster",
-                    {"generation": self.s.cursor(), "members": self.h.db.get_room(room).member_ids},
-                )
+                    job["generation"],
+                    state,
+                    reason,
+                ),
+            )
+            if changed.rowcount:
+                self.s.event("host.health.updated", None, self.status())
 
     def start(self):
         self.stopping = False
@@ -107,7 +189,11 @@ class Effects:
                 (now,),
             ).fetchall()
             for row in due:
-                token = (row["kind"], row["room"], "" if row["kind"] == "scribe" else row["key"])
+                token = (
+                    row["kind"],
+                    row["room"],
+                    "" if row["kind"] == "scribe" else row["key"],
+                )
                 if token in self.running or len(self.running) >= 8:
                     continue
                 keys = [row]
@@ -133,6 +219,7 @@ class Effects:
         kind, room, _ = token
         job = jobs[0]
         errors = None
+        blocked = False
         try:
             if kind == "scribe":
                 await self.h.q.run_scribe_batch(room, jobs)
@@ -145,8 +232,10 @@ class Effects:
             elif kind == "native_schedule":
                 if self.h.f.native.enabled:
                     task = self.h.f.native.schedule(room)
-                    if task and (await asyncio.shield(task))["status"] != "ready":
-                        raise RuntimeError("原生项目尚未就绪")
+                    if task:
+                        result = await asyncio.shield(task)
+                        if result["status"] != "ready":
+                            blocked, errors = native_problem([*result["members"], *result["projects"]])
             elif kind == "mirror":
                 if job["key"] == "board":
                     self.h.board._write_board_mirror(self.h.board.get_board(room), direct=True)
@@ -183,9 +272,19 @@ class Effects:
             for j in jobs:
                 attempt = j["attempts"] + 1
                 state = "done" if errors is None else "failed" if attempt >= 3 else "queued"
+                if blocked:
+                    state = "blocked"
                 self.sql.execute(
                     """UPDATE effects SET state=?,last_error=?,due_at=? WHERE kind=? AND room=? AND key=? AND generation=? AND state='running'""",
-                    (state, errors, time.time() + min(60, 2**attempt), kind, room, j["key"], j["generation"]),
+                    (
+                        state,
+                        errors,
+                        time.time() + min(60, 2**attempt),
+                        kind,
+                        room,
+                        j["key"],
+                        j["generation"],
+                    ),
                 )
                 if errors or j["last_error"]:
                     self.s.event("host.health.updated", None, self.status())

@@ -235,8 +235,9 @@ class ProjectSearch:
         rows, truncated = self.rows(root)
         base = base.strip("/")
         if base:
-            prefix = base.casefold() + "/"
-            rows = [r for r in rows if r.path.casefold().startswith(prefix)]
+            path_key = str.casefold if os.name == "nt" else str
+            prefix = path_key(base) + "/"
+            rows = [r for r in rows if path_key(r.path).startswith(prefix)]
         if entry_type:
             rows = [r for r in rows if r.directory == (entry_type == "directory")]
         tokens = [t for t in query.replace("\\", "/").casefold().split() if t]

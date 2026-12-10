@@ -142,6 +142,9 @@ class Insights:
                         )
                     )
 
+            native = self.h.effects.native_job(rid)
+            if native and native["state"] == "blocked":
+                add("blocker", "native_" + str(native["generation"]), native["last_error"], 1)
             for payload, run_id in self.s.sql.execute(
                 "SELECT payload,run_id FROM orchestrator_user_items WHERE room=? AND resolved=0", (rid,)
             ):

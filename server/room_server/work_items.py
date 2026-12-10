@@ -7,6 +7,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from agy_acp.processes import kill_owned_process, spawn_external
+
 from .approval_rules import inspect_request
 from .file_store import ApiError
 from .models import BoardItemStatus, utc_now_iso
@@ -384,7 +386,7 @@ class WorkItems:
             for k, v in os.environ.items()
             if not any(t in k.upper() for t in ("TOKEN", "SECRET", "API_KEY", "PASSWORD"))
         }
-        proc = await asyncio.create_subprocess_exec(
+        proc = await spawn_external(
             *args,
             cwd=cwd,
             env=env,
@@ -396,12 +398,8 @@ class WorkItems:
         try:
             job = OwnedJob(proc.pid)
         except OSError:
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-            await proc.wait()
+            kill_owned_process(proc)
+            await proc.communicate()
             raise
         buf = bytearray()
         try:
@@ -415,9 +413,8 @@ class WorkItems:
             code, tail = 124, "完成检查超时"
         finally:
             job.close()
-            if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
+            kill_owned_process(proc)
+            await proc.communicate()
         return code, tail
 
     def conflicts(self, room, turn, member):

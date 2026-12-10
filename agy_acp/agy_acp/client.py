@@ -24,6 +24,7 @@ from .models import (
     SessionSetupResult,
 )
 from .paths import find_agy_binary, normalize_workspace_path, same_workspace
+from .processes import kill_owned_process, spawn_external
 
 NotificationHandler = Callable[[str, dict[str, Any]], Awaitable[None] | None]
 PermissionHandler = Callable[[PermissionRequest], Awaitable[dict[str, Any]]]
@@ -183,7 +184,7 @@ class AgyAcpClient:
             raise AcpError("AgyAcpClient is already running.")
 
         cmd = self.build_command()
-        self.proc = await asyncio.create_subprocess_exec(
+        self.proc = await spawn_external(
             *cmd,
             cwd=self.cwd,
             env=self.subprocess_env,
@@ -197,15 +198,19 @@ class AgyAcpClient:
         self._stderr_task = asyncio.create_task(self._read_stderr_loop(), name="agy-acp-stderr")
 
         caps = client_capabilities if client_capabilities is not None else build_default_client_capabilities()
-        result = await self.request(
-            "initialize",
-            {
-                "protocolVersion": 1,
-                "clientCapabilities": caps,
-                "clientInfo": self.client_info,
-            },
-            timeout=timeout,
-        )
+        try:
+            result = await self.request(
+                "initialize",
+                {
+                    "protocolVersion": 1,
+                    "clientCapabilities": caps,
+                    "clientInfo": self.client_info,
+                },
+                timeout=timeout,
+            )
+        except BaseException:
+            await self.close()
+            raise
         self.init_result = result
         self.agent_capabilities = dict(result.get("agentCapabilities") or {})
         self.auth_methods = list(result.get("authMethods") or [])
@@ -218,7 +223,7 @@ class AgyAcpClient:
         if self.proc and self.proc.stdin:
             try:
                 self.proc.stdin.close()
-                await self.proc.stdin.wait_closed()
+                await asyncio.wait_for(self.proc.stdin.wait_closed(), timeout=2.5)
             except Exception:
                 pass
 
@@ -229,11 +234,12 @@ class AgyAcpClient:
                 try:
                     self.proc.terminate()
                     await asyncio.wait_for(self.proc.wait(), timeout=2.5)
-                except Exception:
-                    try:
-                        self.proc.kill()
-                    except Exception:
-                        pass
+                except (TimeoutError, ProcessLookupError):
+                    pass
+
+        if self.proc:
+            kill_owned_process(self.proc)
+            await self.proc.wait()
 
         for task in (self._stdout_task, self._stderr_task):
             if task and not task.done():
