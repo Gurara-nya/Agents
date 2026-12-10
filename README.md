@@ -18,6 +18,15 @@
 
 [![指挥台的五项任务依赖图，Sol 和 Carbon 分别负责前后端，右侧显示成员状态和两轮测试结果](docs/screenshots/desktop-workflow.png)](docs/screenshots/desktop-workflow.png)
 
+### 在手机上审阅改动
+
+在 Android 连接页选择「进入演示模式」，就能打开同一份 `file-sync` 示例。圆桌里，Astra 请 Sol 分别测试「写入前断网」和「写入后丢回执」。打开协作面板的「产物」，选中 `src/sync/retry.py`，可以逐行查看代码增删，也可以请成员审阅。
+
+<p align="center">
+  <a href="docs/screenshots/android-roundtable.png"><img src="docs/screenshots/android-roundtable.png" width="320" alt="Android 圆桌中 Astra 交接给 Sol 的消息，以及本轮改动的两个 Python 文件"></a>
+  <a href="docs/screenshots/android-artifact-diff.png"><img src="docs/screenshots/android-artifact-diff.png" width="320" alt="Android 协作面板中 retry.py 的产物详情、统一代码差异和请成员审阅按钮"></a>
+</p>
+
 ## 能做什么
 
 | | |
