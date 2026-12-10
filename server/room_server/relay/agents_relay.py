@@ -931,6 +931,8 @@ def publish(args):
     folder = store.dir / "updates"
     folder.mkdir(parents=True, exist_ok=True)
     owner = store.dir.stat()
+    if os.name == "posix" and os.geteuid() == 0:
+        os.chown(folder, owner.st_uid, owner.st_gid)
     notes = list(args.notes or [])
     if args.notes_file:
         notes += [line.strip() for line in Path(args.notes_file).read_text(encoding="utf8").splitlines() if line.strip()]
