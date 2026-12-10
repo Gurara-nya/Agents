@@ -48,7 +48,7 @@ def leaf(value):
         or _RESERVED.match(value)
         or value.casefold() == PRIVATE
     ):
-        raise ApiError(400, "invalid_path", "名称必须是有效的 Windows 文件名，且不能指向 Git 内部目录")
+        raise ApiError(400, "invalid_path", "项目文件名须兼容 Windows 和 Ubuntu，并避开 Git 内部目录")
     return value
 
 
@@ -156,11 +156,11 @@ def disk_error(exc):
     if isinstance(exc, (NotADirectoryError, IsADirectoryError)):
         return ApiError(409, "wrong_entry_type", "文件和目录类型不匹配")
     if isinstance(exc, PermissionError):
-        return ApiError(409, "file_busy", "文件被占用或当前 Windows 用户没有访问权限")
+        return ApiError(409, "file_busy", "文件被占用或运行主机的用户缺少访问权限")
     return ApiError(
         409,
         "filesystem_error",
-        "Windows 无法完成文件操作",
+        "主机无法完成文件操作",
         osError=getattr(exc, "winerror", None) or exc.errno,
     )
 

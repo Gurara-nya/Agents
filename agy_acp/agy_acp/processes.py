@@ -6,7 +6,6 @@ import signal
 import sys
 from weakref import WeakKeyDictionary
 
-
 _groups = WeakKeyDictionary()
 
 

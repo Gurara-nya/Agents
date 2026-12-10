@@ -96,6 +96,30 @@ jobs:
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
           export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
           python3 server/tests/ubuntu_installer_acceptance.py dist/*.deb
+      - name: Start without a display on a minimal Ubuntu Server userland
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          docker run --rm -i -v "$PWD/dist:/packages:ro" ubuntu:24.04 bash -se <<'CONTAINER'
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y --no-install-recommends /packages/*.deb >/dev/null
+          useradd -m hostqa
+          runuser -u hostqa -- bash -se <<'ACCOUNT'
+          cd "$HOME"
+          agents-host serve --no-tray &
+          pid=$!
+          trap 'kill -TERM "$pid" 2>/dev/null || true' EXIT
+          for i in {1..40}; do
+            if code=$(agents-host pair 2>/dev/null); then break; fi
+            kill -0 "$pid"
+            sleep 0.25
+          done
+          [[ "$code" =~ ^[0-9]{6}$ ]]
+          kill -TERM "$pid"
+          wait "$pid"
+          trap - EXIT
+          ACCOUNT
+          CONTAINER
 
   publish:
     if: startsWith(github.ref, 'refs/tags/host-v')

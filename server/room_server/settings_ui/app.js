@@ -41,7 +41,7 @@
         body: body ? JSON.stringify(body) : undefined,
       });
     } catch (_) {
-      throw new ApiFailure('连不上主机：它可能已经停止。从开始菜单或托盘重新启动 AgentsHost 后刷新本页。', 0);
+      throw new ApiFailure('连不上主机。请确认 AgentsHost 服务正在运行，再刷新本页。', 0);
     }
     let data = null;
     try {
@@ -384,7 +384,7 @@
 
   if (!key) {
     stopped = true;
-    banner('请从任务栏 AgentsHost 图标的「主机设置」打开本页（直接输入地址打不开）。');
+    banner('请使用本机生成的设置页地址。Ubuntu 上运行 agents-host settings，Windows 上打开托盘菜单中的「主机设置」。');
   } else {
     refresh();
     setInterval(() => {

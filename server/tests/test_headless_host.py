@@ -14,11 +14,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from aiohttp import ClientSession
-
+from room_server.host_launcher import diagnostics
 from room_server.http_api import create_default_server
 from room_server.settings_page import PAGE_FILE, read_page_file
-from room_server.host_launcher import diagnostics
-
 
 SCRIPT = Path(__file__).resolve().parents[1] / "agents_host.py"
 
@@ -26,7 +24,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "agents_host.py"
 def cli(*args, env=None):
     return subprocess.run(
         [sys.executable, str(SCRIPT), *map(str, args)],
-        capture_output=True, text=True, encoding="utf8", timeout=15,
+        capture_output=True, text=True, encoding="utf8", timeout=15, check=False,
         env={**os.environ, **(env or {}), "PYTHONIOENCODING": "utf8"},
     )
 

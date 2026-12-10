@@ -84,6 +84,7 @@ Agents 本身只负责调度，不附带任何模型或账号。各家模型由�
 
 | 版本 | 手册 |
 | --- | --- |
+| 1.13 | [Ubuntu Server 主机安装与配对](server/README.md#ubuntu-server) · 圆桌待处理事项与主机降级状态 |
 | 1.12 | [检查更新：版本清单与安装包放在转发服务器上](server/REMOTE_ACCESS.md#发布新版本检查更新)（`bootstrap.updates` 告诉客户端去哪里检查；能力位 `updates.relay`） |
 | 1.11 | [省流量与本地缓存：gzip、内容摘要与 304、精简的聊天快照](server/handoff/FRONTEND_HANDOFF.md#1-启动配对与事件)（能力位 `http.contentHash`、`bootstrap.capabilities`、`messages.slimTools`） |
 | 1.10 | [远程访问：转发服务器协议、主机设置页与安装向导](server/REMOTE_ACCESS.md)（主机 API 不变；经转发时请求带 `X-Relay-Key`，地址为 `https://服务器:端口/h/<主机编号>/`） |

@@ -114,7 +114,7 @@ class SettingsPage:
         if not sub.startswith("/api/"):
             raise web.HTTPNotFound()
         if not hmac.compare_digest(req.headers.get(KEY_HEADER, "").encode(), self.key.encode()):
-            raise ApiError(401, "settings_key_required", "设置页已过期：请从任务栏 AgentsHost 图标的「主机设置」重新打开")
+            raise ApiError(401, "settings_key_required", "请重新打开本机的主机设置。Ubuntu 上运行 agents-host settings，Windows 上使用托盘菜单。")
         parts = sub[len("/api/") :].strip("/").split("/")
         body = await self._json(req) if req.method in ("POST", "PUT") else {}
         result = await self.route(req.method, parts, body)

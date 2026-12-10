@@ -96,7 +96,7 @@ async def verify_codex(peer, sid, project):
     turns = await peer.request("thread/turns/list", {"threadId": sid, "limit": 1})
     if not turns.get("data"):
         return "afterFirstMessage"
-    raise ApiError(409, "native_thread_not_listed", "当前 Codex 账号的项目列表中未找到此会话，请核对登录账号和会话可见性后重新启动圆桌")
+    raise ApiError(409, "native_thread_not_listed", "当前 Codex 账号的项目列表中未找到此会话，请核对登录账号和会话可见性后，在圆桌菜单点击“提前启动成员（第一次回复更快）”")
 
 
 class NativeProjects:
@@ -324,11 +324,14 @@ class NativeProjects:
                     ):
                         self.schedule(room.id)
 
-    def schedule(self, room):
+    def schedule(self, room, *, warm_checks=None):
         if not self.enabled:
             return None
-        self.revisions[room] += 1
         pending = self.jobs.get(room)
+        if warm_checks is not None and pending and not pending.done():
+            return pending
+        self.revisions[room] += 1
+        requested_revision = self.revisions[room]
         if not pending or pending.done():
 
             async def reconcile():
@@ -336,7 +339,10 @@ class NativeProjects:
                     revision = self.revisions[room]
                     effects = self.f.store.db.effects
                     job = effects.native_job(room) if effects else None
-                    result = await self.start_room(room)
+                    if warm_checks is not None and revision == requested_revision:
+                        result = await self.start_room(room, warm_checks=warm_checks)
+                    else:
+                        result = await self.start_room(room)
                     if self.revisions[room] == revision:
                         if job and job["state"] in ("failed", "blocked", "done"):
                             effects.finish_native_check(room, job, result)
@@ -419,13 +425,17 @@ class NativeProjects:
             members.append("scribe")
         return members, desktops
 
-    async def start_room(self, room):
+    async def start_room(self, room, *, warm_checks=None):
         rec = self.f.store.db.get_room(room)
         if not rec:
             raise ApiError(404, "room_not_found", "圆桌不存在")
         project = self.f.project(room)
         members, desktops = self.preparation_roster(rec)
-        await asyncio.gather(*(self.ensure(project, v) for v in desktops), return_exceptions=True)
+        checked = warm_checks or {}
+        # A freshly warmed member already registered its own desktop project.
+        verified = {row["vendor"] for row in checked.values() if row.get("projectId") == project.id
+                    and self.mapping(project.id, row["vendor"])["status"] in ("ready", "error")}
+        await asyncio.gather(*(self.ensure(project, v) for v in desktops if v not in verified), return_exceptions=True)
 
         async def seat(mid):
             try:
@@ -433,6 +443,11 @@ class NativeProjects:
                     live = self.f.store.db.get_room(room)
                     if mid != "scribe" and mid not in live.member_ids:
                         return None
+                    if mid in checked:
+                        row = checked[mid]
+                        if row["status"] == "error":
+                            return self.record(room, mid, status="error", code=row["code"], error=row["error"])
+                        return row
                     return await self.prepare_member(room, mid)
             except Exception as exc:
                 logging.getLogger(__name__).debug("Native project preparation failed", exc_info=True)

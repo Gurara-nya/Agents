@@ -75,8 +75,10 @@ async def acceptance(root, binary):
         )
         workspace = root / "QA workspace"
         workspace.mkdir()
-        version = subprocess.check_output([binary, "--version"], env=env, cwd=workspace, text=True, timeout=10).strip()
-        print(version, flush=True)
+        version = await asyncio.to_thread(
+            subprocess.check_output, [binary, "--version"], env=env, cwd=workspace, text=True, timeout=10
+        )
+        print(version.strip(), flush=True)
         with patch.dict(os.environ, env, clear=True):
             peer = Codex(str(workspace))
             try:

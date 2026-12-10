@@ -115,7 +115,7 @@ class Insights:
             "recentErrors": errors,
             "storage": {"attachmentsBytes": size, "dbBytes": db},
             "loopLagMs": self.h.search.loop_lag_ms,
-            "searchError": self.h.search.last_error,
+            "searchError": self.h.effects.status()["indexingError"],
             "hookFailures": self.h.hooks.failures,
             "runtimeFailures": [{"roomId": e["roomId"], "reason": e["message"], "at": e["at"]} for e in errors],
             "work": dict(self.s.sql.execute("SELECT state,count(*) FROM host_work GROUP BY state")),

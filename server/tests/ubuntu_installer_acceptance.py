@@ -70,6 +70,11 @@ def acceptance(deb):
         assert api("device", token=token)
         caps = api("capabilities", token=token)
         assert not caps["localClient"] and "files.revealLocal" not in caps["features"]
+        settings = api("autocomplete/settings", token=token)
+        stored = api("autocomplete/settings", {"providers": {"openai": {"apiKey": "qa-only-example"}}},
+                     token, method="PATCH", tag=settings["etag"])
+        assert stored["providers"]["openai"]["hasApiKey"]
+        assert (state / "autocomplete.key").stat().st_mode & 0o777 == 0o600
         assert "/host-settings#key=" in run("agents-host", "settings")
 
         with tempfile.TemporaryDirectory(prefix="agents-qa-") as tmp:

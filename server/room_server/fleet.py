@@ -34,6 +34,7 @@ class Fleet:
         self.factory = factory
         self.url = ""
         self.peers = {}
+        self.warm_recoveries = {}
         self.run_workspaces = {}
         self.last_used = {}
         self.locks = defaultdict(asyncio.Lock)
@@ -385,6 +386,26 @@ class Fleet:
                 self.store.event("member.settings.updated", room, self.settings.view(room, member))
 
     async def warm(self, room, members):
+        effects = self.store.db.effects
+        job = effects.native_job(room) if effects and self.native.enabled else None
+        if not job or job["state"] != "blocked" or members != self.store.db.get_room(room).member_ids:
+            return await self._warm(room, members)
+
+        key = room, job["generation"]
+        if key not in self.warm_recoveries:
+            task = asyncio.create_task(self._warm(room, members, job))
+            self.warm_recoveries[key] = task
+
+            def finished(done):
+                self.warm_recoveries.pop(key, None)
+                if not done.cancelled():
+                    done.exception()
+
+            task.add_done_callback(finished)
+        return await asyncio.shield(self.warm_recoveries[key])
+
+    async def _warm(self, room, members, blocked_job=None):
+        checked = {}
         slots = asyncio.Semaphore(3)
 
         async def start(mid):
@@ -395,6 +416,10 @@ class Fleet:
             try:
                 async with slots, lock:
                     peer = await self.ensure(*key)
+                    if blocked_job and not getattr(peer, "reused", False):
+                        seat = self.native.seat(*key)
+                        if seat["status"] == "ready":
+                            checked[mid] = seat
                     return {
                         "memberId": mid,
                         "state": "ready",
@@ -404,9 +429,22 @@ class Fleet:
                     }
             except Exception as exc:
                 logging.getLogger(__name__).debug("Runtime discovery or session setup failed", exc_info=True)
-                return {"memberId": mid, "state": "error", "error": str(exc)[:500]}
+                error = str(exc)[:500]
+                if blocked_job:
+                    vendor = self.store.profiles.profile(mid)["vendor"]
+                    code = str(getattr(exc, "code", "native_unavailable"))
+                    if vendor in ("openai", "google", "deepseek") or code == "workspace_unavailable":
+                        checked[mid] = {"vendor": vendor, "status": "error", "code": code, "error": error}
+                return {"memberId": mid, "state": "error", "error": error}
 
-        return {"roomId": room, "items": await asyncio.gather(*(start(m) for m in members))}
+        items = await asyncio.gather(*(start(m) for m in members))
+        if blocked_job and not any(item["state"] == "busy" for item in items):
+            current = self.store.db.effects.native_job(room)
+            if current and current["state"] == "blocked" and current["generation"] == blocked_job["generation"]:
+                task = self.native.schedule(room, warm_checks=checked)
+                if task:
+                    await asyncio.shield(task)
+        return {"roomId": room, "items": items}
 
     async def retire(self, room, member):
         entry = self.peers.pop((room, member), None)
@@ -822,4 +860,8 @@ class Fleet:
                 self.last_used.pop(key, None)
 
     async def close(self):
+        recovering = list(self.warm_recoveries.values())
+        for task in recovering:
+            task.cancel()
+        await asyncio.gather(*recovering, return_exceptions=True)
         await asyncio.gather(*(self.retire(*key) for key in list(self.peers)), return_exceptions=True)

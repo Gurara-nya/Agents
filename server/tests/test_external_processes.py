@@ -2,19 +2,20 @@
 
 import asyncio
 import os
-import signal
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from agy_acp import AgyAcpClient
 from room_server.deepseek import launch_args
 from room_server.google_desktop import desktop_binary
 from room_server.native import executable
 from room_server.worktrees import git
+
+from agy_acp import AgyAcpClient
 
 
 class FrozenProviderEnvironment(unittest.TestCase):

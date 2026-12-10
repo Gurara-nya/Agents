@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import zipfile
 from pathlib import Path
@@ -125,6 +126,8 @@ def notices(folder):
             if req.marker is None or req.marker.evaluate({"extra": ""}):
                 queue.append(req.name)
     license_file = Path(sys.base_prefix) / "LICENSE.txt"
+    if not license_file.is_file():
+        license_file = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
     if license_file.is_file():
         shutil.copy2(license_file, folder / "Python-LICENSE.txt")
     (folder / "packages.txt").write_text("\n".join(sorted(manifest)) + "\n", encoding="utf8")

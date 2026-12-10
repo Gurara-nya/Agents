@@ -49,7 +49,8 @@ class HookBus:
     """Async lifecycle hook dispatcher connecting board mutations, handoffs, and the lightweight Scribe."""
 
     def __init__(self) -> None:
-        self.failures=0
+        self.failures = 0
+        self.active_failures = {}
         self._handlers: dict[HookEvent, list[HookHandler]] = defaultdict(list)
 
     def on(self, event: HookEvent, handler: HookHandler) -> Callable[[], None]:
@@ -59,6 +60,8 @@ class HookBus:
             handlers = self._handlers.get(event, [])
             if handler in handlers:
                 handlers.remove(handler)
+                if handler not in handlers:
+                    self.active_failures.pop((event, id(handler)), None)
 
         return unsubscribe
 
@@ -66,10 +69,20 @@ class HookBus:
         handlers = list(self._handlers.get(ctx.event, []))
         if not handlers:
             return
-        for result in await asyncio.gather(*(h(ctx) for h in handlers),return_exceptions=True):
-            if isinstance(result,Exception):
-                self.failures+=1
-                logging.getLogger(__name__).warning("Hook %s failed (%s)",ctx.event,type(result).__name__)
+        async def invoke(handler):
+            key = ctx.event, id(handler)
+            try:
+                await handler(ctx)
+            except Exception as exc:  # noqa: BLE001 - isolate independent lifecycle handlers
+                self.failures += 1
+                if handler in self._handlers[ctx.event]:
+                    count, _ = self.active_failures.get(key, (0, ""))
+                    self.active_failures[key] = count + 1, type(exc).__name__
+                logging.getLogger(__name__).warning("Hook %s failed (%s)", ctx.event, type(exc).__name__)
+            else:
+                self.active_failures.pop(key, None)
+
+        await asyncio.gather(*(invoke(handler) for handler in handlers), return_exceptions=True)
 
 
 @dataclass(slots=True)

@@ -182,3 +182,72 @@ class NativeHealth(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([p["vendor"] for p in result["projects"]], ["openai"])
         self.assertEqual({m["memberId"] for m in result["members"]}, {"sol", "scribe"})
         self.assertTrue(all(c.args[1] == "openai" for c in ensure.await_args_list))
+
+    async def test_hook_recovers_only_after_same_handler_succeeds_and_index_is_listed_once(self):
+        from room_server.hooks import HookContext, HookEvent
+
+        handler = AsyncMock(side_effect=[ValueError("do not publish"), None])
+        self.host.hooks.on(HookEvent.ARTIFACT_PINNED, handler)
+        ctx = HookContext(HookEvent.ARTIFACT_PINNED)
+        await self.host.hooks.emit(ctx)
+        await self.host.hooks.emit(HookContext(HookEvent.GIT_UPDATED))
+        self.host.search.last_error = "indexing unavailable"
+        health = self.effects.status()
+        self.assertEqual(
+            sorted(v["component"] for v in health["degraded"]), ["hook:artifact.pinned", "search_index"]
+        )
+        self.assertNotIn("do not publish", str(health))
+        await self.host.hooks.emit(ctx)
+        with self.s.transaction():
+            self.effects.enqueue("search_index", "", "dirty", {})
+            self.s.sql.execute(
+                "UPDATE effects SET state='failed', attempts=3,last_error='indexing unavailable' WHERE kind='search_index'"
+            )
+        self.assertEqual([v["component"] for v in self.effects.status()["degraded"]], ["search_index"])
+        self.assertEqual(self.host.hooks.failures, 1)
+        self.assertEqual(self.effects.status()["hookFailures"], 0)
+        with self.s.transaction():
+            self.s.sql.execute("UPDATE effects SET state='done', last_error=NULL WHERE kind='search_index'")
+        self.host.search.last_error = None
+        self.assertEqual(self.effects.status()["status"], "ok")
+
+    async def test_existing_warm_action_clears_blocker_without_preparing_warmed_seat_twice(self):
+        self.seed_legacy_failure("workspace_unavailable", "成员工作目录不可用")
+        self.effects.native_pending("r", startup=True)
+        self.assertIn("提前启动成员（第一次回复更快）", self.job()["last_error"])
+
+        begun = asyncio.Event()
+        release = asyncio.Event()
+
+        async def warm_seat(room, mid):
+            begun.set()
+            await release.wait()
+            self.native.record(room, mid, status="ready", code=None, error=None)
+            return SimpleNamespace(sid="session", reused=False)
+
+        async def prepare(room, mid):
+            self.assertEqual(mid, "scribe", "a cold warm already checked the selected Codex seat")
+            return self.native.record(room, mid, status="ready", code=None, error=None)
+
+        with (
+            patch.object(self.host.f, "ensure", AsyncMock(side_effect=warm_seat)) as started,
+            patch.object(self.native, "prepare_member", AsyncMock(side_effect=prepare)) as remaining,
+            patch.object(self.native, "ensure", AsyncMock(return_value={"status": "ready"})),
+        ):
+
+            async def click():
+                return await self.host.route("POST", ["rooms", "r", "warm"], {}, {}, "fixture")
+
+            first = asyncio.create_task(click())
+            await begun.wait()
+            second = asyncio.create_task(click())
+            await asyncio.sleep(0)
+            release.set()
+            result, result2 = await asyncio.gather(first, second)
+            self.assertEqual(result2, result)
+            self.assertEqual(result["items"][0]["state"], "ready")
+            self.assertEqual(self.job()["state"], "done")
+            self.assertFalse(self.host.collaboration_api.insights.attention("r")["items"])
+            await click()
+            self.assertEqual(remaining.await_count, 1)
+            self.assertEqual(started.await_count, 2)

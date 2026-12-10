@@ -18,11 +18,11 @@ def native_problem(records):
             continue
         code = record.get("code")
         if code == "workspace_unavailable":
-            reason = "恢复项目或成员工作目录后重新启动圆桌"
+            reason = "恢复项目或成员工作目录后，在圆桌菜单点击“提前启动成员（第一次回复更快）”"
         elif code == "native_thread_not_listed" or (
             code == "native_project_mismatch" and record.get("error") == "Codex 项目未列出有历史的会话"
         ):
-            reason = "核对 Codex 登录账号和项目会话可见性后重新启动圆桌"
+            reason = "核对 Codex 登录账号和项目会话可见性后，在圆桌菜单点击“提前启动成员（第一次回复更快）”"
         else:
             blocked = False
             reason = str(code or "native_unavailable")[:80]
@@ -66,8 +66,30 @@ class Effects:
                 "SELECT kind,room,attempts,last_error,due_at,state FROM effects WHERE last_error IS NOT NULL AND state!='done' AND NOT (kind='native_schedule' AND state='blocked') ORDER BY due_at DESC LIMIT 100"
             )
         ]
+        for (event, _), (count, error) in self.h.hooks.active_failures.items():
+            degraded.append(
+                {
+                    "component": f"hook:{event}",
+                    "roomId": None,
+                    "failures": count,
+                    "lastError": error,
+                    "nextRetryAt": None,
+                }
+            )
+        index = next((item for item in degraded if item["component"] == "search_index"), None)
+        index_error = self.h.search.last_error or (index["lastError"] if index else None)
+        if index_error and not index:
+            degraded.append(
+                {
+                    "component": "search_index",
+                    "roomId": None,
+                    "failures": 1,
+                    "lastError": index_error,
+                    "nextRetryAt": None,
+                }
+            )
         return {
-            "status": "degraded" if degraded or self.h.search.last_error or self.h.hooks.failures else "ok",
+            "status": "degraded" if degraded else "ok",
             "degraded": degraded,
             "roomIssues": [
                 {"roomId": room, "component": "native_schedule", "lastError": reason}
@@ -77,8 +99,8 @@ class Effects:
             ],
             "effects": dict(self.sql.execute("SELECT state,count(*) FROM effects GROUP BY state")),
             "failures": failures,
-            "hookFailures": self.h.hooks.failures,
-            "indexingError": self.h.search.last_error,
+            "hookFailures": len(self.h.hooks.active_failures),
+            "indexingError": index_error,
         }
 
     def enqueue(self, kind, room, key, payload, delay=0):

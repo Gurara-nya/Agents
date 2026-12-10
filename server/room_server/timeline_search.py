@@ -191,6 +191,8 @@ class TimelineSearch:
                         await asyncio.to_thread(self.batch)
                 except sqlite3.Error as exc:
                     self.last_error = str(exc)
+                else:
+                    self.last_error = None
                 due = loop.time() + 2
                 try:
                     await asyncio.wait_for(self.wake.wait(), 2)

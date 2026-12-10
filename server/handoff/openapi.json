@@ -33780,6 +33780,8 @@
       "native_session_unavailable",
       "unsupported_model",
       "native_workspace_mismatch",
+      "native_project_mismatch",
+      "native_thread_not_listed",
       "conflict",
       "attachment_in_use",
       "bare_repository",
