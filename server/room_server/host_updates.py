@@ -165,7 +165,8 @@ async def check_host_updates(relay_cfg=None):
         "status": "available" if _version_key(version) > _version_key(HOST_VERSION) else "upToDate",
         "source": source,
         "packageName": name,
-        "releaseUrl": f"{RELEASES}/tag/host-v{version}",
+        # A private relay can publish a version before an official GitHub tag exists.
+        "releaseUrl": f"{RELEASES}/tag/host-v{version}" if source == "github" else RELEASES,
     }
     if source == "github":
         result["downloadUrl"] = f"{RELEASES}/download/host-v{version}/{name}"

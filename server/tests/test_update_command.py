@@ -22,7 +22,7 @@ class UpdateCommand(unittest.TestCase):
             response = {
                 "status": "available", "currentVersion": "1.14.0", "latestVersion": "1.15.0",
                 "source": "relay", "packageName": "agents-host_1.15.0_amd64.deb",
-                "releaseUrl": "https://github.com/Gurara-nya/Agents/releases/tag/host-v1.15.0",
+                "releaseUrl": "https://github.com/Gurara-nya/Agents/releases",
             }
             out = io.StringIO()
             with (

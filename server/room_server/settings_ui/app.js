@@ -124,12 +124,12 @@
       const summary = available
         ? `主机可从 ${data.currentVersion} 更新到 ${data.latestVersion}。`
         : `当前主机 ${data.currentVersion}，${source} 提供的版本为 ${data.latestVersion}。`;
-      status.textContent = [summary, available ? `来源为${source}。` : '当前来源没有更高版本。', data.sourceNote]
+      status.textContent = [summary, available ? `${source} 提供的安装包为 ${data.packageName}。` : '当前来源没有更高版本。', data.sourceNote]
         .filter(Boolean).join(' ');
       status.className = 'status ok';
       if (available) {
         link.href = data.downloadUrl || data.releaseUrl;
-        link.textContent = data.downloadUrl ? `下载 ${data.packageName}` : '在 GitHub 查看主机安装包';
+        link.textContent = data.downloadUrl ? '下载主机安装包' : '浏览 GitHub 官方发行列表';
         link.hidden = false;
       }
     } catch (e) {

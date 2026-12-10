@@ -212,7 +212,8 @@ def check_update_command(root):
     source = "转发服务器" if info["source"] == "relay" else "GitHub"
     lines = [f"当前主机 {info['currentVersion']}，{source} 提供的主机版本为 {info['latestVersion']}。"]
     if info["status"] == "available":
-        lines.extend([f"可更新，安装包为 {info['packageName']}。", info["releaseUrl"]])
+        link_label = "GitHub 官方发行列表" if info["source"] == "relay" else "GitHub 主机发行页"
+        lines.extend([f"可更新，安装包为 {info['packageName']}。", f"{link_label}  {info['releaseUrl']}"])
     else:
         lines.append("当前来源没有更高版本。")
     if info.get("sourceNote"):

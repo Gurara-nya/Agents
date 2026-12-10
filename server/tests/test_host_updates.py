@@ -35,6 +35,8 @@ class HostUpdates(unittest.IsolatedAsyncioTestCase):
                 result = await updates.check_host_updates(cfg)
                 self.assertEqual((result["source"], result["latestVersion"], result["status"], result["packageName"]),
                                  ("relay", newest, status, expected))
+                self.assertEqual(result["releaseUrl"], updates.RELEASES)
+                self.assertNotIn("downloadUrl", result)
 
     async def test_unpinned_relay_uses_github_without_mutating_configuration(self):
         cfg = {"enabled": True, "server": "invalid", "port": 18900, "fingerprint": ""}
