@@ -147,7 +147,7 @@ def validate(package, work):
         assert not (app / "obsolete.txt").exists()
         assert registry(SETTINGS_KEY, "Port") == str(port)
         check_login()
-        assert {p.stem for p in menu.glob("*.lnk")} == {"启动 AgentsHost", "环境诊断", "使用指南"}
+        assert {p.stem for p in menu.glob("*.lnk")} == {"启动 AgentsHost", "主机设置", "环境诊断", "使用指南"}
         print("Upgrade, saved settings and shortcuts passed.", flush=True)
 
         cold = subprocess.Popen([exe, "start", "--port", str(port), "--no-tray", "--quiet"], env=env)
