@@ -49,6 +49,10 @@ def relay_data(root):
 
 
 class Units(unittest.TestCase):
+    def test_linux_host_package_is_distinct_from_the_desktop_client(self):
+        self.assertEqual(relay_mod._kind("agents-host_1.13.0_amd64.deb"), ("linux", "host-deb"))
+        self.assertEqual(relay_mod._kind("agents-client_1.12.0_amd64.deb"), ("linux", "deb"))
+
     def test_settings_validation(self):
         cfg = rl.checked({"enabled": True, "server": "203.0.113.8", "key": "k" * 20, "fingerprint": FINGERPRINT.lower().replace(":", "")})
         self.assertEqual(cfg["port"], 18900)

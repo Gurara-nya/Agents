@@ -3,11 +3,32 @@
 import asyncio
 import json
 import os
+import sys
 import tempfile
 import unittest
 from collections import deque
 from pathlib import Path
 from unittest.mock import patch
+
+from room_server.autocomplete_keys import HostKeys
+from room_server.file_store import ApiError
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux host key permissions")
+class LinuxHostKeys(unittest.TestCase):
+    def test_private_key_survives_restart_and_is_bound_to_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            keys = HostKeys(tmp)
+            blob = keys.protect("fixture-secret", "alpha")
+            self.assertEqual(keys.path.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn(b"fixture-secret", blob)
+            reopened = HostKeys(tmp)
+            self.assertEqual(reopened.unprotect(blob, "alpha"), "fixture-secret")
+            with self.assertRaises(ApiError):
+                reopened.unprotect(blob, "beta")
+            keys.path.chmod(0o644)
+            with self.assertRaises(ApiError):
+                reopened.unprotect(blob, "alpha")
 
 from aiohttp import ClientSession, web
 from room_server.autocomplete_catalog import PROVIDERS, defaults
@@ -88,7 +109,7 @@ class SentenceAnchoring(unittest.TestCase):
         self.assertNotIn("top_p", body)
 
 
-@unittest.skipUnless(os.name == "nt", "补全密钥只保存在 Windows DPAPI 私有存储里，其他系统按设计返回 503")
+@unittest.skipUnless(os.name == "nt" or sys.platform == "linux", "Requires a supported host key store")
 class ComposerApi(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="AgentsComposerQA-")
