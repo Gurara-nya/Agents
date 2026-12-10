@@ -16,6 +16,7 @@ from aiohttp import ClientSession, TCPConnector
 from dulwich.repo import Repo
 
 from room_server import relay_link as rl
+from room_server import host_updates
 from room_server.file_store import ApiError
 from room_server.http_api import create_default_server
 from room_server.installer_config import _normalize
@@ -172,6 +173,24 @@ class RelayCase(unittest.IsolatedAsyncioTestCase):
 
 
 class Updates(RelayCase):
+    async def test_host_check_queries_public_catalog_with_existing_certificate_pin(self):
+        name = "agents-host_1.15.0_amd64.deb"
+        pkg = Path(self.tmp.name) / name
+        pkg.write_bytes(b"fixture")
+        relay_mod.main(["publish", "--data", str(self.data), "--version", "9.9.9", str(pkg)])
+        cfg = {"enabled": True, "server": "127.0.0.1", "port": self.port, "fingerprint": FINGERPRINT}
+        with patch.object(host_updates.platform, "system", return_value="Linux"), \
+                patch.object(host_updates.platform, "machine", return_value="x86_64"):
+            result = await host_updates.check_host_updates(cfg)
+            self.assertEqual((result["source"], result["latestVersion"], result["packageName"]),
+                             ("relay", "1.15.0", name))
+            self.assertNotIn("downloadUrl", result)
+            cfg["fingerprint"] = "0b" * 32
+            with self.assertRaises(ApiError) as failure:
+                await host_updates.check_host_updates(cfg)
+        self.assertEqual(failure.exception.code, "update_certificate_mismatch")
+        self.assertEqual(cfg["fingerprint"], "0b" * 32)
+
     async def test_published_packages_are_public_and_resumable(self):
         await self.call("GET", "/updates/v1/latest.json", key=None, code=404)
         pkg = Path(self.tmp.name) / "agents-1.12.0-android.apk"
@@ -392,6 +411,20 @@ class LocalPage(unittest.IsolatedAsyncioTestCase):
         await self.call("GET", "/api/v1/health", key=False, headers={"Host": "evil.example"}, code=403)
         error, _ = await self.call("POST", "/mcp", {}, key=False, headers={"Host": "relay.invalid"}, code=403)
         self.assertEqual(error["code"], "local_only")
+
+    async def test_check_host_updates_is_an_explicit_local_authenticated_action(self):
+        endpoint = "/host-settings/api/updates/check"
+        with patch("room_server.settings_page.check_host_updates", return_value={"status": "upToDate"}) as check:
+            await self.call("GET", endpoint, code=404)
+            await self.call("POST", endpoint, key=False, code=401)
+            await self.call("POST", endpoint, headers={"Host": "relay.invalid"}, code=403)
+            await self.call("POST", endpoint, body={"url": "https://example.com"}, code=400)
+            check.assert_not_awaited()
+            result, _ = await self.call("POST", endpoint, body={})
+            self.assertEqual(result["status"], "upToDate")
+            check.assert_awaited_once_with(self.host.relay.cfg)
+        self.assertEqual(self.host.settings_page.url(check_updates=True),
+                         f"{self.origin}/host-settings?check=updates#key={self.key}")
 
     async def test_pairing_and_removing_a_device(self):
         paired, _ = await self.call("POST", "/host-settings/api/pair", {})

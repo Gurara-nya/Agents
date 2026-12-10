@@ -87,10 +87,12 @@ msiexec /i agents-host-1.10.0-windows-x64.msi /qn RELAYSERVER=203.0.113.8 RELAYP
 
 ## 发布新版本（检查更新）
 
+AgentsHost 1.14 起也可主动查询主机安装包。Windows 使用托盘菜单或本机设置页的「检查主机更新」，Ubuntu 使用 `agents-host check-update`。两端按文件名区分主机 MSI、主机 DEB 和客户端安装包，独立比较主机版本。转发服务器缺少本平台的安装包时查询 GitHub，证书指纹变化时会提示核对。
+
 转发服务器同时是客户端的更新服务器：版本清单和安装包放在数据目录的 `updates/` 里，客户端在「设置 › 更新」检查、下载并安装（安卓打开系统安装程序，Windows 解压到当前文件夹旁边的「Agents-版本号」后自动打开新版本，主机 MSI 打开安装向导）。
 
 ```bash
-sudo python3 /opt/agents-relay/agents_relay.py publish --version 1.12.0   --notes "连不上主机也能翻看" --notes "检查更新"   agents-1.12.0-android.apk agents-1.12.0-windows-x64.zip agents-host-1.12.0-windows-x64.msi
+sudo python3 /opt/agents-relay/agents_relay.py publish --version 1.14.0 --notes "主机检查更新，修复 Android 安装" agents-1.14.0-android.apk agents-1.14.0-windows-x64.zip agents-client_1.14.0_amd64.deb agents-1.14.0-linux-x64.tar.gz agents-host-1.14.0-windows-x64.msi agents-host_1.14.0_amd64.deb
 ```
 
 - 发布后只保留这一版的安装包，旧的自动删掉；`--notes-file` 可以从文件读说明（每行一条）。

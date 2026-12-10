@@ -24,6 +24,7 @@ from aiohttp import web
 
 from .file_api import is_local_client
 from .file_store import ApiError
+from .host_updates import check_host_updates
 from .version import HOST_VERSION
 
 PREFIX = "/host-settings"
@@ -80,8 +81,9 @@ class SettingsPage:
     def file(self):
         return self.h.data_dir / PAGE_FILE if self.h.data_dir else None
 
-    def url(self):
-        return f"http://127.0.0.1:{self.h.port}{PREFIX}#key={self.key}"
+    def url(self, *, check_updates=False):
+        query = "?check=updates" if check_updates else ""
+        return f"http://127.0.0.1:{self.h.port}{PREFIX}{query}#key={self.key}"
 
     def publish(self):
         if not self.file:
@@ -144,6 +146,10 @@ class SettingsPage:
     async def route(self, method, parts, body):
         if parts == ["state"] and method == "GET":
             return await self.state()
+        if parts == ["updates", "check"] and method == "POST":
+            if body:
+                raise ApiError(400, "invalid_update_request", "检查主机更新无需填写参数。")
+            return await check_host_updates(self.h.relay.cfg if self.h.relay is not None else None)
         if parts == ["relay"] and method == "PUT":
             await self.relay.update(body)
             return await self.state()

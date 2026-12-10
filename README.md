@@ -2,7 +2,7 @@
 
 让多个 AI 坐到同一张“圆桌”上，一起讨论、分工、接力、互相审阅和修改代码。你只需说出目标，**指挥者**会拟好分工请你确认，再派单、跟进并核对证据。每位成员都在自己的工作目录和权限内工作，危险操作交给你审批，权限边界由本机的**主机**（AgentsHost）把守。
 
-当前版本为 **Agents 1.13.0**（客户端和主机）。AgentsHost 可在 Windows 或 Ubuntu Server x64 长期运行，Windows、Ubuntu 和 Android 客户端都可以远程配对。Windows 一体包同时包含桌面客户端和主机，完整解压后双击 `Start Agents.cmd`。[客户端下载](https://github.com/Gurara-nya/Agents/releases/tag/client-v1.13.0) · [主机安装包](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.13.0)
+当前版本为 **Agents 1.14.0**（客户端和主机）。AgentsHost 可在 Windows 或 Ubuntu Server x64 长期运行，Windows、Ubuntu 和 Android 客户端都可以远程配对。Windows 一体包同时包含桌面客户端和主机，完整解压后双击 `Start Agents.cmd`。[客户端下载](https://github.com/Gurara-nya/Agents/releases/tag/client-v1.14.0) · [主机安装包](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.14.0)
 
 ## 能做什么
 
@@ -23,19 +23,21 @@
 
 Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/releases)，有两种装法：
 
-- **一体包（最省事）**：下载客户端发行版 `client-v1.13.0` 中的 `agents-1.13.0-windows-x64.zip`。它包含客户端 1.13.0 和主机 1.13.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
-- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.13.0` 中的 `agents-host-1.13.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
+- **一体包（最省事）**：下载客户端发行版 `client-v1.14.0` 中的 `agents-1.14.0-windows-x64.zip`。它包含客户端 1.14.0 和主机 1.14.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
+- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.14.0` 中的 `agents-host-1.14.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
 
 **配对**：右键任务栏右下角的 AgentsHost 图标，选「获取配对码」（或在「主机设置」页里获取），然后把主机地址（默认 `127.0.0.1`、端口 `18820`）和 6 位配对码填进客户端。连过的主机记在连接页的「历史连接」里，已配对的点一下直接登录，可以起名字、改地址或删除；客户端再次打开时自动连接上次用的那台。
 
 **主机设置**：右键托盘图标选「主机设置（远程访问、设备）…」，或开始菜单「AgentsHost → 主机设置」，会在浏览器里打开一个只有这台电脑能访问的设置页：获取配对码、查看和移除已配对的设备、开启远程访问。
 
-**Ubuntu x64**：在 Ubuntu Server 24.04 或 26.04 上安装主机发行版的 `agents-host_1.13.0_amd64.deb`，运行 `systemctl --user enable --now agents-host` 后用 `agents-host pair` 获取配对码。桌面客户端可从客户端发行版单独下载。[Ubuntu 安装、配对与远程访问](server/README.md#ubuntu-server)
+**Ubuntu x64**：在 Ubuntu Server 24.04 或 26.04 上安装主机发行版的 `agents-host_1.14.0_amd64.deb`，运行 `systemctl --user enable --now agents-host` 后用 `agents-host pair` 获取配对码。桌面客户端可从客户端发行版单独下载。[Ubuntu 安装、配对与远程访问](server/README.md#ubuntu-server)
 
-**Android 手机**：下载客户端发行版里的 `agents-1.13.0-android.apk` 安装（Android 7.0 及以上），也可以自己构建（见下方「客户端」一节）。主机只监听电脑的本机地址，手机有两种连法：
+**Android 手机**：下载客户端发行版里的 `agents-1.14.0-android.apk` 安装（Android 7.0 及以上），也可以自己构建（见下方「客户端」一节）。主机只监听电脑的本机地址，手机有两种连法：
 - **数据线**：手机打开 USB 调试并连上电脑，在电脑上运行 `adb reverse tcp:18820 tcp:18820`，手机里的主机地址保持默认 `http://127.0.0.1:18820`。
 - **远程（经你自己的转发服务器）**：几台电脑可以共用一台有公网 IP 的 Linux 服务器。服务器上运行一个单文件转发程序（`sudo python3 agents_relay.py install --port 18900`，只依赖 Python 标准库，自签证书），每台电脑装主机时在安装向导第二页填服务器地址、端口和转发密钥，装完自动连上、断线自动重连。手机和其他电脑在连接页选「经转发服务器」，核对一次证书指纹，就能从在线主机列表里选要连的那台。详见[远程访问](server/REMOTE_ACCESS.md)。
 - **其他隧道**：也可以用 Tailscale、Cloudflare Tunnel 等把电脑上的 `127.0.0.1:18820` 发布成 HTTPS 地址；如果代理转发时保留了原来的域名，主机需要设置环境变量 `AGENTS_HOST_NAMES=你的域名`。手机只接受 HTTPS，配对码和圆桌内容不会以明文经过网络。
+
+若旧版手机已经下载完成却提示「无法打开安装程序」，请在手机浏览器中重新下载[1.14.0 正式 APK](https://github.com/Gurara-nya/Agents/releases/download/client-v1.14.0/agents-1.14.0-android.apk)，从下载完成通知或系统「下载」打开并选择覆盖安装，已有配对可继续使用。后续版本可从应用内更新。
 
 配对方法和电脑上一样：右键托盘图标「获取配对码」。手机上的设备令牌用 Android Keystore 加密保存，不随系统备份迁移。
 
@@ -84,6 +86,7 @@ Agents 本身只负责调度，不附带任何模型或账号。各家模型由�
 
 | 版本 | 手册 |
 | --- | --- |
+| 1.14 | [主机检查更新与 Android 覆盖安装](server/REMOTE_ACCESS.md#发布新版本检查更新) |
 | 1.13 | [Ubuntu Server 主机安装与配对](server/README.md#ubuntu-server) · 圆桌待处理事项与主机降级状态 |
 | 1.12 | [检查更新：版本清单与安装包放在转发服务器上](server/REMOTE_ACCESS.md#发布新版本检查更新)（`bootstrap.updates` 告诉客户端去哪里检查；能力位 `updates.relay`） |
 | 1.11 | [省流量与本地缓存：gzip、内容摘要与 304、精简的聊天快照](server/handoff/FRONTEND_HANDOFF.md#1-启动配对与事件)（能力位 `http.contentHash`、`bootstrap.capabilities`、`messages.slimTools`） |
@@ -176,22 +179,23 @@ agents --demo
 ## 发布
 
 1. 改版本号：主机改 `server/pyproject.toml` 和 `server/room_server/version.py`，再运行 `python server/export_api.py`（`openapi.json` 里也写着主机版本）；客户端改 `client/pubspec.yaml` 和 `client/lib/core/version.dart`。
-2. 提交并推送后，按本次发布的组件打标签。单独发布后端 1.13.0：
+2. 提交并推送后，按要发布的组件打标签。1.14.0 同时发布主机和客户端：
 
    ```bash
-   git tag host-v1.13.0
-   git push origin host-v1.13.0
+   git tag host-v1.14.0
+   git tag client-v1.14.0
+   git push origin host-v1.14.0 client-v1.14.0
    ```
 
 3. 工作流先跑完测试再发布。主机标签必须和 `server/pyproject.toml` 里的版本一致。
    - 主机发行版包含 Windows MSI、Ubuntu AMD64 DEB、两份 SHA-256 及 `Install-AgentsHost.ps1`。
    - 客户端发行版包含 Windows 一体包和 Ubuntu 的 `.deb`、`.tar.gz`。
-   - Android APK 用发布签名在本地构建（签名文件不进仓库），再上传到客户端发行版：`gh release upload client-v1.13.0 agents-1.13.0-android.apk`。
+   - Android APK 用发布签名在本地构建（签名文件不进仓库），再上传到客户端发行版：`gh release upload client-v1.14.0 agents-1.14.0-android.apk`。
 4. 把安装包发布到转发服务器，客户端「检查更新」从那里下载（见 [REMOTE_ACCESS.md](server/REMOTE_ACCESS.md#发布新版本检查更新)）：
 
    ```bash
-   scp dist/agents-1.13.0-android.apk dist/agents-1.13.0-windows-x64.zip dist/agents-host-1.13.0-windows-x64.msi 服务器:/tmp/
-   sudo python3 /opt/agents-relay/agents_relay.py publish --version 1.13.0 --notes "这一版的改动" /tmp/agents-*1.13.0*
+   scp dist/agents-1.14.0-android.apk dist/agents-1.14.0-windows-x64.zip dist/agents-host-1.14.0-windows-x64.msi 服务器:/tmp/
+   sudo python3 /opt/agents-relay/agents_relay.py publish --version 1.14.0 --notes "这一版的改动" /tmp/agents-*1.14.0*
    ```
 
    发布完成后，可以在 GitHub 上补充发行说明。

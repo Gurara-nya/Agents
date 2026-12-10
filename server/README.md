@@ -1,5 +1,7 @@
 # AgentsHost · Windows 和 Ubuntu x64
 
+1.14.0 增加主机更新检查。在 Windows 托盘中选择「检查主机更新」，或打开「主机设置」并点击同名按钮。Ubuntu 运行 `agents-host check-update`，主机服务停止时也可以检查。已启用并核对证书指纹的转发服务器优先，其它情况下可从 GitHub 的稳定主机发行版查询。结果包含当前版本、来源和本平台的发布版本；有更新时显示发行包入口。安装前请等正在进行的回合结束。
+
 1.13.0 增加 Ubuntu Server 安装包和无桌面管理命令。主机把缺失的工作目录、当前账号不可见的 Codex 会话列入对应圆桌的待处理事项。恢复目录或切换回拥有会话的账号后，在该圆桌菜单点击「提前启动成员（第一次回复更快）」即可复查。
 
 1.12.0 起转发服务器同时是更新服务器：`agents_relay.py publish` 发布安装包，客户端从 `/updates/v1/` 检查和下载（不需要转发密钥，证书照样按指纹固定）；`bootstrap` 里的 `updates` 告诉本机客户端去哪里检查。
@@ -14,11 +16,11 @@
 
 ### Ubuntu Server
 
-Ubuntu 24.04 和 26.04（amd64）从[主机 1.13.0 发行页](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.13.0)下载 `agents-host_1.13.0_amd64.deb` 和同名 `.sha256`。在下载目录中，用将来运行模型 CLI 的普通用户执行：
+Ubuntu 24.04 和 26.04（amd64）从[主机 1.14.0 发行页](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.14.0)下载 `agents-host_1.14.0_amd64.deb` 和同名 `.sha256`。在下载目录中，用将来运行模型 CLI 的普通用户执行：
 
 ```bash
-sha256sum -c agents-host_1.13.0_amd64.deb.sha256
-sudo apt install ./agents-host_1.13.0_amd64.deb
+sha256sum -c agents-host_1.14.0_amd64.deb.sha256
+sudo apt install ./agents-host_1.14.0_amd64.deb
 systemctl --user daemon-reload
 systemctl --user enable --now agents-host.service
 agents-host pair
@@ -34,7 +36,7 @@ agents-host pair
 
 ### Windows x64
 
-**给普通用户发 MSI 即可。** 双击 `agents-host-1.13.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
+**给普通用户发 MSI 即可。** 双击 `agents-host-1.14.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
 
 | 日常操作 | 入口 |
 | --- | --- |
@@ -54,11 +56,11 @@ agents-host pair
 ```powershell
 .\Install-AgentsHost.ps1 -Quiet -Port 18820 -StartAtLogon On
 # 多个 MSI 共存时，用 -Package 指定文件
-.\Install-AgentsHost.ps1 -Package '.\agents-host-1.13.0-windows-x64.msi' -Quiet -StartAtLogon Off
+.\Install-AgentsHost.ps1 -Package '.\agents-host-1.14.0-windows-x64.msi' -Quiet -StartAtLogon Off
 & "$env:LOCALAPPDATA\Programs\AgentsHost\AgentsHost.exe" start --port 18820
 ```
 
-在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-1.13.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
+在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-1.14.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
 
 后端只监听本机回环地址。使用者在自己的电脑上安装、运行和配对。要从外面连回来，在「主机设置」里开启经你自己服务器的转发（[REMOTE_ACCESS.md](REMOTE_ACCESS.md)）；命令行 `AgentsHost.exe settings --port <端口>` 也能打开设置页。
 

@@ -1,16 +1,20 @@
 """Exercise the installed Ubuntu package and user service on a disposable CI machine."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 
 def run(*args):
@@ -54,6 +58,55 @@ def wait_for(check, description, timeout=40):
     raise RuntimeError(f"Timed out waiting for {description}")
 
 
+def check_installed_update(version):
+    """Use the installed console entry point with a local, pinned, public feed."""
+    newest = f"{int(version.split('.')[0]) + 1}.0.0"
+    name = f"agents-host_{newest}_amd64.deb"
+    manifest = json.dumps({
+        "product": "agents", "version": "0.0.1", "files": [
+            {"name": name, "platform": "linux", "kind": "deb", "size": 1,
+             "sha256": hashlib.sha256(b"x").hexdigest(), "url": "files/" + name},
+        ],
+    }).encode()
+    requests = []
+
+    class Feed(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append((self.path, self.headers.get("Authorization"), self.headers.get("X-Relay-Key")))
+            if self.path != "/updates/v1/latest.json":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(manifest)))
+            self.end_headers()
+            self.wfile.write(manifest)
+
+    fixtures = Path(__file__).resolve().parent / "fixtures"
+    cert = fixtures / "relay_test.crt"
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, fixtures / "relay_test.key")
+    fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text(encoding="ascii"))).hexdigest()
+    with tempfile.TemporaryDirectory(prefix="agents-update-") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Feed) as feed:
+        feed.socket = tls.wrap_socket(feed.socket, server_side=True)
+        thread = Thread(target=feed.serve_forever, daemon=True)
+        thread.start()
+        try:
+            root = Path(tmp)
+            relay = root / "relay"
+            relay.mkdir()
+            (relay / "settings.json").write_text(json.dumps({
+                "enabled": True, "server": "127.0.0.1", "port": feed.server_port, "fingerprint": fingerprint,
+            }), encoding="utf8")
+            output = run("agents-host", "check-update", "--data-dir", tmp)
+            assert version in output and name in output and "转发服务器" in output, output
+            assert requests == [("/updates/v1/latest.json", None, None)], requests
+            assert set(root.rglob("*")) == {relay, relay / "settings.json"}
+        finally:
+            feed.shutdown()
+            thread.join()
+
+
 def acceptance(deb):
     state = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "agents-host"
     if os.getuid() == 0 or state.exists() or Path("/usr/bin/agents-host").exists():
@@ -64,6 +117,7 @@ def acceptance(deb):
     service("enable", "--now", "agents-host.service")
     try:
         wait_for(lambda: api("health")["version"] == version, "installed host")
+        check_installed_update(version)
         code = run("agents-host", "pair")
         assert re.fullmatch(r"[0-9]{6}", code)
         token = api("pair", {"code": code, "deviceName": "Ubuntu package acceptance"})["deviceToken"]
@@ -111,7 +165,7 @@ def acceptance(deb):
             wait_for(lambda: api("health")["version"] == version, "restarted host")
             assert old_pid != service("show", "agents-host", "-p", "MainPID", "--value")
             assert api("device", token=token) and replied()
-        print(f"Ubuntu package {version}: install, systemd, pairing, Windows path, ACP turn, reinstall and history passed.")
+        print(f"Ubuntu package {version}: install, update check, systemd, pairing, Windows path, ACP turn, reinstall and history passed.")
     finally:
         service("disable", "--now", "agents-host")
         run("sudo", "dpkg", "-r", "agents-host")

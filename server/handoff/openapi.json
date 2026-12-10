@@ -13596,7 +13596,7 @@
   "info": {
     "description": "API v1，路径在运行 AgentsHost 的 Windows 或 Ubuntu 主机上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
     "title": "AgentsHost Local API",
-    "version": "1.13.0"
+    "version": "1.14.0"
   },
   "openapi": "3.1.0",
   "paths": {

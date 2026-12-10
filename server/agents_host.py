@@ -124,6 +124,9 @@ def tray(server, loop, done, root):
     def settings(*_):
         webbrowser.open(server.settings_page.url())
 
+    def updates(*_):
+        webbrowser.open(server.settings_page.url(check_updates=True))
+
     def stop(*_):
         loop.call_soon_threadsafe(done.set)
 
@@ -138,6 +141,7 @@ def tray(server, loop, done, root):
     items += [
         pystray.MenuItem("获取配对码", pair, default=not paired_ui),
         pystray.MenuItem("主机设置（远程访问、设备）…", settings),
+        pystray.MenuItem("检查主机更新…", updates),
         pystray.MenuItem("查看运行日志", lambda *_: os.startfile(root / "host.log")),
     ]
     if paired_ui and server.port == 18820 and root == default_home:
@@ -185,6 +189,35 @@ def running_host_command(command, root):
         if command == "pair" and isinstance(code, str) and code.isascii() and code.isdigit() and len(code) == 6:
             return True, code
     return False, f"无法验证此数据目录对应的主机。数据目录  {root}"
+
+
+def check_update_command(root):
+    from room_server.file_store import ApiError
+    from room_server.host_updates import check_host_updates
+
+    settings = {}
+    try:
+        saved = json.loads((root / "relay" / "settings.json").read_text(encoding="utf8"))
+        if not isinstance(saved, dict):
+            raise ValueError("invalid relay settings")
+        settings = {key: saved[key] for key in ("enabled", "server", "port", "fingerprint") if key in saved}
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        return False, "读取本机转发设置失败，请在主机设置中检查更新来源。"
+    try:
+        info = asyncio.run(check_host_updates(settings))
+    except ApiError as exc:
+        return False, str(exc)
+    source = "转发服务器" if info["source"] == "relay" else "GitHub"
+    lines = [f"当前主机 {info['currentVersion']}，{source} 提供的主机版本为 {info['latestVersion']}。"]
+    if info["status"] == "available":
+        lines.extend([f"可更新，安装包为 {info['packageName']}。", info["releaseUrl"]])
+    else:
+        lines.append("当前来源没有更高版本。")
+    if info.get("sourceNote"):
+        lines.append(info["sourceNote"])
+    return True, "\n".join(lines)
 
 
 def lock_host(owner):
@@ -277,7 +310,7 @@ async def run_host(args, root):
 def main():
     multiprocessing.freeze_support()
     parser = argparse.ArgumentParser()
-    commands = ["serve", "diagnose", "settings", "pair"]
+    commands = ["serve", "diagnose", "settings", "pair", "check-update"]
     if os.name == "nt":
         commands += ["start", "launch", "enable-startup", "disable-startup"]
     parser.add_argument(
@@ -295,6 +328,13 @@ def main():
     parser.add_argument("--pair-file")
     args = parser.parse_args()
     root = Path(args.data_dir).resolve()
+    if args.command == "check-update":
+        ok, message = check_update_command(root)
+        if sys.stdout:
+            print(message, file=sys.stdout if ok else sys.stderr)
+        elif os.name == "nt" and not args.quiet:
+            notify("AgentsHost · 检查更新", message, error=not ok)
+        return 0 if ok else 1
     if args.command == "pair" or (args.command == "settings" and os.name != "nt"):
         ok, message = running_host_command(args.command, root)
         if sys.stdout:

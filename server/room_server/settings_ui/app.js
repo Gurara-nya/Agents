@@ -3,6 +3,7 @@
 (() => {
   const KEY_HEADER = 'X-Agents-Settings-Key';
   const STORE = 'agentsHostSettingsKey';
+  const checkUpdatesOnOpen = new URLSearchParams(location.search).get('check') === 'updates';
   const fragment = new URLSearchParams(location.hash.slice(1));
   if (fragment.get('key')) {
     sessionStorage.setItem(STORE, fragment.get('key'));
@@ -103,6 +104,40 @@
       banner(error.message);
     }
     return error;
+  }
+
+  async function checkHostUpdates() {
+    const button = $('hostUpdateBtn');
+    if (button.disabled) return;
+    const status = $('hostUpdateResult');
+    const link = $('hostUpdateLink');
+    button.disabled = true;
+    link.hidden = true;
+    link.removeAttribute('href');
+    status.hidden = false;
+    status.className = 'status';
+    status.textContent = '正在检查主机版本…';
+    try {
+      const data = await api('POST', 'updates/check', {});
+      const available = data.status === 'available';
+      const source = data.source === 'relay' ? '转发服务器' : 'GitHub';
+      const summary = available
+        ? `主机可从 ${data.currentVersion} 更新到 ${data.latestVersion}。`
+        : `当前主机 ${data.currentVersion}，${source} 提供的版本为 ${data.latestVersion}。`;
+      status.textContent = [summary, available ? `来源为${source}。` : '当前来源没有更高版本。', data.sourceNote]
+        .filter(Boolean).join(' ');
+      status.className = 'status ok';
+      if (available) {
+        link.href = data.downloadUrl || data.releaseUrl;
+        link.textContent = data.downloadUrl ? `下载 ${data.packageName}` : '在 GitHub 查看主机安装包';
+        link.hidden = false;
+      }
+    } catch (e) {
+      status.textContent = fail(e).message;
+      status.className = 'status bad';
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function renderStatus(relay) {
@@ -353,6 +388,7 @@
       alert(fail(e).message);
     }
   });
+  $('hostUpdateBtn').addEventListener('click', checkHostUpdates);
   $('pairBtn').addEventListener('click', async () => {
     $('pairBtn').disabled = true;
     try {
@@ -387,6 +423,10 @@
     banner('请使用本机生成的设置页地址。Ubuntu 上运行 agents-host settings，Windows 上打开托盘菜单中的「主机设置」。');
   } else {
     refresh();
+    if (checkUpdatesOnOpen) {
+      $('hostUpdateBtn').focus();
+      checkHostUpdates();
+    }
     setInterval(() => {
       if (!document.hidden) refresh();
     }, 2500);

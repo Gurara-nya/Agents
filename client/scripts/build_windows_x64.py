@@ -90,12 +90,18 @@ def build_standalone_client(version: str, out_dir: Path, run_checks: bool = True
             CLIENT_DIR,
             staged_client,
             ignore=shutil.ignore_patterns(
-                "build", ".dart_tool", ".idea", "ephemeral", ".plugin_symlinks", "linux", "dist"
+                "build", ".dart_tool", ".idea", "ephemeral", ".plugin_symlinks", "linux", "dist",
+                "key.properties", "*.jks", "*.keystore",
             ),
         )
 
         subprocess.run([flutter, "pub", "get"], cwd=staged_client, env=env, check=True)
         if run_checks:
+            # Update tests use the repository’s loopback TLS fixture from their staged working directory.
+            fixtures = work / "server/tests/fixtures"
+            fixtures.mkdir(parents=True)
+            for name in ("relay_test.crt", "relay_test.key"):
+                shutil.copyfile(REPO_ROOT / "server/tests/fixtures" / name, fixtures / name)
             subprocess.run([flutter, "analyze"], cwd=staged_client, env=env, check=True)
             subprocess.run([flutter, "test"], cwd=staged_client, env=env, check=True)
 

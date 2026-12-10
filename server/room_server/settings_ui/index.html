@@ -21,7 +21,7 @@
 <main>
   <div id="banner" class="banner" role="alert" hidden></div>
 
-  <section class="card">
+  <section class="card" id="hostCard">
     <h2>本机</h2>
     <dl class="rows">
       <dt>连接地址</dt>
@@ -29,6 +29,11 @@
       <dt>数据目录</dt>
       <dd><code id="dataDir">-</code></dd>
     </dl>
+    <div class="actions">
+      <button type="button" id="hostUpdateBtn">检查主机更新</button>
+      <a id="hostUpdateLink" target="_blank" rel="noopener noreferrer" hidden></a>
+    </div>
+    <p id="hostUpdateResult" class="status" role="status" aria-live="polite" hidden></p>
   </section>
 
   <section class="card">
