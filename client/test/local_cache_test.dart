@@ -72,6 +72,13 @@ class _FakeHost {
   }
 }
 
+/// 缓存在后台写入：等这个圆桌落盘（CI 的磁盘可能慢）。
+Future<void> _cached(RemoteBackend b, String roomId) async {
+  for (var i = 0; i < 100 && await b.cachedRoom(roomId) == null; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+}
+
 void main() {
   late Directory root;
 
@@ -161,8 +168,7 @@ void main() {
       final first = await b.loadRoom('r1');
       expect(first.cursor, 5);
       expect(host.ifHashes.single, isNull);
-      // 等缓存写完
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await _cached(b, 'r1');
 
       host.cursor = 9; // 别的圆桌有事件：游标变了，这个圆桌没变
       final again = await b.loadRoom('r1');
@@ -186,7 +192,7 @@ void main() {
       host.routes['/api/v1/rooms/r1'] = () => _snapshot(5, [_message('m1', '你好')]);
       final b = RemoteBackend(baseUrl: host.base, deviceName: 'test', token: 't');
       await b.loadRoom('r1');
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await _cached(b, 'r1');
       expect(await b.cachedRoom('r1'), isNotNull);
       host.routes.clear();
       final port = host.server.port;
@@ -240,7 +246,12 @@ void main() {
       final first = RemoteBackend(baseUrl: host.base, deviceName: 'test', token: 't');
       await first.connect();
       await first.loadRoom('r1');
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      // 缓存在后台写入：等两条都落盘（CI 的磁盘可能慢）。
+      final cache = LocalCache.forHost(RemoteBackend.normalize(base).toString())!;
+      for (var i = 0; i < 100; i++) {
+        if (await cache.read('api/v1/bootstrap') != null && await first.cachedRoom('r1') != null) break;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
       await first.close();
       await host.server.close(force: true);
 

@@ -76,7 +76,21 @@ REASONS = {
 
 
 def log(*parts):
-    print(time.strftime("%Y-%m-%d %H:%M:%S"), *parts, flush=True)
+    line = " ".join([time.strftime("%Y-%m-%d %H:%M:%S"), *map(str, parts)])
+    try:
+        print(line, flush=True)
+    except UnicodeEncodeError:
+        # 控制台不是 UTF-8（例如 Windows 的 cp1252）：转义后照样输出，日志不能打断连接处理。
+        print(line.encode("ascii", "backslashreplace").decode("ascii"), flush=True)
+
+
+def safe_console():
+    """命令行输出遇到控制台编码不了的字符时转义，而不是报错退出。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except (AttributeError, ValueError):
+            pass
 
 
 def now_iso():
@@ -994,6 +1008,7 @@ def rotate_key(args):
 
 
 def main(argv=None):
+    safe_console()
     parser = argparse.ArgumentParser(description="Agents 转发服务（多台 AgentsHost 共用一台服务器）")
     parser.add_argument("--version", action="version", version=VERSION)
     sub = parser.add_subparsers(dest="command")
