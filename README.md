@@ -1,8 +1,22 @@
 # Agents · 多 AI 圆桌工作台
 
-让多个 AI 坐到同一张“圆桌”上，一起讨论、分工、接力、互相审阅和修改代码。你只需说出目标，**指挥者**会拟好分工请你确认，再派单、跟进并核对证据。每位成员都在自己的工作目录和权限内工作，危险操作交给你审批，权限边界由本机的**主机**（AgentsHost）把守。
+把 Codex、Antigravity、DeepSeek Harness 和人工成员放在同一张项目圆桌上。你可以让一位成员提方案、另一位实现，再请第三位审阅代码。开启「指挥」后，指挥者会拟好分工，请你确认后再派单和核对结果。每位成员在自己的工作目录和权限内执行，需要批准的操作会交给你。
 
-当前版本为 **Agents 1.14.0**（客户端和主机）。AgentsHost 可在 Windows 或 Ubuntu Server x64 长期运行，Windows、Ubuntu 和 Android 客户端都可以远程配对。Windows 一体包同时包含桌面客户端和主机，完整解压后双击 `Start Agents.cmd`。[客户端下载](https://github.com/Gurara-nya/Agents/releases/tag/client-v1.14.0) · [主机安装包](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.14.0)
+**当前版本为 1.14.0。** 主机可在 Windows 或 Ubuntu Server x64 上长期运行，桌面和手机可以连接同一台主机。
+
+[Windows 一体包](https://github.com/Gurara-nya/Agents/releases/download/client-v1.14.0/agents-1.14.0-windows-x64.zip) · [Ubuntu 客户端](https://github.com/Gurara-nya/Agents/releases/download/client-v1.14.0/agents-client_1.14.0_amd64.deb) · [Android APK](https://github.com/Gurara-nya/Agents/releases/download/client-v1.14.0/agents-1.14.0-android.apk) · [主机安装包](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.14.0) · [安装与配对](#安装)
+
+## 界面展示
+
+在 1.14.0 自带的 `file-sync` 演示项目里，Astra 把重试方案交给 Carbon 复核，Sol 的回归测试正在等待批准。桌面端把成员状态、对话和共享 Git 分支放在同一个窗口。
+
+[![Windows 客户端的重试机制设计圆桌，右侧协作面板列出待审阅的回归测试](docs/screenshots/desktop-roundtable.png)](docs/screenshots/desktop-roundtable.png)
+
+### 在指挥台看分工
+
+指挥台里的前后端交付示例有五项任务。Astra 完成设计后，Sol 和 Carbon 并行实现前端和后端，再汇合做回归测试和终审。右侧列出两轮验证结果，上方标出仍需你决定的事项。
+
+[![指挥台的五项任务依赖图，Sol 和 Carbon 分别负责前后端，右侧显示成员状态和两轮测试结果](docs/screenshots/desktop-workflow.png)](docs/screenshots/desktop-workflow.png)
 
 ## 能做什么
 
@@ -28,7 +42,16 @@ Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/r
 
 **配对**：右键任务栏右下角的 AgentsHost 图标，选「获取配对码」（或在「主机设置」页里获取），然后把主机地址（默认 `127.0.0.1`、端口 `18820`）和 6 位配对码填进客户端。连过的主机记在连接页的「历史连接」里，已配对的点一下直接登录，可以起名字、改地址或删除；客户端再次打开时自动连接上次用的那台。
 
-**主机设置**：右键托盘图标选「主机设置（远程访问、设备）…」，或开始菜单「AgentsHost → 主机设置」，会在浏览器里打开一个只有这台电脑能访问的设置页：获取配对码、查看和移除已配对的设备、开启远程访问。
+从 Windows 托盘或开始菜单打开**主机设置**，可以在本机浏览器获取配对码、管理设备和配置远程访问。点击「检查主机更新」可对照本机与发布源的版本。Ubuntu 也可以在终端运行 `agents-host check-update`。
+
+<details>
+<summary>查看主机更新界面</summary>
+
+这台演示主机使用 `18825` 端口，检查结果显示它与转发服务器提供的主机版本一致。
+
+[![AgentsHost 设置页显示本机与转发服务器提供的版本均为 1.14.0](docs/screenshots/host-updates.png)](docs/screenshots/host-updates.png)
+
+</details>
 
 **Ubuntu x64**：在 Ubuntu Server 24.04 或 26.04 上安装主机发行版的 `agents-host_1.14.0_amd64.deb`，运行 `systemctl --user enable --now agents-host` 后用 `agents-host pair` 获取配对码。桌面客户端可从客户端发行版单独下载。[Ubuntu 安装、配对与远程访问](server/README.md#ubuntu-server)
 
