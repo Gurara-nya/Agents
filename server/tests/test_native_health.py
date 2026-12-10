@@ -161,3 +161,24 @@ class NativeHealth(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.job()["state"], self.job()["attempts"]), ("queued", 1))
         self.assertEqual(self.effects.status()["status"], "degraded")
         self.assertEqual(self.effects.status()["roomIssues"], [])
+
+    async def test_manual_only_room_starts_without_desktop_providers_or_scribe(self):
+        with self.s.transaction():
+            self.s.profiles.create({"id": "human", "vendor": "manual", "name": "Human"})
+        self.host.db.create_room(room_id="manual", project_id="p", name="manual", member_ids=["human"])
+        with patch.object(
+            self.native, "ensure", AsyncMock(side_effect=AssertionError("unexpected desktop provider"))
+        ) as ensure:
+            result = await self.native.start_room("manual")
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["projects"], [])
+        self.assertEqual([member["memberId"] for member in result["members"]], ["human"])
+        ensure.assert_not_awaited()
+
+    async def test_selected_codex_seat_retains_its_scribe_and_reports_provider_failure(self):
+        with patch.object(self.native, "ensure", AsyncMock(side_effect=OSError("unavailable"))) as ensure:
+            result = await self.native.start_room("r")
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual([p["vendor"] for p in result["projects"]], ["openai"])
+        self.assertEqual({m["memberId"] for m in result["members"]}, {"sol", "scribe"})
+        self.assertTrue(all(c.args[1] == "openai" for c in ensure.await_args_list))

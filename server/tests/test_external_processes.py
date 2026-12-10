@@ -3,6 +3,7 @@
 import asyncio
 import os
 import signal
+import shutil
 import sys
 import tempfile
 import unittest
@@ -11,10 +12,23 @@ from unittest.mock import patch
 
 from agy_acp import AgyAcpClient
 from room_server.deepseek import launch_args
+from room_server.google_desktop import desktop_binary
 from room_server.native import executable
+from room_server.worktrees import git
 
 
 class FrozenProviderEnvironment(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("git"), "External git executable")
+    def test_worktree_git_keeps_noninteractive_flags_and_uses_original_system_libraries(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, LD_LIBRARY_PATH="/bundled", LD_LIBRARY_PATH_ORIG="/provider"),
+            patch.object(sys, "frozen", True, create=True),
+            patch.object(sys, "platform", "linux"),
+        ):
+            args = ["-c", 'alias.show-env=!echo "$LD_LIBRARY_PATH,$GIT_TERMINAL_PROMPT,$GIT_OPTIONAL_LOCKS"', "show-env"]
+            self.assertEqual(git(tmp, *args), "/provider,0,0")
+
     def test_dsh_inherits_pre_bundle_library_path_without_modifying_host(self):
         for original in (None, "/site/provider-libs"):
             with self.subTest(original=original):
@@ -26,7 +40,7 @@ class FrozenProviderEnvironment(unittest.TestCase):
                     patch.object(sys, "frozen", True, create=True),
                     patch.object(sys, "platform", "linux"),
                 ):
-                    args, env = launch_args("/bin/dsh", ["--version"])
+                    _, env = launch_args("/bin/dsh", ["--version"])
                     self.assertEqual(env.get("LD_LIBRARY_PATH"), original)
                     self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/tmp/_MEI/bundled")
                     self.assertEqual(env["DSH_HOME"], "/operator/settings")
@@ -34,6 +48,18 @@ class FrozenProviderEnvironment(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "linux", "Linux executable names and process groups")
 class LinuxProviders(unittest.IsolatedAsyncioTestCase):
+    def test_desktop_extension_binary_discovered_under_linux_package_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            candidate = root / "usr/share/antigravity/resources/app/extensions/antigravity/bin/language_server_linux_x64"
+            candidate.parent.mkdir(parents=True)
+            candidate.touch(mode=0o700)
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch("room_server.google_desktop.Path", side_effect=lambda p: root / p.lstrip("/")),
+            ):
+                self.assertEqual(desktop_binary(), candidate)
+
     def test_native_cli_precedes_windows_shims(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -57,6 +83,7 @@ print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': {'protocolVer
             client = AgyAcpClient(cwd=tmp, command=[sys.executable, "-c", program])
             await client.start(timeout=5)
             descendant = int((Path(tmp) / "child").read_text())
+            child_fd = os.pidfd_open(descendant)
             try:
                 async with asyncio.timeout(5):
                     while client.proc.returncode is None:
@@ -66,7 +93,8 @@ print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': {'protocolVer
                     self.assertEqual(await client.proc.stdout.read(), b"")
             finally:
                 try:
-                    os.kill(descendant, signal.SIGKILL)
+                    signal.pidfd_send_signal(child_fd, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+                os.close(child_fd)
                 await client.close()

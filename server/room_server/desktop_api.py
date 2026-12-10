@@ -3,6 +3,7 @@
 import asyncio
 import subprocess
 
+from agy_acp.processes import external_environment
 from aiohttp import web
 
 from .file_store import ApiError
@@ -24,6 +25,7 @@ class DesktopApi:
             result = await asyncio.to_thread(
                 subprocess.run,
                 [executable("openai"), "app", project.path],
+                env=external_environment(),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

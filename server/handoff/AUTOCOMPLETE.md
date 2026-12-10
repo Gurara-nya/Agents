@@ -13,6 +13,10 @@
 | POST | `/events` | 记录 accept、partial_accept、dismiss 或 send |
 | POST | `/stats/reset` | 清零计数，并以当前 Unix 秒数作为 since |
 
+## Ubuntu 密钥备份
+
+Ubuntu 主机使用 AES-GCM 加密补全服务商密钥。备份时一起保留主机数据库和数据目录下的 `autocomplete.key`，恢复后该文件应归运行主机的用户所有，权限为 `0600`。
+
 ## 输入框接线
 
 客户端按 `debounceMs` 防抖，在草稿、选区、收件人或房间变化时取消旧请求，并用本地草稿版本识别迟到结果。`prefix` 是光标左侧，`suffix` 是右侧。`roomId` 可省略。传 `replyToId` 时需要它所属的 roomId。style 为 null 时沿用设置。服务端读取最近 contextTurns 个用户轮次，优先保留每轮根消息，再按新近程度选取公开回复（最多 128 条回复，正文预算共 16,000 字），并注入引用摘要、成员名称、看板目标、聚焦项与产物路径。可选工作区清单只收集文件名称，最多 60 个相对路径，缓存 30 秒。

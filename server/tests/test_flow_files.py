@@ -111,6 +111,24 @@ class FlowIntegration(unittest.IsolatedAsyncioTestCase):
         async with self.http.request(method, self.base + path, json=body, params=params) as r:
             return r.status, await r.json() if r.status != 204 else None
 
+    async def test_file_rollup_respects_recorded_workspace_path_flavor(self):
+        for root, count in [("/home/projects/Book", 3), (r"C:\projects\Book", 1)]:
+            key = f"case{count}"
+            with self.s.transaction():
+                self.s.post(self.room, "sol", "", mid=key, process_key=key, state="streaming")
+                workspace = {"projectRoot": root, "configuredCwd": root}
+                self.trace.begin(self.room, key, "sol", "message", key, self.h.q.member(self.room, "sol"), workspace)
+            row = {"id": 19, "room": self.room, "reply": key, "member": "sol"}
+            paths = ["Readme.md", "README.md", root.lower() + "/README.md"]
+            for i, path in enumerate(paths):
+                patch = codex_patch([{"path": path, "kind": "add", "diff": f"body-{i}\n"}])
+                await self.h.q.update(row, "filePatch", {"id": str(i), "text": patch, "fileCount": 1})
+            result = self.trace.files.evidence(self.room, key)
+            self.assertEqual(result["changedCount"], count)
+            self.assertEqual(len({item["id"] for item in result["items"]}), count)
+            if count == 3:
+                self.assertEqual({item["path"] for item in result["items"]}, set(paths))
+
     async def test_file_rollup_recent_usage_replacement_and_source(self):
         rid = self.room
         key = "response"

@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import ctypes
 import errno
-import http.client
 import json
 import logging
 import multiprocessing
@@ -18,9 +17,9 @@ from contextlib import ExitStack
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from room_server.host_launcher import health, startup_check
+from room_server.host_launcher import health, query_settings, startup_check
 from room_server.http_api import create_default_server
-from room_server.settings_page import KEY_HEADER, PAGE_FILE, PREFIX, read_page_file, write_private_text
+from room_server.settings_page import PAGE_FILE, PREFIX, read_page_file, write_private_text
 from room_server.version import HOST_VERSION
 from room_server.win_process import logon_environment
 
@@ -178,22 +177,13 @@ def running_host_command(command, root):
     if not found:
         return False, f"未找到正在运行的 AgentsHost。数据目录  {root}"
     port, key = found
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        action = "pair" if command == "pair" else "state"
-        method = "POST" if command == "pair" else "GET"
-        connection.request(method, f"{PREFIX}/api/{action}", headers={KEY_HEADER: key})
-        response = connection.getresponse()
-        if response.status == 200:
-            if command == "settings":
-                return True, f"http://127.0.0.1:{port}{PREFIX}#key={key}"
-            code = json.loads(response.read(8192))["code"]
-            if isinstance(code, str) and code.isascii() and code.isdigit() and len(code) == 6:
-                return True, code
-    except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException):
-        pass
-    finally:
-        connection.close()
+    data = query_settings(found, renew_pair=command == "pair")
+    if data:
+        if command == "settings" and data.get("host", {}).get("port") == port:
+            return True, f"http://127.0.0.1:{port}{PREFIX}#key={key}"
+        code = data.get("code")
+        if command == "pair" and isinstance(code, str) and code.isascii() and code.isdigit() and len(code) == 6:
+            return True, code
     return False, f"无法验证此数据目录对应的主机。数据目录  {root}"
 
 

@@ -316,6 +316,9 @@ class NativeProjects:
             receipt = desktop_project(project.path)
             if receipt and receipt["nativeProjectId"] != mapping["nativeProjectId"]:
                 for room in self.f.store.db.list_rooms():
+                    _, desktops = self.preparation_roster(room)
+                    if "openai" not in desktops:
+                        continue
                     if room.project_id == project.id or any(
                         self.f.workspace_project(room.id, m).id == project.id for m in room.member_ids
                     ):
@@ -407,14 +410,22 @@ class NativeProjects:
             error=None,
         )
 
+    def preparation_roster(self, room):
+        members = list(room.member_ids)
+        vendors = {self.f.store.profiles.profile(mid)["vendor"] for mid in members}
+        desktops = [vendor for vendor in ("openai", "google") if vendor in vendors]
+        # Scribe milestones prepare their own runtime on demand.
+        if self.f.store.profiles.profile("scribe")["vendor"] in desktops:
+            members.append("scribe")
+        return members, desktops
+
     async def start_room(self, room):
         rec = self.f.store.db.get_room(room)
         if not rec:
             raise ApiError(404, "room_not_found", "圆桌不存在")
         project = self.f.project(room)
-        await asyncio.gather(
-            *(self.ensure(project, v) for v in ("openai", "google")), return_exceptions=True
-        )
+        members, desktops = self.preparation_roster(rec)
+        await asyncio.gather(*(self.ensure(project, v) for v in desktops), return_exceptions=True)
 
         async def seat(mid):
             try:
@@ -433,8 +444,8 @@ class NativeProjects:
                     error=str(exc)[:500],
                 )
 
-        items = [v for v in await asyncio.gather(*(seat(mid) for mid in [*rec.member_ids, "scribe"])) if v]
-        projects = [self.mapping(project.id, v) for v in ("openai", "google")]
+        items = [v for v in await asyncio.gather(*(seat(mid) for mid in members)) if v]
+        projects = [self.mapping(project.id, v) for v in desktops]
         return {
             "roomId": room,
             "status": "ready" if all(v["status"] == "ready" for v in items + projects) else "partial",

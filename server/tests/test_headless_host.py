@@ -1,6 +1,7 @@
 """Command-line contracts for an isolated headless host, without provider calls."""
 
 import asyncio
+import json
 import os
 import signal
 import subprocess
@@ -9,11 +10,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from aiohttp import ClientSession
 
 from room_server.http_api import create_default_server
 from room_server.settings_page import PAGE_FILE, read_page_file
+from room_server.host_launcher import diagnostics
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "agents_host.py"
@@ -28,6 +32,26 @@ def cli(*args, env=None):
 
 
 class PairCommand(unittest.IsolatedAsyncioTestCase):
+    async def test_diagnose_rejects_stale_settings_for_port_now_owned_by_another_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stale = root / "old"
+            stale.mkdir()
+            host = create_default_server(root / "test.sqlite", port=0, native_projects=False)
+            try:
+                await host.start()
+                (stale / PAGE_FILE).write_text(json.dumps({"port": host.port, "key": "expired-key"}))
+                with (
+                    patch("room_server.host_launcher.os", SimpleNamespace(name="posix", path=os.path)),
+                    patch("room_server.host_launcher.executable", return_value=sys.executable),
+                ):
+                    report = await asyncio.to_thread(diagnostics, stale, host.port)
+                self.assertIn("没有运行", report)
+                self.assertNotIn("expired-key", report)
+            finally:
+                await host.stop()
+                host.db.close()
+
     async def test_pair_renews_after_use_on_running_host_in_selected_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

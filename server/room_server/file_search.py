@@ -16,7 +16,7 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from .file_store import CROSS_VOLUME_AREA, PRIVATE, ApiError, iso_time
+from .file_store import CROSS_VOLUME_AREA, PRIVATE, ApiError, iso_time, project_entry
 
 SCAN_LIMIT = 40000
 SCAN_SECONDS = 2.5
@@ -113,7 +113,7 @@ def scan(root: Path, *, limit: int = SCAN_LIMIT, seconds: float = SCAN_SECONDS) 
                     st = item.stat(follow_symlinks=False)
                 except (FileNotFoundError, PermissionError, OSError):
                     continue
-                if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                if not project_entry(st):
                     continue
                 directory = stat.S_ISDIR(st.st_mode)
                 rel = prefix + name

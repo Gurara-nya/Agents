@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -47,6 +48,66 @@ def pdf_fixture():
         out.extend(f"{off:010} 00000 n \n".encode())
     out.extend(f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF".encode())
     return bytes(out)
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux filesystem semantics")
+class LinuxWorkspaceFiles(unittest.TestCase):
+    def test_irregular_entries_are_not_project_files(self):
+        from room_server.file_search import scan
+        from room_server.file_store import ApiError, WorkspaceFiles, relative
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            os.mkfifo(root / "worker.pipe")
+            with self.assertRaises(ApiError):
+                relative(root, "worker.pipe")
+            self.assertFalse(WorkspaceFiles().listing(root, root, 0, 10, "")["items"])
+            self.assertFalse(scan(root)[0])
+
+    def test_concurrent_destination_survives_move_and_copy(self):
+        from room_server.file_store import WorkspaceFiles
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with Repo.init(folder):
+                pass
+            fs = WorkspaceFiles()
+            source = root / "source"
+            source.write_text("source")
+            destination = root / "destination"
+            for copy in [False, True]:
+                with patch.object(fs, "check_tree", side_effect=lambda *a, **kw: destination.write_text("new")):
+                    with self.assertRaises(FileExistsError):
+                        fs.transfer(root, "source", "destination", fs.revision(source), copy)
+                self.assertEqual(destination.read_text(), "new")
+                self.assertEqual(source.read_text(), "source")
+                destination.unlink()
+
+    def test_restore_retains_trashed_directory_when_destination_appears(self):
+        from room_server.file_store import WorkspaceFiles
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with Repo.init(folder):
+                pass
+            fs = WorkspaceFiles()
+            source = root / "source"
+            source.mkdir()
+            (source / "child").write_text("saved")
+            record = fs.remove(root, "source", fs.revision(source))
+            original_is_dir = Path.is_dir
+
+            def parent_ready(path):
+                if path == root:
+                    source.mkdir(exist_ok=True)
+                return original_is_dir(path)
+
+            with patch.object(Path, "is_dir", parent_ready):
+                with self.assertRaises(FileExistsError):
+                    fs.restore(root, record["id"], None)
+            self.assertFalse(list(source.iterdir()))
+            fs.restore(root, record["id"], "recovered")
+            self.assertEqual((root / "recovered/child").read_text(), "saved")
 
 
 class WorkspaceApi(unittest.IsolatedAsyncioTestCase):

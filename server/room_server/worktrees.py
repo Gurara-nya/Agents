@@ -1,10 +1,11 @@
 """Git worktrees owned by individual seats. Preserve dirty or unmerged work on removal."""
 
-import os
 import re
 import subprocess
 import tempfile
 from pathlib import Path
+
+from agy_acp.processes import external_environment
 
 from .file_store import ApiError
 
@@ -17,7 +18,7 @@ def git(root, *args, check=True):
         capture_output=True,
         timeout=45,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"},
+        env={**external_environment(), "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"},
     )
     out = result.stdout.decode("utf8", errors="replace").rstrip("\r\n")
     if check and result.returncode:
@@ -43,6 +44,7 @@ def bounded_diff(root, base):
             stdin=subprocess.DEVNULL,
             check=False,
             timeout=30,
+            env=external_environment(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if result.returncode:

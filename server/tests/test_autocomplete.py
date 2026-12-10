@@ -10,8 +10,20 @@ from collections import deque
 from pathlib import Path
 from unittest.mock import patch
 
+from aiohttp import ClientSession, web
+from room_server.autocomplete_catalog import PROVIDERS, defaults
+from room_server.autocomplete_context import scan_workspace
+from room_server.autocomplete_fim import (
+    _extract_anchor_window,
+    anchored_completion,
+    clean_insertion,
+    redact,
+)
 from room_server.autocomplete_keys import HostKeys
+from room_server.autocomplete_providers import build_request
 from room_server.file_store import ApiError
+from room_server.http_api import create_default_server
+from room_server.models import BoardItemStatus
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux host key permissions")
@@ -29,19 +41,6 @@ class LinuxHostKeys(unittest.TestCase):
             keys.path.chmod(0o644)
             with self.assertRaises(ApiError):
                 reopened.unprotect(blob, "alpha")
-
-from aiohttp import ClientSession, web
-from room_server.autocomplete_catalog import PROVIDERS, defaults
-from room_server.autocomplete_context import scan_workspace
-from room_server.autocomplete_fim import (
-    _extract_anchor_window,
-    anchored_completion,
-    clean_insertion,
-    redact,
-)
-from room_server.autocomplete_providers import build_request
-from room_server.http_api import create_default_server
-from room_server.models import BoardItemStatus
 
 
 class SentenceAnchoring(unittest.TestCase):

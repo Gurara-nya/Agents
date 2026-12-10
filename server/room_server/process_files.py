@@ -8,7 +8,7 @@ from pathlib import Path
 from agy_acp.paths import acp_file_path
 
 from .file_store import ApiError, number, project_root, relative
-from .patches import display_path, file_id, parse_patch
+from .patches import display_path, file_id, parse_patch, posix_workspace
 
 
 class ProcessFiles:
@@ -116,12 +116,13 @@ class ProcessFiles:
         net_complete = False
         net_revision = -1
         complete = not bool(run["limited"])
+        path_key = str if posix_workspace(workspace) else str.casefold
 
         def touch(path, sid, op):
-            k = path.casefold()
+            k = path_key(path)
             if k not in by_path:
                 by_path[k] = {
-                    "id": file_id(path), "path": path, "oldPath": None, "operations": [], "stepIds": [], "proposed": False
+                    "id": file_id(k), "path": path, "oldPath": None, "operations": [], "stepIds": [], "proposed": False
                 }
             f = by_path[k]
             if op not in f["operations"]:
@@ -172,7 +173,7 @@ class ProcessFiles:
             if clipped:
                 complete = False
             targets = {
-                p.casefold()
+                path_key(p)
                 for ch in files
                 if (p := display_path(ch["path"], workspace, from_root=scope in ("turn", "legacy")))
             }
@@ -184,7 +185,7 @@ class ProcessFiles:
                 if change.get("oldPath") and scope != "proposal":
                     old = display_path(change["oldPath"], workspace, from_root=scope in ("turn", "legacy"))
                     f["oldPath"] = old
-                    old_key = old.casefold() if old else None
+                    old_key = path_key(old) if old else None
                     if old_key and old_key != k and old_key not in targets and old_key in by_path:
                         prior = by_path.pop(old_key)
                         f["operations"] = list(dict.fromkeys(prior["operations"] + f["operations"]))

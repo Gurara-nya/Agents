@@ -2,7 +2,7 @@
 
 让多个 AI 坐到同一张“圆桌”上，一起讨论、分工、接力、互相审阅和修改代码。你只需说出目标，**指挥者**会拟好分工请你确认，再派单、跟进并核对证据。每位成员都在自己的工作目录和权限内工作，危险操作交给你审批，权限边界由本机的**主机**（AgentsHost）把守。
 
-当前版本为 **Agents 1.12.0**。Windows 一体包同时包含桌面客户端和主机，完整解压后双击 `Start Agents.cmd`。Ubuntu 和 Android 客户端可远程连接 Windows 主机。[客户端下载](https://github.com/Gurara-nya/Agents/releases/tag/client-v1.12.0) · [主机安装包](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.12.0)
+**客户端 1.12.0，主机 1.13.0。** AgentsHost 可在 Windows 或 Ubuntu Server x64 长期运行，Windows、Ubuntu 和 Android 客户端都可以远程配对。Windows 一体包仍附带发布时的 1.12.0 主机。[客户端下载](https://github.com/Gurara-nya/Agents/releases/tag/client-v1.12.0) · [主机安装包](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.13.0)
 
 ## 能做什么
 
@@ -24,13 +24,13 @@
 Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/releases)，有两种装法：
 
 - **一体包（最省事）**：下载客户端发行版 `client-v1.12.0` 中的 `agents-1.12.0-windows-x64.zip`。它包含客户端 1.12.0 和主机 1.12.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
-- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.12.0` 中的 `agents-host-1.12.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
+- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.13.0` 中的 `agents-host-1.13.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
 
 **配对**：右键任务栏右下角的 AgentsHost 图标，选「获取配对码」（或在「主机设置」页里获取），然后把主机地址（默认 `127.0.0.1`、端口 `18820`）和 6 位配对码填进客户端。连过的主机记在连接页的「历史连接」里，已配对的点一下直接登录，可以起名字、改地址或删除；客户端再次打开时自动连接上次用的那台。
 
 **主机设置**：右键托盘图标选「主机设置（远程访问、设备）…」，或开始菜单「AgentsHost → 主机设置」，会在浏览器里打开一个只有这台电脑能访问的设置页：获取配对码、查看和移除已配对的设备、开启远程访问。
 
-**Ubuntu x64**：客户端发行版里有 `.deb` 和 `.tar.gz`，安装后运行 `agents --demo` 可以先体验演示模式。主机只有 Windows 版，而且默认只接受本机连接。
+**Ubuntu x64**：在 Ubuntu Server 24.04 或 26.04 上安装主机发行版的 `agents-host_1.13.0_amd64.deb`，运行 `systemctl --user enable --now agents-host` 后用 `agents-host pair` 获取配对码。桌面客户端可从客户端发行版单独下载。[Ubuntu 安装、配对与远程访问](server/README.md#ubuntu-server)
 
 **Android 手机**：下载客户端发行版里的 `agents-1.12.0-android.apk` 安装（Android 7.0 及以上），也可以自己构建（见下方「客户端」一节）。主机只监听电脑的本机地址，手机有两种连法：
 - **数据线**：手机打开 USB 调试并连上电脑，在电脑上运行 `adb reverse tcp:18820 tcp:18820`，手机里的主机地址保持默认 `http://127.0.0.1:18820`。
@@ -49,7 +49,7 @@ Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/r
 
 ## 第一次使用
 
-1. **让 AI 成员能回答**：用同一个 Windows 用户安装并登录要用的官方工具。Codex 成员需要 [Codex CLI](https://developers.openai.com/codex/cli/)，Antigravity 成员需要桌面版和 agy CLI（[入门指南](https://antigravity.google/docs/cli/tutorial/)）。使用 DeepSeek 时，在本机 Harness 配好提供方，邀请成员时选择「DeepSeek Harness」和实际列出的模型。成员不回答时，打开开始菜单的 **AgentsHost → 环境诊断** 查看原因。只用人工席位时，不需要安装任何工具。
+1. **让 AI 成员能回答**：用运行主机的操作系统用户安装并登录要用的官方工具。Codex 成员需要 [Codex CLI](https://developers.openai.com/codex/cli/)，Antigravity 成员需要桌面版和 agy CLI（[入门指南](https://antigravity.google/docs/cli/tutorial/)）。使用 DeepSeek 时，在本机 Harness 配好提供方，邀请成员时选择「DeepSeek Harness」和实际列出的模型。成员不回答时，在 Windows 开始菜单选择 **AgentsHost → 环境诊断**，在 Ubuntu 终端运行 `agents-host diagnose`。只用人工席位时，不需要安装任何工具。
 2. **建一张圆桌**：选一个项目目录，用默认成员，或在「邀请成员」里新建角色。想接入别的助手，选「人工席位」页签，一步即可加入。
 3. **发第一条消息**：在输入框上方选「对话 / 指挥 / 讨论」，点头像选择请谁回答，按 Enter 发送。
 4. **处理待办**：需要你决定的事都会出现在顶栏的「待处理」里。轮到人工席位时，它的成员卡上会出现转交面板。
@@ -102,7 +102,7 @@ Agents 本身只负责调度，不附带任何模型或账号。各家模型由�
 
 | 路径 | 说明 |
 | --- | --- |
-| `server/` | Windows 主机 AgentsHost（Python asyncio + SQLite）：原生运行时、圆桌调度、审批、纪要、MCP，以及安装包构建脚本 |
+| `server/` | Windows / Ubuntu 主机 AgentsHost（Python asyncio + SQLite）：原生运行时、圆桌调度、审批、纪要、MCP，以及安装包构建脚本 |
 | `server/room_server/orchestrator/` | 指挥者的主机实现 |
 | `server/handoff/` | 交给前端的接入手册、OpenAPI、JS SDK 和冒烟脚本 |
 | `orchestrator/` | 指挥者冻结契约、安排 Schema、提示词和纯 Python 参考引擎 |
@@ -175,16 +175,15 @@ agents --demo
 ## 发布
 
 1. 改版本号：主机改 `server/pyproject.toml` 和 `server/room_server/version.py`，再运行 `python server/export_api.py`（`openapi.json` 里也写着主机版本）；客户端改 `client/pubspec.yaml` 和 `client/lib/core/version.dart`。
-2. 提交并推送后，为两边各打一个标签并推送：
+2. 提交并推送后，按本次发布的组件打标签。单独发布后端 1.13.0：
 
    ```bash
-   git tag host-v1.12.0
-   git tag client-v1.12.0
-   git push origin host-v1.12.0 client-v1.12.0
+   git tag host-v1.13.0
+   git push origin host-v1.13.0
    ```
 
 3. 工作流先跑完测试再发布。主机标签必须和 `server/pyproject.toml` 里的版本一致。
-   - 主机发行版包含 MSI、`.sha256` 和 `Install-AgentsHost.ps1`。
+   - 主机发行版包含 Windows MSI、Ubuntu AMD64 DEB、两份 SHA-256 及 `Install-AgentsHost.ps1`。
    - 客户端发行版包含 Windows 一体包和 Ubuntu 的 `.deb`、`.tar.gz`。
    - Android APK 用发布签名在本地构建（签名文件不进仓库），再上传到客户端发行版：`gh release upload client-v1.12.0 agents-1.12.0-android.apk`。
 4. 把安装包发布到转发服务器，客户端「检查更新」从那里下载（见 [REMOTE_ACCESS.md](server/REMOTE_ACCESS.md#发布新版本检查更新)）：
@@ -200,7 +199,8 @@ agents --demo
 
 | 发行物 | 本地构建 | GitHub Actions |
 | --- | --- | --- |
-| 主机 MSI | `python server/build_backend.py --installer-only` | 推送 `host-v*` 标签，或手动运行 **Release Windows backend** |
+| 主机 MSI | `python server/build_backend.py --installer-only` | 推送 `host-v*` 标签，或手动运行 **Release AgentsHost for Windows and Ubuntu** |
+| Ubuntu 主机 DEB | `python server/build_ubuntu.py`（Ubuntu 24.04 amd64） | 同主机 MSI |
 | 主机便携 ZIP 与前端交接包 | `python server/build_backend.py` | — |
 | Windows 一体包（客户端 + 主机） | `python server/build_windows.py` | 推送 `client-v*` 标签，或手动运行 **Release Desktop Clients (Windows & Ubuntu x64)** |
 | Windows 客户端 ZIP | `python client/scripts/build_windows_x64.py` | — |

@@ -3,6 +3,7 @@
 import difflib
 import hashlib
 import ntpath
+import posixpath
 import re
 
 from agy_acp.paths import acp_file_path
@@ -231,25 +232,37 @@ def parse_patch(text):
     return rows
 
 
-def display_path(path, workspace, *, from_root=False):
-    if not isinstance(path, str) or not path or len(path) > 4096 or "\x00" in path:
-        return None
+def workspace_root(workspace):
     base_root = (
         workspace.get("worktreeRoot")
         if workspace.get("isolation") == "worktree"
         else workspace.get("projectRoot")
     )
-    root = acp_file_path(base_root or workspace.get("configuredCwd") or "")
-    base = root if from_root else acp_file_path(workspace.get("configuredCwd") or root)
-    resolved = ntpath.normpath(ntpath.join(base, acp_file_path(path)))
+    return base_root or workspace.get("configuredCwd") or ""
+
+
+def posix_workspace(workspace):
+    root = acp_file_path(workspace_root(workspace))
+    return root.startswith("/") and not root.startswith("//")
+
+
+def display_path(path, workspace, *, from_root=False):
+    if not isinstance(path, str) or not path or len(path) > 4096 or "\x00" in path:
+        return None
+    root = workspace_root(workspace)
+    base = root if from_root else workspace.get("configuredCwd") or root
+    flavor = posixpath if posix_workspace(workspace) else ntpath
+    if flavor is ntpath:
+        root, base, path = map(acp_file_path, (root, base, path))
+    resolved = flavor.normpath(flavor.join(base, path))
     if root:
         try:
-            if ntpath.normcase(ntpath.commonpath([root, resolved])) == ntpath.normcase(ntpath.normpath(root)):
-                return ntpath.relpath(resolved, root).replace("\\", "/")
+            if flavor.normcase(flavor.commonpath([root, resolved])) == flavor.normcase(flavor.normpath(root)):
+                resolved = flavor.relpath(resolved, root)
         except ValueError:
             pass
-    return resolved.replace("\\", "/")
+    return resolved.replace("\\", "/") if flavor is ntpath else resolved
 
 
-def file_id(path):
-    return "file_" + hashlib.sha256(path.casefold().encode()).hexdigest()[:24]
+def file_id(path_key):
+    return "file_" + hashlib.sha256(path_key.encode()).hexdigest()[:24]

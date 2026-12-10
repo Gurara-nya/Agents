@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from .native import executable
-from .settings_page import read_page_file
+from .settings_page import KEY_HEADER, PREFIX, read_page_file
 from .version import HOST_VERSION
 
 
@@ -22,6 +22,25 @@ def health(port):
             info = json.loads(response.read(8192))
             if isinstance(info, dict) and info.get("appId") == "agents-host":
                 return info
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        connection.close()
+    return None
+
+
+def query_settings(page, *, renew_pair=False):
+    """Contact the loopback admin endpoint for the specific published data directory."""
+    port, key = page
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        method, action = ("POST", "pair") if renew_pair else ("GET", "state")
+        connection.request(method, f"{PREFIX}/api/{action}", headers={KEY_HEADER: key})
+        response = connection.getresponse()
+        if response.status == 200:
+            data = json.loads(response.read(8 * 1024 * 1024))
+            if isinstance(data, dict):
+                return data
     except (OSError, ValueError, http.client.HTTPException):
         pass
     finally:
@@ -86,6 +105,7 @@ def startup_check(command, root, port, *, no_tray=False, env=None):
 
 
 def diagnostics(root, port):
+    state = None
     if os.name == "nt":
         info = health(port)
         stopped = "没有运行（可从开始菜单启动 AgentsHost）"
@@ -93,7 +113,8 @@ def diagnostics(root, port):
         found = read_page_file(root)
         if found:
             port = found[0]
-        info = health(port) if found else None
+            state = query_settings(found)
+        info = state.get("host") if state else None
         stopped = "没有运行（可使用 systemctl --user start agents-host）"
     lines = [
         f"主机状态  {'正在运行，可以连接 · ' + str(info.get('version', '')) if info else stopped}",
@@ -102,6 +123,8 @@ def diagnostics(root, port):
         f"诊断日志  {root / 'host.log'}",
         "",
     ]
+    if state and state.get("relay"):
+        lines.insert(3, f"转发状态  {state['relay']['status']['state']}")
     for name, vendor, override in (
         ("Codex CLI", "openai", "AGENTS_CODEX_EXE"),
         ("Antigravity CLI", "google", "AGENTS_AGY_EXE"),

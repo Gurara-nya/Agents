@@ -1,4 +1,6 @@
-# AgentsHost · Windows x64
+# AgentsHost · Windows 和 Ubuntu x64
+
+1.13.0 增加 Ubuntu Server 安装包和无桌面管理命令。主机把缺失的工作目录、当前账号不可见的 Codex 会话列入对应圆桌的待处理事项。恢复目录或切换回拥有会话的账号后，在该圆桌菜单点击「提前启动成员（第一次回复更快）」即可复查。
 
 1.12.0 起转发服务器同时是更新服务器：`agents_relay.py publish` 发布安装包，客户端从 `/updates/v1/` 检查和下载（不需要转发密钥，证书照样按指纹固定）；`bootstrap` 里的 `updates` 告诉本机客户端去哪里检查。
 
@@ -10,7 +12,29 @@
 
 ## 安装与部署
 
-**给普通用户发 MSI 即可。** 双击 `agents-host-1.12.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
+### Ubuntu Server
+
+Ubuntu 24.04 和 26.04（amd64）从[主机 1.13.0 发行页](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.13.0)下载 `agents-host_1.13.0_amd64.deb` 和同名 `.sha256`。在下载目录中，用将来运行模型 CLI 的普通用户执行：
+
+```bash
+sha256sum -c agents-host_1.13.0_amd64.deb.sha256
+sudo apt install ./agents-host_1.13.0_amd64.deb
+systemctl --user daemon-reload
+systemctl --user enable --now agents-host.service
+agents-host pair
+```
+
+主机监听 `127.0.0.1:18820`。`agents-host pair` 会签发一个五分钟有效的一次性配对码，`agents-host diagnose` 显示服务和厂商 CLI 的状态。在无人值守的服务器上执行 `sudo loginctl enable-linger "$USER"`，服务即可在开机后启动并在退出 SSH 后继续运行。日志可用 `journalctl --user -u agents-host` 查看。
+
+远程客户端可沿用[转发服务器](REMOTE_ACCESS.md)。在 Ubuntu 上运行 `agents-host settings` 取得本机设置页地址。在自己的电脑执行 `ssh -N -L 18821:127.0.0.1:18820 用户@服务器`，再在本机浏览器打开该地址，把端口改为 `18821` 并保留 `#key=` 及后面的内容。在页面里配置转发服务器后，手机或桌面客户端选择「经转发服务器」并配对。
+
+把项目放在运行主机的 Ubuntu 用户可访问的目录。需要哪种模型席位，就以该用户安装、登录对应 CLI。自定义安装可在 `~/.config/agents-host/environment` 写入 `AGENTS_CODEX_EXE`、`AGENTS_AGY_EXE`、`AGENTS_AGY_DESKTOP_SERVER` 或 `AGENTS_DSH_EXE` 的绝对路径，每行一项，修改后执行 `systemctl --user restart agents-host`。Windows 1.12 客户端如果要在 `/` 或与默认目录仅大小写不同的位置创建项目，请使用「完整路径」输入框。
+
+数据默认保存在 `$XDG_DATA_HOME/agents-host`，未设置时为 `~/.local/share/agents-host`，目录权限为 `0700`。升级前等当前回合结束，执行 `systemctl --user stop agents-host`，备份整个数据目录，再安装新 `.deb`、运行 `systemctl --user daemon-reload` 和 `systemctl --user start agents-host`。原设备配对和圆桌历史会沿用。移除程序时先 `systemctl --user disable --now agents-host`，再 `sudo apt remove agents-host`。
+
+### Windows x64
+
+**给普通用户发 MSI 即可。** 双击 `agents-host-1.13.0-windows-x64.msi`，选择本机端口和是否登录自启动。向导按当前 Windows 用户安装，默认目录为 `%LOCALAPPDATA%\Programs\AgentsHost`。完成时勾选启动，看到服务返回的版本和连接地址后，在通知区域右键 AgentsHost 获取五分钟有效的六位配对码。默认地址为 `http://127.0.0.1:18820`。
 
 | 日常操作 | 入口 |
 | --- | --- |
@@ -30,11 +54,11 @@
 ```powershell
 .\Install-AgentsHost.ps1 -Quiet -Port 18820 -StartAtLogon On
 # 多个 MSI 共存时，用 -Package 指定文件
-.\Install-AgentsHost.ps1 -Package '.\agents-host-1.12.0-windows-x64.msi' -Quiet -StartAtLogon Off
+.\Install-AgentsHost.ps1 -Package '.\agents-host-1.13.0-windows-x64.msi' -Quiet -StartAtLogon Off
 & "$env:LOCALAPPDATA\Programs\AgentsHost\AgentsHost.exe" start --port 18820
 ```
 
-在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-1.12.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
+在限制 PowerShell 脚本的电脑上，双击 MSI 即可打开向导。静默部署可直接运行 `msiexec /i "agents-host-1.13.0-windows-x64.msi" /qn /norestart HOSTPORT=18820 AUTOSTART=1`。首次安装默认关闭登录启动，升级时沿用已保存的端口和登录启动选项。[Windows Installer 命令行参考](https://learn.microsoft.com/windows-server/administration/windows-commands/msiexec)
 
 后端只监听本机回环地址。使用者在自己的电脑上安装、运行和配对。要从外面连回来，在「主机设置」里开启经你自己服务器的转发（[REMOTE_ACCESS.md](REMOTE_ACCESS.md)）；命令行 `AgentsHost.exe settings --port <端口>` 也能打开设置页。
 
@@ -47,7 +71,7 @@ python -m pip install ./agy_acp "./server[test]" pyinstaller
 python server/build_backend.py --installer-only
 ```
 
-GitHub Actions 中手动运行 **Release Windows backend** 可下载安装产物。推送与后端版本相符的 `host-vX.Y.Z` 标签后，工作流在 Windows 上构建、验证并发布安装包。
+Ubuntu 安装包在 Ubuntu 24.04 amd64 上构建。安装上述 Python 依赖和 PyInstaller 后运行 `python server/build_ubuntu.py`。GitHub Actions 的 **Release AgentsHost for Windows and Ubuntu** 会构建两种安装包并完成安装验收。推送与后端版本相符的 `host-vX.Y.Z` 标签触发发布。
 
 ## 版本记录
 

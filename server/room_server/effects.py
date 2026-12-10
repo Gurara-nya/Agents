@@ -117,12 +117,13 @@ class Effects:
                     return
                 if job["state"] == "failed" and job["last_error"] == "原生项目尚未就绪":
                     try:
-                        records = [native.seat(room, mid) for mid in [*rec.member_ids, "scribe"]]
+                        members, desktops = native.preparation_roster(rec)
+                        records = [native.seat(room, mid) for mid in members]
                     except (ApiError, OSError):
                         # Incomplete historical evidence needs a fresh, durable check.
                         records = []
                     if records:
-                        records.extend(native.mapping(rec.project_id, v) for v in ("openai", "google"))
+                        records.extend(native.mapping(rec.project_id, v) for v in desktops)
                         blocked, reason = native_problem(records)
                         if blocked:
                             self.update_native_terminal(room, job, "blocked", reason)

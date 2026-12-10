@@ -200,7 +200,8 @@ class GoogleDesktop:
             elif pool:
                 selected = pool[0]
         if not selected:
-            pid = str(uuid.uuid5(uuid.NAMESPACE_URL, "agentshost/google/" + str(root).casefold()))
+            identity = str(root).casefold() if os.name == "nt" else str(root)
+            pid = str(uuid.uuid5(uuid.NAMESPACE_URL, "agentshost/google/" + identity))
             resource = {"folderUri": root.as_uri()}
             if (root / ".git").exists():
                 resource = {

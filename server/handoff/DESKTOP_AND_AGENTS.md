@@ -1,11 +1,11 @@
-# Windows 原生项目、成员设置与消息显示
+# 原生项目、成员设置与消息显示
 
-AgentsHost 0.6.0 使用 `http://127.0.0.1:18820/api/v1`。前端复用配对设备的 Bearer 令牌。所有路径由运行宿主的 Windows 用户解释。API 的完整类型、可选字段和状态码见 [openapi.json](openapi.json)。
+AgentsHost 使用 `http://127.0.0.1:18820/api/v1`。前端复用配对设备的 Bearer 令牌，路径由运行主机的操作系统解释。API 的完整类型、可选字段和状态码见 [openapi.json](openapi.json)。
 
 ## 从空目录开始
 
 1. 调用 `POST projects/init` 创建本地 Git 仓库，或用 `POST projects` 登记已有仓库。
-2. 调用 `POST projects/{p}/rooms` 创建圆桌。宿主按真正的 Git 根目录分别登记 Codex 和 Antigravity 项目，同时准备成员会话。邀请成员和显式切换成员工作目录也会触发准备。
+2. 调用 `POST projects/{p}/rooms` 创建圆桌。主机按成员名单准备所需的 Codex 或 Antigravity 桌面项目，使用实际的 Git 根目录。纯人工或自定义 ACP 圆桌可以独立就绪，书记员在需要处理纪要时调用自己的运行时。邀请成员和显式切换工作目录也会触发准备。
 3. 调用 `POST rooms/{r}/start` 等待这次准备完成并读取逐成员结果。它可以重复调用，返回 `ready` 或 `partial`。读取 `GET projects/{p}/native-projects` 和 `GET rooms/{r}/members/{m}/native` 可刷新单张卡片。修复运行时登录、项目根目录或桌面登记后可再次启动。
 4. `GET rooms/{r}/workspaces` 同时列出项目根、配置目录、原生回读目录和绑定会话。书记员以只读模式使用项目根。不同圆桌即使复用同一成员配置，也各自维护独立会话 ID。
 

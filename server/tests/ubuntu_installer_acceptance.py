@@ -25,7 +25,8 @@ http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def api(path, body=None, token=None, *, method=None, tag=None):
-    headers = {"Content-Type": "application/json"}
+    # Exercise the device-facing API with the same headers an Agents Relay forwards.
+    headers = {"Content-Type": "application/json", "Host": "relay.invalid", "X-Forwarded-For": "192.0.2.10"}
     if token:
         headers["Authorization"] = "Bearer " + token
     if tag:
@@ -67,12 +68,16 @@ def acceptance(deb):
         assert re.fullmatch(r"[0-9]{6}", code)
         token = api("pair", {"code": code, "deviceName": "Ubuntu package acceptance"})["deviceToken"]
         assert api("device", token=token)
+        caps = api("capabilities", token=token)
+        assert not caps["localClient"] and "files.revealLocal" not in caps["features"]
         assert "/host-settings#key=" in run("agents-host", "settings")
 
         with tempfile.TemporaryDirectory(prefix="agents-qa-") as tmp:
             name = "跨平台 project"
             # 1.12 Windows client, non-default project parent on a Linux host.
-            project = api("projects/init", {"name": name, "path": tmp + "\\" + name}, token)["project"]
+            project = api("projects/init", {
+                "name": name, "path": tmp + "\\" + name, "initialBranch": "main", "allowNonEmpty": False,
+            }, token)["project"]
             assert Path(project["path"]) == Path(tmp) / name
             script = str(Path(__file__).parent.resolve() / "fixtures" / "generic_acp_fixture.py")
             runtime = api("host/acp-profiles", {
@@ -84,11 +89,12 @@ def acceptance(deb):
             api("members", {"id": "qatest", "name": "QA", "vendor": "acp:fixture", "model": "default"}, token)
             room = api(f"projects/{project['id']}/rooms", {"name": "Ubuntu acceptance", "memberIds": ["qatest"]}, token)
             messages = f"rooms/{room['id']}/messages"
-            api(messages, {"clientMessageId": "package-qa", "mode": "direct", "recipients": ["qatest"],
-                           "body": "Reply to the package integration test."}, token)
+            receipt = api(messages, {"clientMessageId": "package-qa", "mode": "direct", "recipients": ["qatest"],
+                                     "body": "Reply to the package integration test."}, token)
+            assert receipt["id"] == "package-qa"
 
             def replied():
-                return any(m.get("authorId") == "qatest" and m.get("body") == "fixture response"
+                return any(m.get("authorId") == "qatest" and m.get("state") == "done" and m.get("body") == "fixture response"
                            for m in api(messages, token=token)["items"])
 
             wait_for(replied, "roundtable reply from the external ACP process")

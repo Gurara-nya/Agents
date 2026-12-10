@@ -60,6 +60,10 @@ jobs:
       - run: python server/export_api.py --check
       - run: python -m unittest discover -s tests
         working-directory: server
+      - name: Exercise the official Codex CLI with a loopback model provider
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex-qa" --no-audit --no-fund @openai/codex@0.174.0-alpha.17
+          PYTHONPATH="$PWD/server:$PWD/agy_acp" python server/tests/codex_offline_acceptance.py --codex "$RUNNER_TEMP/codex-qa/node_modules/.bin/codex"
       - run: python server/build_ubuntu.py
       - uses: actions/upload-artifact@v4
         with:

@@ -9,6 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from agy_acp.processes import external_environment
+
 from .errors import NotFound
 from .hooks import HookBus, HookContext, HookEvent
 from .models import (
@@ -217,6 +219,7 @@ class BoardService:
             result = subprocess.run(
                 ["git", "-C", str(p), *args],
                 capture_output=True,
+                env=external_environment(),
                 check=False,
                 encoding="utf8",
                 errors="replace",

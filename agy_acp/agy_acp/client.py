@@ -239,7 +239,8 @@ class AgyAcpClient:
 
         if self.proc:
             kill_owned_process(self.proc)
-            await self.proc.wait()
+            if os.name == "posix":
+                await self.proc.wait()
 
         for task in (self._stdout_task, self._stderr_task):
             if task and not task.done():

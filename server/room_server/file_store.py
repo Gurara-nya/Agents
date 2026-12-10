@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -66,6 +68,36 @@ def reparse(path):
     return stat.S_ISLNK(s.st_mode) or bool(getattr(s, "st_file_attributes", 0) & 0x400)
 
 
+def project_entry(info):
+    return (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)) and not (
+        getattr(info, "st_file_attributes", 0) & 0x400
+    )
+
+
+def rename_new(source, destination):
+    """Atomically fail if an editor or agent has just created the destination."""
+    if os.name == "nt":
+        os.rename(source, destination)
+        return
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        # renameat2(AT_FDCWD, old, AT_FDCWD, new, RENAME_NOREPLACE)
+        rename = libc.renameat2
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        result = rename(-100, os.fsencode(source), -100, os.fsencode(destination), 1)
+    elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        rename = libc.renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        result = rename(os.fsencode(source), os.fsencode(destination), 4)  # RENAME_EXCL
+    else:
+        raise OSError(errno.ENOTSUP, "Atomic no-replace rename is unavailable")
+    if result != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
+
+
 def project_root(db, pid, *, require_online=True):
     project = db.get_project(pid)
     if not project:
@@ -89,8 +121,12 @@ def relative(root, value, *, allow_root=False):
         result = result / leaf(component)
         if result.parent == root and component.casefold() == CROSS_VOLUME_AREA:
             raise ApiError(403, "protected_path", "此目录用于同卷回收和原子写入")
-        if reparse(result):
-            raise ApiError(403, "protected_path", "链接及 Windows 重解析点不可通过项目接口访问")
+        try:
+            info = result.lstat()
+        except FileNotFoundError:
+            continue
+        if not project_entry(info):
+            raise ApiError(403, "protected_path", "项目接口仅允许普通文件和目录，不能访问链接或特殊文件")
         if result.is_dir() and (result / PRIVATE).exists():
             raise ApiError(403, "protected_path", "嵌套 Git 项目需要单独注册")
     canonical = result.resolve()
@@ -231,7 +267,7 @@ class WorkspaceFiles:
                 try:
                     leaf(item.name)
                     st = item.stat(follow_symlinks=False)
-                    if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                    if not project_entry(st):
                         continue
                     directory = stat.S_ISDIR(st.st_mode)
                     if entry_type and directory!=(entry_type=='directory'):continue
@@ -395,9 +431,9 @@ class WorkspaceFiles:
                 else:
                     shutil.copy2(source, stage)
                 self.condition(source, match, None)
-                os.rename(stage, dest)
+                rename_new(stage, dest)
         else:
-            os.rename(source, dest)
+            rename_new(source, dest)
         return self.meta(root, dest)
 
     def trash_dir(self, root):
@@ -444,7 +480,7 @@ class WorkspaceFiles:
             raise ApiError(409, "destination_exists", "恢复目标已存在，可指定另一个路径")
         if not dest.parent.is_dir():
             raise ApiError(404, "parent_not_found", "目标父目录不存在")
-        (slot / "payload").rename(dest)
+        rename_new(slot / "payload", dest)
         (slot / "entry.json").unlink(missing_ok=True)
         slot.rmdir()
         return self.meta(root, dest)
