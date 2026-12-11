@@ -40,7 +40,7 @@ class NotificationAction {
 
 /// 原生壳的系统集成（通道 `agents/window`）：系统通知、后台保持连接、画中画悬浮窗。
 ///
-/// Android（MainActivity.kt）实现全部；Windows（flutter_window.cpp）实现托盘通知；
+/// Android（MainActivity.kt）实现全部；Windows 与 Linux 实现桌面通知；
 /// 其余平台和测试里没有实现，调用静默失败。
 class SystemBridge {
   SystemBridge._();

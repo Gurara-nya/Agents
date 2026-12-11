@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -52,11 +53,18 @@ class _AgentsAppState extends State<AgentsApp> {
   final _settings = AppSettings();
   late final _app = AppController(_settings);
   late final _notices = NotificationCenter(_app);
+  AppLifecycleListener? _linuxExitListener;
 
   @override
   void initState() {
     super.initState();
     SystemBridge.instance.install();
+    if (Platform.isLinux) {
+      _linuxExitListener = AppLifecycleListener(onExitRequested: () async {
+        await _settings.flush();
+        return AppExitResponse.exit;
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _notices.start();
     });
@@ -92,6 +100,7 @@ class _AgentsAppState extends State<AgentsApp> {
 
   @override
   void dispose() {
+    _linuxExitListener?.dispose();
     _notices.dispose();
     _app.dispose();
     _settings.dispose();
@@ -157,7 +166,7 @@ class _Root extends StatelessWidget {
   }
 }
 
-/// 让系统窗口外框与主题一致：Windows 标题栏配色与系统托盘配置同步、安卓状态栏 / 导航栏透明。
+/// 同步桌面窗口的主题和托盘设置，并设置安卓系统栏样式。
 class _WindowChrome extends StatefulWidget {
   const _WindowChrome({required this.child});
   final Widget child;
@@ -207,7 +216,7 @@ class _WindowChromeState extends State<_WindowChrome> {
   }
 
   void _syncTray() {
-    if (!Platform.isWindows) return;
+    if (!Platform.isWindows && !Platform.isLinux) return;
     final app = _app;
     if (app == null) return;
     final closeToTray = app.settings.closeToTray;

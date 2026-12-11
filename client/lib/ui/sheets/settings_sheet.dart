@@ -246,7 +246,7 @@ class _GeneralTab extends StatelessWidget {
             onChanged: (v) => s.update((x) => x.autocompleteAnimations = v),
           ),
         ),
-        if (Platform.isWindows) ...[
+        if (Platform.isWindows || Platform.isLinux) ...[
           const SizedBox(height: 12),
           const SectionLabel('窗口与系统托盘'),
           SheetRow(
@@ -260,7 +260,9 @@ class _GeneralTab extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              '开启后点击右上角关闭按钮会最小化到 Windows 系统托盘并保持后台连接；左键托盘图标恢复窗口，右键可完全退出。',
+              Platform.isLinux
+                  ? '桌面支持系统托盘时，关闭窗口会隐藏至托盘并保持后台连接。通过托盘菜单可恢复窗口或退出。'
+                  : '开启后点击右上角关闭按钮会最小化到 Windows 系统托盘并保持后台连接；左键托盘图标恢复窗口，右键可完全退出。',
               style: TextStyle(fontSize: 11.5, color: context.colors.textTertiary, height: 1.45),
             ),
           ),
@@ -269,9 +271,18 @@ class _GeneralTab extends StatelessWidget {
             runSpacing: 8,
             children: [
               OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.of(context).maybePop();
-                  const MethodChannel('agents/window').invokeMethod<void>('hideToTray').catchError((Object _) {});
+                onPressed: () async {
+                  final toasts = Toasts.of(context);
+                  try {
+                    await const MethodChannel(
+                      'agents/window',
+                    ).invokeMethod<void>('hideToTray');
+                    if (context.mounted) Navigator.of(context).maybePop();
+                  } on PlatformException {
+                    toasts.show('当前桌面无法使用系统托盘');
+                  } on MissingPluginException {
+                    toasts.show('当前桌面无法使用系统托盘');
+                  }
                 },
                 icon: const Icon(Icons.picture_in_picture_alt_outlined, size: 15),
                 label: const Text('立即隐藏到托盘'),
@@ -297,7 +308,7 @@ class _GeneralTab extends StatelessWidget {
   }
 }
 
-/// 通知与悬浮窗：系统通知（安卓 / Windows）、后台保持连接与画中画悬浮窗（安卓）。
+/// 通知与悬浮窗：系统通知（安卓、Windows、Linux），后台保持连接与画中画悬浮窗（安卓）。
 class _NotificationsSection extends StatefulWidget {
   const _NotificationsSection({required this.settings});
   final AppSettings settings;
@@ -344,7 +355,7 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
           context,
           _android
               ? '应用在后台时，成员请求审批、向你提问、都忙完了会发系统通知；审批通知上可以直接「允许一次」或「拒绝」。'
-              : '窗口没有焦点或缩到托盘时，成员请求审批、向你提问、都忙完了会用 Windows 通知提醒你，点通知回到对应圆桌。',
+              : '窗口没有焦点或缩到托盘时，成员请求审批、向你提问、都忙完了会发系统通知，点通知回到对应圆桌。',
         ),
         if (_android && _allowed == false)
           Padding(

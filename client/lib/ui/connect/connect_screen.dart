@@ -914,7 +914,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
                     ? '主机运行在电脑上。用数据线时在电脑上运行 adb reverse tcp:18820 tcp:18820，地址填 127.0.0.1；'
                         '在外面时选「经转发服务器」，填服务器地址、端口和转发密钥，再从列表里选那台电脑。'
                         '配对码在电脑上 AgentsHost 的托盘菜单或「主机设置」里获取。'
-                    : '第一次连接：右键主机电脑任务栏右下角的 AgentsHost 图标，选「获取配对码」，把 6 位数字填在下面。'
+                    : '第一次连接：在主机的托盘菜单或「主机设置」中获取 6 位配对码，填在下面。'
                         '主机在别的电脑上时选「经转发服务器」。连过的主机都记在「历史连接」里，以后点一下直接登录。',
                 style: TextStyle(fontSize: 12.5, height: 1.6, color: c.textSecondary),
               ),
@@ -1798,11 +1798,11 @@ class _ArchitectureStripState extends State<_ArchitectureStrip> with DecorTicker
             link(0),
             node(Icons.cable_rounded, '② 连到电脑', '数据线或 HTTPS'),
             link(1),
-            node(Icons.pin_rounded, '③ 填配对码', '右键托盘图标'),
+            node(Icons.pin_rounded, '③ 填配对码', '在主机设置中查看'),
           ] else ...[
             node(Icons.download_rounded, '① 安装主机', '运行 AgentsHost'),
             link(0),
-            node(Icons.pin_rounded, '② 获取配对码', '右键托盘图标'),
+            node(Icons.pin_rounded, '② 获取配对码', '在主机设置中查看'),
             link(1),
             node(Icons.forum_rounded, '③ 开始协作', '在这里连接'),
           ],
