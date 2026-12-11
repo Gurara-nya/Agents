@@ -141,6 +141,11 @@ class Conductor:
         settings = e.settings(room)["effective"]
         vendor = settings["vendor"]
         model, effort = settings[tier + "Model"], settings[tier + "Effort"]
+        ultra = self.h.settings.get()["ultraMode"]
+        if ultra:
+            from ..agent_settings import ultra_effort
+
+            effort = ultra_effort(vendor, effort)
         token = secrets.token_urlsafe(32)
         cwd = e.trees.root(r)
         peer = self.peer(
@@ -152,6 +157,7 @@ class Conductor:
                 "approvalPolicy": "never",
                 "approvalsReviewer": "user",
                 "reasoningEffort": effort,
+                **({"ultraMode": True} if ultra and vendor == "openai" else {}),
                 "agyMode": "plan",
                 "agyTurbo": False,
             },

@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+from agy_acp.models import ConfigOption
 from aiohttp import ClientSession
 from room_server.http_api import create_default_server
 from room_server.native import Agy, Codex
@@ -152,6 +153,110 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
                 return snap
             await asyncio.sleep(0.02)
         self.fail("turn did not finish")
+
+    async def test_ultra_is_a_host_override_applied_to_new_turns(self):
+        await self.invite()
+        with self.h.s.transaction():
+            self.h.s.save("catalog", "", "openai", {
+                "models": ["test-model"],
+                "details": {"test-model": {"reasoningEfforts": ["low", "max", "ultra"]}},
+            })
+        settings_path = self.room + "/members/reader/settings"
+        _, seat = await self.call("GET", settings_path)
+        status, updated = await self.call("PATCH", settings_path, {"accessMode": "read-only"}, seat["etag"])
+        self.assertEqual(status, 200, updated)
+        _, host = await self.call("GET", "host/settings")
+        self.assertFalse(host["ultraMode"])
+        status, enabled = await self.call("PATCH", "host/settings", {"ultraMode": True}, host["etag"])
+        self.assertEqual(status, 200, enabled)
+        self.assertTrue(enabled["ultraMode"])
+        _, seat = await self.call("GET", settings_path)
+        self.assertEqual(seat["requested"]["accessMode"], "read-only")
+        self.assertEqual(seat["effective"]["accessMode"], "danger-full-access")
+        self.assertEqual(seat["effective"]["approvalPolicy"], "never")
+        self.assertEqual(seat["effective"]["reasoningEffort"], "max")
+
+        await self.call("POST", self.room + "/messages", {
+            "clientMessageId": "ultra-turn", "mode": "direct", "recipients": ["reader"], "body": "检查设置",
+        })
+        await self.done()
+        native = self.h.f.peers[self.rid, "reader"][0]
+        self.assertEqual(native.settings["reasoningEffort"], "max")
+        self.assertTrue(native.writable)
+
+        self.h.f.turn_policy[self.rid, "reader"] = "read-only"
+        self.assertEqual(self.h.f.settings.view(self.rid, "reader")["effective"]["accessMode"], "read-only")
+        self.h.f.turn_policy.clear()
+        status, disabled = await self.call("PATCH", "host/settings", {"ultraMode": False}, enabled["etag"])
+        self.assertEqual(status, 200, disabled)
+        self.assertFalse(disabled["ultraMode"])
+        _, seat = await self.call("GET", settings_path)
+        self.assertEqual(seat["effective"]["accessMode"], "read-only")
+        self.assertIsNone(seat["effective"]["reasoningEffort"])
+
+    async def test_codex_ultra_uses_max_or_the_highest_available_lower_level(self):
+        for offered, expected in (
+            (["high", "max", "ultra"], "max"),
+            (["xhigh", "high", "ultra"], "xhigh"),
+        ):
+            with self.subTest(offered=offered):
+                peer = Codex(self.root)
+                peer.settings = {
+                    "ultraMode": True, "reasoningEffort": "max",
+                    "accessMode": "danger-full-access", "approvalPolicy": "never",
+                }
+                peer.request = AsyncMock(side_effect=[
+                    {"data": [{
+                        "model": "gpt-test", "supportedReasoningEfforts": [
+                            {"reasoningEffort": option} for option in offered
+                        ],
+                    }]},
+                    {
+                        "thread": {"id": "codex-thread"}, "model": "gpt-test", "reasoningEffort": expected,
+                        "sandbox": {"type": "dangerFullAccess"}, "approvalPolicy": "never",
+                        "approvalsReviewer": "user",
+                    },
+                ])
+                await peer.setup(None, "gpt-test", True)
+                start = peer.request.await_args_list[1].args
+                self.assertEqual(start[1]["config"]["model_reasoning_effort"], expected)
+                self.assertEqual(peer.applied["reasoningEffort"], expected)
+
+    async def test_agy_ultra_uses_the_highest_option_after_model_selection(self):
+        with patch("room_server.native.executable", return_value=sys.executable):
+            peer = Agy(self.root)
+        peer.settings = {"reasoningEffort": "highest", "accessMode": "danger-full-access", "agyMode": "default"}
+
+        def options(effort):
+            return ConfigOption.from_list([
+                {"id": "model", "currentValue": "selected", "options": [{"value": "selected"}]},
+                {"id": "mode", "currentValue": "default", "options": [{"value": "default"}]},
+                {"id": "thought_level", "currentValue": effort, "options": [
+                    {"value": "xhigh"}, {"value": "low"}, {"value": "high"},
+                ]},
+            ])
+
+        peer.client.new_session = AsyncMock(return_value=SimpleNamespace(session_id="agy-session", raw={}))
+        peer.client.select_model = AsyncMock(return_value=options("low"))
+        peer.client.set_config_option = AsyncMock(return_value=options("xhigh"))
+        await peer.setup(None, "selected", True)
+        peer.client.select_model.assert_awaited_once_with(
+            "agy-session", "selected", thought_level=None, mode="default"
+        )
+        peer.client.set_config_option.assert_awaited_once_with("agy-session", "thought_level", "xhigh")
+        self.assertEqual(peer.applied["reasoningEffort"], "xhigh")
+
+    async def test_projects_report_activity_for_rooms_that_are_not_open(self):
+        await self.invite()
+        await self.call("POST", self.room + "/messages", {
+            "clientMessageId": "pending-turn", "mode": "direct", "recipients": ["reader"], "body": "WAIT_FOR_TEST",
+        })
+        _, projects = await self.call("GET", "projects")
+        self.assertTrue(next(p for p in projects["projects"] if p["id"] == self.pp[0])["rooms"][0]["active"])
+        self.gate.set()
+        await self.done()
+        _, projects = await self.call("GET", "projects")
+        self.assertFalse(next(p for p in projects["projects"] if p["id"] == self.pp[0])["rooms"][0]["active"])
 
     async def test_agent_settings_and_public_message_parts(self):
         await self.invite()

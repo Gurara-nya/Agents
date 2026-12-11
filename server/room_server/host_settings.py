@@ -37,6 +37,7 @@ class HostSettings:
     def get(self):
         item = self.s.obj("hostSettings", "", "current")
         return {
+            "ultraMode": False,
             **item,
             "orchestrator": {**DEFAULTS, **item.get("orchestrator", {})},
             "etag": f'"host-{item["revision"]}"',
@@ -51,11 +52,13 @@ class HostSettings:
             "retentionTurns": (0, 100000),
             "maxParallel": (1, 32),
         }
-        if not body or body.keys() - (limits.keys() | {"defaultMembers", "scribeModel", "orchestrator"}):
+        if not body or body.keys() - (limits.keys() | {"defaultMembers", "scribeModel", "orchestrator", "ultraMode"}):
             raise ApiError(400, "invalid_host_settings", "配置字段无效")
         for k, (lo, hi) in limits.items():
             if k in body and (type(body[k]) is not int or not lo <= body[k] <= hi):
                 raise ApiError(400, "invalid_host_settings", "配置超出范围", field=k)
+        if "ultraMode" in body and type(body["ultraMode"]) is not bool:
+            raise ApiError(400, "invalid_host_settings", "Ultra 开关须为布尔值", field="ultraMode")
         if "defaultMembers" in body:
             ids = body["defaultMembers"]
             if not isinstance(ids, list) or len(ids) > 32 or len(set(ids)) != len(ids):

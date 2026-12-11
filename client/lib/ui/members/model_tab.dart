@@ -12,6 +12,7 @@ import '../widgets/segmented_pill.dart';
 enum ModelEditScope { seat, profile }
 
 String reasoningEffortLabel(String? effort) => switch (effort) {
+      'highest' => '最高可用',
       null || '' => '跟随默认',
       'none' || 'off' => '关闭',
       'minimal' => '极简',

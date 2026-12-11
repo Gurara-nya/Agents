@@ -201,7 +201,9 @@ class RemoteBackend implements RoomBackend {
     if (uri == null || uri.host.isEmpty) throw const BackendException('服务地址格式不正确');
     if (!['http','https'].contains(uri.scheme) || uri.userInfo.isNotEmpty ||
         (uri.scheme == 'http' && !['127.0.0.1','localhost','::1'].contains(uri.host))) {
-      throw BackendException(isPhone
+      throw BackendException(isIOS
+          ? 'iPhone 请使用 HTTPS 地址，或选择经转发服务器连接'
+          : isPhone
           ? '手机上请填 https:// 开头的地址；用数据线连接电脑时保持 http://127.0.0.1:18820'
           : '请使用本机回环地址或 HTTPS 主机');
     }

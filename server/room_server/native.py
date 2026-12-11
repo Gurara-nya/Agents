@@ -18,7 +18,7 @@ from agy_acp.processes import kill_owned_process, spawn_external
 
 from agy_acp import AgyAcpClient
 
-from .agent_settings import model_details
+from .agent_settings import codex_max_effort, highest_effort, model_details
 from .agy_events import PERMISSIONS, applied_update, content_text, session_progress
 from .native_progress import (
     acp_plan_or_usage,
@@ -104,6 +104,19 @@ def executable(vendor):
     return path
 
 
+async def codex_model_rows(peer):
+    cursor = None
+    seen = set()
+    while True:
+        page = await peer.request("model/list", {"limit": 100, "cursor": cursor})
+        for row in page["data"]:
+            yield row
+        cursor = page.get("nextCursor")
+        if not cursor or cursor in seen:
+            break
+        seen.add(cursor)
+
+
 class Codex:
     def __init__(self, cwd, url=None, token=None):
         self.cwd, self.url, self.token = cwd, url, token
@@ -116,6 +129,7 @@ class Codex:
         self.sid = self.turn_id = None
         self.approve = None
         self.model = None
+        self.ultra_effort = None
         self.job = None
         self.stderr_lines = deque(maxlen=200)
         self.stderr_task = None
@@ -313,6 +327,13 @@ class Codex:
     async def setup(self, sid, model, writable):
         settings = getattr(self, "settings", {})
         effort = settings.get("reasoningEffort")
+        self.ultra_effort = None
+        if settings.get("ultraMode") and effort == "max":
+            async for entry in codex_model_rows(self):
+                if entry["model"] == model:
+                    effort = codex_max_effort(entry.get("supportedReasoningEfforts", []))
+                    break
+            self.ultra_effort = effort
         params = {
             "model": model,
             "cwd": str(self.cwd),
@@ -379,6 +400,8 @@ class Codex:
         if self.model:
             params["model"]=self.model
         params.update(getattr(self, "turn_overrides", {}))
+        if self.ultra_effort is not None:
+            params["effort"] = self.ultra_effort
         try:
             if getattr(self, "review_context", None):
                 try:
@@ -643,7 +666,14 @@ class Agy:
         settings = getattr(self, "settings", {})
         mode = settings.get("agyMode", "default" if writable else "plan")
         effort = settings.get("reasoningEffort")
-        opts = await self.client.select_model(self.sid, model, thought_level=effort, mode=mode)
+        opts = await self.client.select_model(
+            self.sid, model, thought_level=None if effort == "highest" else effort, mode=mode
+        )
+        if effort == "highest":
+            level = next((o for o in opts if o.id == "thought_level"), None)
+            effort = highest_effort(level)
+            if effort is not None and level.current_value != effort:
+                opts = await self.client.set_config_option(self.sid, level.id, effort)
         if not any((o.id == "model" or o.category == "model") and o.current_value == model for o in opts):
             raise NativeFailure("Antigravity 未确认最终模型")
         if not any(o.id == "mode" and o.current_value == mode for o in opts):

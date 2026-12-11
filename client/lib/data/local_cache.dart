@@ -57,6 +57,9 @@ class LocalCache {
         final data = Directory.systemTemp.parent;
         return data.path.contains('/data/') ? Directory('${data.path}/files/agents/cache') : null;
       }
+      if (Platform.isIOS) {
+        return Directory('${Directory.systemTemp.parent.path}/Library/Caches/Agents');
+      }
       final home = env['HOME'];
       if (Platform.isMacOS) return home == null || home.isEmpty ? null : Directory('$home/Library/Caches/Agents');
       final xdg = env['XDG_CACHE_HOME'];

@@ -910,7 +910,10 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
               Text('连接到主机', style: context.textStyles.headlineSmall),
               const SizedBox(height: 6),
               Text(
-                isPhone
+                isIOS
+                    ? '主机运行在电脑上。iPhone 可选择「经转发服务器」，或直连已配置 HTTPS 的主机。'
+                        '请在电脑上的 AgentsHost 托盘菜单或「主机设置」获取配对码。'
+                    : isPhone
                     ? '主机运行在电脑上。用数据线时在电脑上运行 adb reverse tcp:18820 tcp:18820，地址填 127.0.0.1；'
                         '在外面时选「经转发服务器」，填服务器地址、端口和转发密钥，再从列表里选那台电脑。'
                         '配对码在电脑上 AgentsHost 的托盘菜单或「主机设置」里获取。'

@@ -15,6 +15,7 @@ import '../context/context_panel.dart';
 import '../sheets/attention_sheet.dart';
 import '../sheets/file_finder_sheet.dart';
 import '../sheets/project_sheet.dart';
+import '../sheets/project_switcher.dart';
 import '../sheets/search_sheet.dart';
 import '../sheets/settings_sheet.dart';
 import '../sheets/shortcuts_sheet.dart';
@@ -300,6 +301,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
         unawaited(showAttentionSheet(context));
       },
       const SingleActivator(LogicalKeyboardKey.keyP, control: true): () => unawaited(showFileFinder(context)),
+      const SingleActivator(LogicalKeyboardKey.keyP, control: true, shift: true): () => unawaited(showProjectSwitcher(context)),
       const SingleActivator(LogicalKeyboardKey.slash, control: true): () => unawaited(showShortcutsSheet(context)),
       const SingleActivator(LogicalKeyboardKey.comma, control: true): () => unawaited(showSettingsSheet(context)),
       // 与 VS Code 相同：Ctrl+B 左侧栏，Ctrl+Alt+B 右侧协作面板。

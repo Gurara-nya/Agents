@@ -225,6 +225,7 @@ class FileApi:
                     "members.callsToggle",
                     "rooms.stopAll",
                     "rooms.tokenUsage",
+                    "host.ultraMode",
                     "runtimes.acpProfiles",
                     "runtimes.deepseek",
                     "host.automations",

@@ -323,6 +323,7 @@ class Room {
     required this.name,
     required this.memberIds,
     this.sessions = const {},
+    this.active,
     this.unread = 0,
     this.lastPreview,
     this.lastAt,
@@ -335,11 +336,13 @@ class Room {
 
   /// 成员在这个专题圆桌里的原生会话：memberId → thread_id / sessionId。
   final Map<String, String> sessions;
+  final bool? active;
   final int unread;
   final String? lastPreview;
   final DateTime? lastAt;
 
   Room copyWith({
+    bool? active,
     int? unread,
     String? lastPreview,
     DateTime? lastAt,
@@ -352,6 +355,7 @@ class Room {
         name: name,
         memberIds: memberIds ?? this.memberIds,
         sessions: sessions ?? this.sessions,
+        active: active ?? this.active,
         unread: unread ?? this.unread,
         lastPreview: lastPreview ?? this.lastPreview,
         lastAt: lastAt ?? this.lastAt,
@@ -363,6 +367,7 @@ class Room {
         name: j['name'] as String,
         memberIds: _strings(j['memberIds']),
         sessions: (j['sessions'] as Map?)?.map((k, v) => MapEntry(k.toString(), v.toString())) ?? const {},
+        active: j['active'] as bool?,
         unread: (j['unread'] as num?)?.toInt() ?? 0,
         lastPreview: j['lastPreview'] as String?,
         lastAt: j['lastAt'] == null ? null : _time(j['lastAt']),
@@ -1883,6 +1888,7 @@ class HostCapabilities {
   bool get roomsWarm => has('rooms.warm');
   bool get hostHealth => has('host.health');
   bool get hostSettings => has('host.settings');
+  bool get hostUltraMode => has('host.ultraMode');
   bool get hostStorage => has('host.storage');
 
   /// 远程浏览主机上的文件夹（手机等远程设备选择项目 / 工作目录）。

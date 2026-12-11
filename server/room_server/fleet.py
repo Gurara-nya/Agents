@@ -19,7 +19,7 @@ from .file_store import ApiError
 from .google_desktop import GoogleDesktop, folder_path
 from .ledger import digest
 from .models import utc_now_iso
-from .native import RpcRejected, adapter, executable
+from .native import RpcRejected, adapter, codex_model_rows, executable
 from .native_projects import NativeProjects, attach_codex, verify_codex
 
 
@@ -711,28 +711,20 @@ class Fleet:
                 metadata = []
                 if vendor == "openai":
                     details = {}
-                    cursor = None
-                    seen = set()
-                    while True:
-                        page = await peer.request("model/list", {"limit": 100, "cursor": cursor})
-                        for row in page["data"]:
-                            metadata.append(
-                                {
-                                    "id": row["model"],
-                                    "name": row.get("displayName") or row.get("name") or row["model"],
-                                    "description": row.get("description"),
-                                }
-                            )
-                            details[row["model"]] = {
-                                "reasoningEfforts": [
-                                    v["reasoningEffort"] for v in row.get("supportedReasoningEfforts", [])
-                                ],
-                                "defaultReasoningEffort": row.get("defaultReasoningEffort"),
+                    async for row in codex_model_rows(peer):
+                        metadata.append(
+                            {
+                                "id": row["model"],
+                                "name": row.get("displayName") or row.get("name") or row["model"],
+                                "description": row.get("description"),
                             }
-                        cursor = page.get("nextCursor")
-                        if not cursor or cursor in seen:
-                            break
-                        seen.add(cursor)
+                        )
+                        details[row["model"]] = {
+                            "reasoningEfforts": [
+                                v["reasoningEffort"] for v in row.get("supportedReasoningEfforts", [])
+                            ],
+                            "defaultReasoningEffort": row.get("defaultReasoningEffort"),
+                        }
                     state["details"] = details
                 else:
                     setup = await self.google_catalog_session(peer.client, state)

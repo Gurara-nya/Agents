@@ -5,6 +5,7 @@ import 'package:agents_client/state/app_controller.dart';
 import 'package:agents_client/state/notification_center.dart';
 import 'package:agents_client/ui/sheets/host_folder_picker.dart';
 import 'package:agents_client/ui/shell/pip_view.dart';
+import 'package:agents_client/ui/widgets/ultra_switch.dart';
 import 'package:agents_client/ui/shell/workspace_shell.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -254,6 +255,46 @@ void main() {
     await pumpFor(tester, 600);
     expect(done, isTrue);
     expect(picked, r'D:\work\file-sync');
+    await close(tester, app);
+  });
+
+  testWidgets('项目可按名字搜索，其他项目开始工作时会显示活动状态', (tester) async {
+    final app = await openDemo(tester);
+    final other = app.projects.firstWhere((p) => p.id != app.projectId && p.rooms.isNotEmpty);
+    app.registerProject(other.copyWith(rooms: [
+      other.rooms.first.copyWith(active: true),
+      ...other.rooms.skip(1),
+    ]));
+    await pumpFor(tester, 350);
+    if (find.byTooltip('稍后处理').evaluate().isNotEmpty) {
+      await tester.tap(find.byTooltip('稍后处理'));
+      await pumpFor(tester, 350);
+    }
+    await tester.tap(find.byTooltip('切换项目'));
+    await pumpFor(tester, 450);
+    final query = find.byKey(const ValueKey('project-switch-search'));
+    await tester.enterText(query, '__unmatched__');
+    await pumpFor(tester, 150);
+    expect(find.text('没有匹配的项目'), findsOneWidget);
+    await tester.enterText(query, other.name);
+    await pumpFor(tester, 150);
+    final row = find.widgetWithText(ListTile, other.name);
+    expect(find.descendant(of: row, matching: find.text('1 桌进行中')), findsOneWidget);
+    await tester.tap(row);
+    await pumpFor(tester, 450);
+    expect(app.projectId, other.id);
+    expect(app.roomId, other.rooms.first.id);
+    await close(tester, app);
+  });
+
+  testWidgets('Ultra 开关将变化提交到主机', (tester) async {
+    final app = await openDemo(tester);
+    final toggle = find.descendant(of: find.byType(UltraSwitch), matching: find.byType(Switch));
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await pumpFor(tester, 600);
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(app.hostSettingsDoc.value!.ultraMode, isTrue);
     await close(tester, app);
   });
 

@@ -12,7 +12,7 @@ from agy_acp import AcpError, AcpRpcError
 from agy_acp.processes import external_environment
 
 from . import native
-from .agent_settings import ACCESS, model_option
+from .agent_settings import ACCESS, highest_effort, model_option
 from .file_store import ApiError
 from .native import Agy, NativeFailure, OwnedJob, progress
 
@@ -223,7 +223,9 @@ class DeepSeekHarness(Agy):
                 self.sid, primary.id, choices[0]
             )
         level = effort_option(options)
-        if effort == "default":
+        if effort == "highest":
+            effort = highest_effort(level)
+        elif effort == "default":
             effort = None
         if effort is not None:
             if not level or effort not in [v.value for v in level.options]:

@@ -13,5 +13,7 @@ bool get touchFirst =>
     defaultTargetPlatform == TargetPlatform.iOS ||
     defaultTargetPlatform == TargetPlatform.fuchsia;
 
-/// 原生通道 `agents/window` 上实现了设备令牌、选文件、保存文件和打开链接的平台。
-bool get hasNativeBridge => !kIsWeb && (Platform.isWindows || Platform.isAndroid);
+bool get isIOS => defaultTargetPlatform == TargetPlatform.iOS;
+
+/// 实现了设备令牌和文件选择的原生通道 `agents/window`。
+bool get hasNativeBridge => !kIsWeb && (Platform.isWindows || Platform.isAndroid || Platform.isIOS);

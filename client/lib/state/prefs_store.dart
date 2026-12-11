@@ -32,6 +32,9 @@ class PrefsStore {
         if (!data.path.contains('/data/')) return null;
         return File('${data.path}/files/agents/prefs.json');
       }
+      if (Platform.isIOS) {
+        return File('${Directory.systemTemp.parent.path}/Library/Application Support/Agents/prefs.json');
+      }
       if (Platform.isMacOS) {
         final home = Platform.environment['HOME'];
         if (home == null || home.isEmpty) return null;

@@ -20,6 +20,7 @@ import '../sheets/attention_sheet.dart';
 import '../sheets/member_sheet.dart';
 import '../sheets/memory_sheet.dart';
 import '../sheets/search_sheet.dart';
+import '../sheets/project_switcher.dart';
 import '../sheets/settings_sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/orbit_loading.dart';
@@ -36,6 +37,7 @@ import 'flow_view.dart';
 import 'round_block.dart';
 import 'relay_bar.dart';
 import '../widgets/toast.dart';
+import '../widgets/ultra_switch.dart';
 import '../widgets/fit_text.dart';
 
 /// 中栏（Liquid Glass 布局）：消息列表铺满，标题栏与输入区浮在列表之上，
@@ -999,6 +1001,12 @@ class _ViewMenu extends StatelessWidget {
       builder: (context, _) => MenuAnchor(
         alignmentOffset: const Offset(-140, 6),
         menuChildren: [
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.folder_outlined, size: 16),
+            onPressed: () => showProjectSwitcher(context),
+            child: const Text('切换项目…'),
+          ),
+          if (app.capabilities.hostUltraMode) const UltraSwitch(menu: true),
           if (searchInMenu)
             MenuItemButton(
               leadingIcon: const Icon(Icons.search_rounded, size: 16),

@@ -70,6 +70,8 @@ sealed class BackendEvent {
         return MemberChanged(Member.fromJson(data), data['roomId'] as String?);
       case 'room.updated':
         return RoomChanged(Room.fromJson(data));
+      case 'room.activity.updated':
+        return RoomActivityChanged(data['roomId'] as String, data['active'] == true);
       case 'task.updated':
         return TaskChanged(TaskInfo.fromJson(data));
       case 'board.updated':
@@ -365,6 +367,14 @@ final class RoomChanged extends BackendEvent {
   final Room room;
   @override
   String get roomId => room.id;
+}
+
+final class RoomActivityChanged extends BackendEvent {
+  const RoomActivityChanged(this.roomId, this.active);
+
+  @override
+  final String roomId;
+  final bool active;
 }
 
 final class TaskChanged extends BackendEvent {

@@ -1,6 +1,5 @@
 import 'dart:io' show Platform;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/decor_ticker.dart';
@@ -9,18 +8,19 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../members/agent_page.dart';
-import '../sheets/file_finder_sheet.dart';
 import '../sheets/attention_sheet.dart';
 import '../sheets/host_management.dart';
 import '../sheets/member_admin.dart';
 import '../sheets/member_sheet.dart';
 import '../sheets/project_sheet.dart';
+import '../sheets/project_switcher.dart';
 import '../sheets/settings_sheet.dart';
 import '../sheets/sheet.dart';
 import '../widgets/fit_text.dart';
 import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/orbit_loading.dart';
+import '../widgets/ultra_switch.dart';
 
 /// 左栏（macOS 源列表风格）：项目切换 · 圆桌 · 成员 · 底部状态条。
 ///
@@ -46,7 +46,12 @@ class Sidebar extends StatelessWidget {
         SizedBox(height: topInset),
         Padding(
           padding: EdgeInsets.fromLTRB(8, framed ? 8 : 4, 8, 6),
-          child: const _ProjectButton(),
+          child: const Row(
+            children: [
+              Expanded(child: _ProjectButton()),
+              UltraSwitch(),
+            ],
+          ),
         ),
         Expanded(
           child: ListView(
@@ -117,53 +122,9 @@ class _ProjectButton extends StatelessWidget {
     final app = AppScope.of(context);
     final c = context.colors;
     final project = app.project;
-    return MenuAnchor(
-      alignmentOffset: const Offset(0, 6),
-      menuChildren: [
-        for (final p in app.projects)
-          MenuItemButton(
-            onPressed: () => app.selectProject(p.id),
-            leadingIcon: Icon(p.id == app.projectId ? Icons.check_rounded : Icons.folder_outlined, size: 16),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(p.name, style: const TextStyle(fontWeight: FontWeight.w500)),
-                  Text(p.path, style: monoStyle(context, size: 10.5, color: c.textTertiary)),
-                ],
-              ),
-            ),
-          ),
-        if (app.projects.isNotEmpty) const Divider(height: 9),
-        if (project != null)
-          MenuItemButton(
-            leadingIcon: const Icon(Icons.folder_copy_outlined, size: 16),
-            shortcut: const SingleActivator(LogicalKeyboardKey.keyP, control: true),
-            onPressed: () => showFileFinder(context, projectId: project.id),
-            child: const Text('浏览项目文件…'),
-          ),
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.folder_open_rounded, size: 16),
-          onPressed: () => showProjectSheet(context, initialTab: ProjectSheetTab.open),
-          child: const Text('打开项目…'),
-        ),
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.create_new_folder_outlined, size: 16),
-          onPressed: () => showProjectSheet(context, initialTab: ProjectSheetTab.create),
-          child: const Text('新建项目…'),
-        ),
-        if (app.remote != null) ...[
-          const Divider(height: 9),
-          MenuItemButton(
-            leadingIcon: const Icon(Icons.dns_outlined, size: 16),
-            onPressed: () => showHostManagement(context, app),
-            child: const Text('主机管理…'),
-          ),
-        ],
-      ],
-      builder: (context, controller, _) => Pressable(
-        onTap: () => controller.isOpen ? controller.close() : controller.open(),
+    return Pressable(
+        onTap: () => showProjectSwitcher(context),
+        tooltip: '切换项目',
         pressScale: 0.98,
         builder: (context, hi, _) => AnimatedContainer(
           duration: Motion.fast,
@@ -206,16 +167,28 @@ class _ProjectButton extends StatelessWidget {
                   ],
                 ),
               ),
-              ValueListenableBuilder<int>(
-                valueListenable: app.roomsTick,
-                builder: (context, _, _) => CountBadge(app.unreadElsewhere(), small: true, color: c.accent),
+              ListenableBuilder(
+                listenable: Listenable.merge([app.roomsTick, app.presenceTick, app.offline]),
+                builder: (context, _) {
+                  final active = app.projects.where((p) => app.activeRoomCount(p) > 0).length;
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (active > 0)
+                        Tooltip(
+                          message: '$active 个项目进行中',
+                          child: Icon(Icons.circle, size: 7, color: c.success),
+                        ),
+                      CountBadge(app.unreadElsewhere(), small: true, color: c.accent),
+                    ],
+                  );
+                },
               ),
               const SizedBox(width: 4),
               Icon(Icons.unfold_more_rounded, size: 16, color: c.textTertiary),
             ],
           ),
         ),
-      ),
     );
   }
 }

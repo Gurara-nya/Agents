@@ -49,12 +49,14 @@ class UpdateController extends ChangeNotifier {
   bool _disposed = false;
   bool openingInstaller = false;
 
-  String get _platform => platform ?? (Platform.isAndroid ? 'android' : Platform.isWindows ? 'windows' : 'linux');
+  String get _platform =>
+      platform ?? (Platform.isIOS ? 'ios' : Platform.isAndroid ? 'android' : Platform.isWindows ? 'windows' : 'linux');
 
   /// 这台设备的客户端安装包。
   UpdateFile? get package => switch (_platform) {
         'android' => latest?.file('android', 'apk'),
         'windows' => latest?.file('windows', 'zip'),
+        'ios' => null,
         _ => latest?.file('linux', 'deb') ?? latest?.file('linux', 'tar'),
       };
 

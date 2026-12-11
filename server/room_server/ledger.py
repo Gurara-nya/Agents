@@ -24,6 +24,7 @@ class Ledger:
     def __init__(self, db: RoomDatabase):
         self.db = db
         self.sql = db._conn
+        self.has_orchestrator = False
         from .base_tables import BINDINGS
         self.sql.execute(BINDINGS)
         self.sql.executescript("""
@@ -35,6 +36,8 @@ class Ledger:
         CREATE TABLE IF NOT EXISTS host_work(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL,
             member TEXT NOT NULL, source TEXT NOT NULL, reply TEXT NOT NULL, task TEXT, state TEXT NOT NULL,
             native_turn TEXT, UNIQUE(source,member));
+        CREATE INDEX IF NOT EXISTS host_work_active_room ON host_work(room)
+            WHERE state IN ('queued','preparing','working');
         CREATE TABLE IF NOT EXISTS host_objects(kind TEXT NOT NULL, room TEXT NOT NULL, id TEXT NOT NULL,
             payload TEXT NOT NULL, PRIMARY KEY(kind,room,id));
         CREATE TABLE IF NOT EXISTS host_read(device TEXT NOT NULL, room TEXT NOT NULL, seq INTEGER NOT NULL,
@@ -224,6 +227,21 @@ class Ledger:
             (room,member,profile["vendor"],native,value,source),
         )
 
+    def _activity_sql(self, room_expression):
+        work = f"EXISTS (SELECT 1 FROM host_work WHERE room={room_expression} AND state IN ('queued','preparing','working'))"
+        if not self.has_orchestrator:
+            return work
+        runs = f"EXISTS (SELECT 1 FROM orchestrator_runs WHERE room={room_expression} AND state IN ('compiling','running'))"
+        return f"({work} OR {runs})"
+
+    def room_active(self, room):
+        return bool(self.sql.execute("SELECT " + self._activity_sql(":room"), {"room": room}).fetchone()[0])
+
+    def room_activity_changed(self, room, before):
+        active = self.room_active(room)
+        if active != before:
+            self.event("room.activity.updated", room, {"roomId": room, "active": active})
+
     def room(self, room, device=""):
         row = self.db.get_room(room)
         if not row:
@@ -243,10 +261,11 @@ class Ledger:
             if data is not None and member in data["memberIds"]:
                 data["sessions"][member] = native
         # One indexed latest-message lookup per room inside a single SQLite statement.
-        query = """
+        query = f"""
             SELECT r.id, m.id, substr(json_extract(m.payload,'$.body'),1,120),
                    json_extract(m.payload,'$.createdAt'),
-                   (SELECT count(*) FROM host_messages u WHERE u.room=r.id AND u.seq>coalesce(h.seq,0))
+                   (SELECT count(*) FROM host_messages u WHERE u.room=r.id AND u.seq>coalesce(h.seq,0)),
+                   {self._activity_sql("r.id")}
               FROM rooms r
               LEFT JOIN host_read h ON h.room=r.id AND h.device=?
               LEFT JOIN host_messages m ON m.seq=(
@@ -255,11 +274,12 @@ class Ledger:
         """
         if only_room is not None:
             query += " WHERE r.id=?"
-        for rid, mid, preview, at, unread in self.sql.execute(query, (device, *args)):
+        for rid, mid, preview, at, unread, active in self.sql.execute(query, (device, *args)):
             data = rooms.get(rid)
             if data is None:
                 continue
             data["unread"] = unread
+            data["active"] = bool(active)
             if mid is not None:
                 draft = self.streams.drafts.get((rid, mid))
                 if draft:

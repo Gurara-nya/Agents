@@ -41,6 +41,28 @@ def preset_values(vendor, preset, *, supports_turbo=True):
     return values
 
 
+def ultra_effort(vendor, fallback):
+    return {"openai": "max", "google": "highest", "deepseek": "highest"}.get(vendor, fallback)
+
+
+EFFORT_LEVELS = ("off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+
+
+def codex_max_effort(options):
+    available = {option["reasoningEffort"] for option in options}
+    return next((level for level in reversed(EFFORT_LEVELS[:-1]) if level in available), "max")
+
+
+def highest_effort(option):
+    if not option or not option.options:
+        return None
+    # ACP choices are model-dependent. Prefer the provider's stronger named
+    # levels when present, and its last listed option for otherwise unknown scales.
+    rank = {name: index for index, name in enumerate(EFFORT_LEVELS)}
+    values = [str(value.value) for value in option.options]
+    return max(reversed(values), key=lambda value: rank.get(value.casefold(), -1))
+
+
 def permission_presets(options):
     vendor = options["vendor"]
     result = []
@@ -160,15 +182,24 @@ class AgentSettings:
             **({"agyTurbo": False} if vendor == "google" else {}),
             **stored.get("overrides", {}),
         }
-        if stored.get("permissionPreset") == "fullAccess" and vendor in ("openai", "google") and member != "scribe":
+        ultra = self.s.obj("hostSettings", "", "current", {}).get("ultraMode") is True
+        seat_full = stored.get("permissionPreset") == "fullAccess" and vendor in ("openai", "google")
+        if (seat_full or ultra) and member != "scribe" and vendor != "manual":
             # 档位按当前含义生效：早先保存的「完全访问」仍会逐项询问，这里统一改为不再询问。
             catalog = self.s.obj("catalog", "", "google", {})
             supports = catalog.get("supportsTurbo", True) is not False and (
                 catalog.get("details", {}).get(model, {}).get("supportsTurbo", True) is not False
             )
-            requested.update(preset_values(vendor, "fullAccess", supports_turbo=supports))
+            full_access = preset_values(vendor, "fullAccess", supports_turbo=supports)
+        else:
+            full_access = {}
+        if seat_full:
+            requested.update(full_access)
         requested["model"] = model
-        access = requested["accessMode"]
+        launch = {**requested, **full_access} if ultra else requested
+        if ultra:
+            launch["reasoningEffort"] = ultra_effort(vendor, requested["reasoningEffort"])
+        access = launch["accessMode"]
         if member == "scribe" or vendor == "manual":
             access = "read-only"
         elif access == "inherit":
@@ -182,20 +213,22 @@ class AgentSettings:
         ):
             access = "read-only"
         can_write = access != "read-only"
-        effective = {"model": model, "reasoningEffort": requested["reasoningEffort"], "accessMode": access}
+        effective = {"model": model, "reasoningEffort": launch["reasoningEffort"], "accessMode": access}
+        if vendor == "openai" and ultra:
+            effective["ultraMode"] = True
         if vendor == "openai":
             effective.update(
-                approvalPolicy=(requested["approvalPolicy"] or "untrusted") if can_write else "never",
-                approvalsReviewer=(requested["approvalsReviewer"] or "user") if can_write else "user",
+                approvalPolicy=(launch["approvalPolicy"] or "untrusted") if can_write else "never",
+                approvalsReviewer=(launch["approvalsReviewer"] or "user") if can_write else "user",
             )
         elif vendor == "deepseek":
-            effective["dshApprovalPolicy"] = (requested.get("dshApprovalPolicy") or "ask") if access == "workspace-write" else "never"
+            effective["dshApprovalPolicy"] = (launch.get("dshApprovalPolicy") or "ask") if access == "workspace-write" else "never"
         else:
-            mode = (requested["agyMode"] or "default") if can_write else "plan"
+            mode = (launch["agyMode"] or "default") if can_write else "plan"
             effective.update(
                 agyMode=mode,
                 agentName=requested["agentName"],
-                agyTurbo=can_write and requested.get("agyTurbo") is True,
+                agyTurbo=can_write and launch.get("agyTurbo") is True,
             )
         rev = stored.get("revision", 1)
         peer = self.f.peers.get((room, member))

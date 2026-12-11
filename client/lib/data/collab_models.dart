@@ -980,6 +980,7 @@ class HostSettingsDoc {
     this.retentionDays = 0,
     this.retentionTurns = 0,
     this.orchestrator,
+    this.ultraMode = false,
     this.revision = 1,
     this.etag = '',
   });
@@ -993,6 +994,7 @@ class HostSettingsDoc {
   final int retentionDays;
   final int retentionTurns;
   final OrchestratorConfig? orchestrator;
+  final bool ultraMode;
   final int revision;
   final String etag;
 
@@ -1005,6 +1007,7 @@ class HostSettingsDoc {
         scribeBatchSeconds: (j['scribeBatchSeconds'] as num?)?.toInt() ?? 12,
         retentionDays: (j['retentionDays'] as num?)?.toInt() ?? 0,
         retentionTurns: (j['retentionTurns'] as num?)?.toInt() ?? 0,
+        ultraMode: j['ultraMode'] == true,
         orchestrator: j['orchestrator'] is Map
             ? OrchestratorConfig.fromJson((j['orchestrator'] as Map).cast<String, Object?>())
             : null,

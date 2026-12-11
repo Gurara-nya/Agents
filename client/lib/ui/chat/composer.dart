@@ -662,7 +662,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         return;
       }
     } else {
-      Toasts.of(context).show('当前平台还不能选择本地文件，请用 Windows 或 Android 客户端');
+      Toasts.of(context).show('当前平台无法选择本地文件');
       return;
     }
     for (final p in paths) {

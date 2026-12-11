@@ -320,6 +320,7 @@ def types(s):
         retentionDays=I,
         retentionTurns=I,
         maxParallel=I,
+        ultraMode={**B, "default": False},
         revision=I,
         etag=S,
     )

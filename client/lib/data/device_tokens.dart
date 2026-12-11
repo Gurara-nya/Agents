@@ -10,7 +10,7 @@ import '../core/platform.dart';
 /// 设备令牌按主机地址保存，历史连接靠它「直接登录」。
 ///
 /// * Windows：系统凭据管理器（原生通道 `agents/window`）。
-/// * Android：Android Keystore 加密保存，不随系统备份迁移（同一通道）。
+/// * Android 和 iOS：使用系统 Keystore 或 Keychain，仅限本机（同一通道）。
 /// * Linux / macOS：用户配置目录下的 `device-tokens.json`，权限 600（只有本人可读写）。
 abstract final class DeviceTokens {
   static const _channel = MethodChannel('agents/window');

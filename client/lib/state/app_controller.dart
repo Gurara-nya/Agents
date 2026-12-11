@@ -180,6 +180,9 @@ class AppController extends ChangeNotifier {
 
   /// 这张圆桌里是否有成员正在工作（思考、回复、执行工具、等待审批或排队）。
   bool roomActive(String rid) {
+    final measured = _rooms[rid]?.active;
+    if (offline.value) return false;
+    if (measured != null) return measured;
     var known = false;
     for (final e in _presence.entries) {
       if (!e.key.startsWith('$rid/')) continue;
@@ -599,13 +602,38 @@ class AppController extends ChangeNotifier {
 
   /// 主机级每圆桌并发 Run 上限（默认 1，最大 3，由主机设置同步）。
   final hostMaxActiveRunsPerRoom = ValueNotifier<int>(1);
+  final hostSettingsDoc = ValueNotifier<HostSettingsDoc?>(null);
+
+  void _applyHostSettings(HostSettingsDoc settings) {
+    if (settings.revision < (hostSettingsDoc.value?.revision ?? 0)) return;
+    hostSettingsDoc.value = settings;
+    hostMaxActiveRunsPerRoom.value = settings.orchestrator?.maxActiveRunsPerRoom ?? 1;
+  }
+
+  Future<void> setUltraMode(bool enabled) async {
+    final source = _backend;
+    if (source == null || !capabilities.hostUltraMode || offline.value) {
+      throw const BackendException('当前主机不可更新 Ultra 设置');
+    }
+    final original = hostSettingsDoc.value ?? await source.hostSettings();
+    if (_disposed || !identical(_backend, source)) return;
+    try {
+      final saved = await source.patchHostSettings({'ultraMode': enabled}, etag: original.etag);
+      if (!_disposed && identical(_backend, source)) _applyHostSettings(saved);
+    } on BackendException catch (error) {
+      if (error.conflict && !_disposed && identical(_backend, source)) {
+        await refreshHostOrchestratorLimit();
+      }
+      rethrow;
+    }
+  }
 
   Future<void> refreshHostOrchestratorLimit() async {
     if (_disposed || _backend == null || (!capabilities.hostSettings && !isDemo)) return;
     final source = backend;
     try {
       final hs = await source.hostSettings();
-      if (!_disposed && identical(_backend, source)) hostMaxActiveRunsPerRoom.value = hs.orchestrator?.maxActiveRunsPerRoom ?? 1;
+      if (!_disposed && identical(_backend, source)) _applyHostSettings(hs);
     } on Object catch (e) {
       DiagLog.record('host.orchLimit', e);
     }
@@ -688,6 +716,7 @@ class AppController extends ChangeNotifier {
       _roomLayouts.clear();
       _roomSendModes.clear();
       hostMaxActiveRunsPerRoom.value = 1;
+      hostSettingsDoc.value = null;
       for (final p in ps) {
         for (final r in p.rooms) {
           _rooms[r.id] = r;
@@ -947,6 +976,8 @@ class AppController extends ChangeNotifier {
     _roomLayouts.clear();
     _roomSendModes.clear();
     hostMaxActiveRunsPerRoom.value = 1;
+    hostSettingsDoc.value = null;
+    _lastProjectRoom.clear();
     projects = const [];
     projectId = null;
     roomId = null;
@@ -965,14 +996,22 @@ class AppController extends ChangeNotifier {
     await b?.close();
   }
 
+  final _lastProjectRoom = <String, String>{};
+
+  int activeRoomCount(Project project) => project.rooms.where((room) => roomActive(room.id)).length;
+
   void selectProject(String id) {
     if (projectId == id) return;
     projectId = id;
-    final first = project?.rooms.firstOrNull;
+    final rooms = project?.rooms ?? const <Room>[];
+    final first = rooms.where((room) => room.id == _lastProjectRoom[id]).firstOrNull ??
+        rooms.where((room) => roomActive(room.id)).firstOrNull ??
+        rooms.firstOrNull;
     if (first != null) {
       selectRoom(first.id);
     } else {
       roomId = null;
+      _resetRoomTokens();
       notifyListeners();
     }
   }
@@ -996,6 +1035,7 @@ class AppController extends ChangeNotifier {
     }
     final changed = roomId != id;
     roomId = id;
+    if (_rooms[id] case final target?) _lastProjectRoom[target.projectId] = id;
     if (changed) _resetRoomTokens();
     _refreshRoomTokens(immediate: true);
     if (remote != null) {
@@ -1276,8 +1316,9 @@ class AppController extends ChangeNotifier {
     if (e is HostHealthUpdated) {
       hostHealth.value = e.health;
     }
-    if (e is HostSettingsUpdated ||
-        e is OrchestratorSettingsUpdatedEvent) {
+    if (e case HostSettingsUpdated(settings: final settings?)) {
+      _applyHostSettings(settings);
+    } else if (e is HostSettingsUpdated || e is OrchestratorSettingsUpdatedEvent || e is HostReset) {
       unawaited(refreshHostOrchestratorLimit());
     }
     if (e is HostSettingsUpdated ||
@@ -1371,6 +1412,12 @@ class AppController extends ChangeNotifier {
         }
         presenceTick.value++;
         _recomputeMood();
+      case RoomActivityChanged(:final roomId, :final active):
+        final room = _rooms[roomId];
+        if (room != null && room.active != active) {
+          _rooms[roomId] = room.copyWith(active: active);
+          roomsTick.value++;
+        }
       case RoomChanged(:final room):
         if (!_rooms.containsKey(room.id)) {
           projects = [
@@ -1506,6 +1553,7 @@ class AppController extends ChangeNotifier {
     collabTick.dispose();
     layoutTick.dispose();
     hostMaxActiveRunsPerRoom.dispose();
+    hostSettingsDoc.dispose();
     unawaited(_sub?.cancel());
     unawaited((_backend ?? _openingBackend)?.close());
     autocomplete.dispose();

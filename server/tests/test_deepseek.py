@@ -42,7 +42,7 @@ class HarnessContract(unittest.IsolatedAsyncioTestCase):
         self.peer.client.set_config_option = AsyncMock(
             side_effect=[options(other, "off"), options(other, "high")]
         )
-        selected = await self.peer.select_options(options(first, "off"), other, "high")
+        selected = await self.peer.select_options(options(first, "off"), other, "highest")
         models, details = self.peer.catalog_data(selected)
         self.assertEqual([m["id"] for m in models], ["model-a", other])
         self.assertEqual(

@@ -70,6 +70,7 @@ def blank_usage():
 class Store:
     def __init__(self, host):
         self.h, self.s, self.sql = host, host.s, host.s.sql
+        self.s.has_orchestrator = True
 
     def new(self, room, mid, title, options):
         now = utc_now_iso()
@@ -154,12 +155,16 @@ class Store:
         )
         r.update({k: r["budget"][k] for k in ("turnsUsed", "maxTurns", "elapsedMinutes", "maxMinutes")})
         r["etag"] = f'"run-{r["revision"]}"'
+        activity_changed = (old.get("state") in ("compiling", "running")) != (r["state"] in ("compiling", "running"))
+        was_active = self.s.room_active(room) if activity_changed else False
         self.sql.execute(
             """INSERT INTO orchestrator_runs VALUES(?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET state=excluded.state,revision=excluded.revision,
             plan_version=excluded.plan_version,updated_at=excluded.updated_at,payload=excluded.payload""",
             (rid, room, r["state"], r["revision"], r["planVersion"], now, dump(r)),
         )
+        if activity_changed:
+            self.s.room_activity_changed(room, was_active)
         meta = {"roomId": room, "runId": rid, "revision": r["revision"]}
         if not old:
             self.s.event("run.created", room, {"roomId": room, "run": summary(r)})

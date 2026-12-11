@@ -246,6 +246,7 @@ class MockBackend implements RoomBackend {
           'members.callsToggle',
           'rooms.stopAll',
           'rooms.tokenUsage',
+          'host.ultraMode',
         },
         localClient: true,
         projectsHome: r'D:\work\Agents Projects',

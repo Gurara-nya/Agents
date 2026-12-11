@@ -73,6 +73,8 @@ Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/r
 
 若旧版手机已经下载完成却提示「无法打开安装程序」，请在手机浏览器中重新下载[1.15.0 正式 APK](https://github.com/Gurara-nya/Agents/releases/download/client-v1.15.0/agents-1.15.0-android.apk)，从下载完成通知或系统「下载」打开并选择覆盖安装，已有配对可继续使用。后续版本可从应用内更新。
 
+**iPhone / iPad** 可以用 Mac 上的 Xcode 签名安装到自己的设备。连接主机的网络与配对方式见[个人安装说明](client/ios/README.md)。
+
 配对方法和电脑上一样：右键托盘图标「获取配对码」。手机上的设备令牌用 Android Keystore 加密保存，不随系统备份迁移。
 
 连接页会依次显示地址解析、握手、配对和同步。网络请求与动画同时进行，成功动画至少约 3.8 秒。首桌准备好后进入工作区。网络慢时页面持续显示进度，也可以取消。打开圆桌、文件和回合详情时，流线表示内容正在读取。开启减弱动效后，流线会静止。

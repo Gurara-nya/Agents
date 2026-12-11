@@ -784,6 +784,7 @@ extension MockBackendCollab on MockBackend {
       scribeBatchSeconds: (patch['scribeBatchSeconds'] as num?)?.toInt() ?? cur.scribeBatchSeconds,
       retentionDays: (patch['retentionDays'] as num?)?.toInt() ?? cur.retentionDays,
       retentionTurns: (patch['retentionTurns'] as num?)?.toInt() ?? cur.retentionTurns,
+      ultraMode: (patch['ultraMode'] as bool?) ?? cur.ultraMode,
       orchestrator: patch['orchestrator'] is Map
           ? OrchestratorConfig.fromJson({
               ...(cur.orchestrator ?? const OrchestratorConfig()).toJson(),

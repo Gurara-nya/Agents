@@ -1610,6 +1610,7 @@ class RoomController extends ChangeNotifier {
       case MemberChanged():
       case HostReset():
       case ProjectChanged():
+      case RoomActivityChanged():
       case RoomChanged():
       case ProjectGitChanged():
       case ScribeStatusChanged():
