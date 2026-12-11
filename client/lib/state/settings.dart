@@ -95,12 +95,40 @@ class AppSettings extends ChangeNotifier {
   List<SavedConnection> connections = const [];
   String deviceName;
 
+  final _chatRecipients = <String, List<String>>{};
+  final _independentChats = <String>{};
+
+  List<String>? chatRecipients(String key) => _chatRecipients[key];
+
+  void rememberChatRecipients(String key, List<String> recipients) {
+    if (listEquals(recipients, _chatRecipients[key])) return;
+    _chatRecipients[key] = List.unmodifiable(recipients);
+    _scheduleSave();
+  }
+
+  bool allowChatMemberCalls(String key) => !_independentChats.contains(key);
+
+  void setChatMemberCalls(String key, bool enabled) {
+    final changed = enabled ? _independentChats.remove(key) : _independentChats.add(key);
+    if (changed) _scheduleSave();
+  }
+
   static const maxConnections = 12;
 
   void _loadFromStore() {
     final data = _store.readSync();
     if (data.isEmpty) return;
     hadPrefs = true;
+    if (data['chatRecipients'] case final Map selected) {
+      for (final MapEntry(:key, :value) in selected.entries) {
+        if (key is String && value is List) {
+          _chatRecipients[key] = List.unmodifiable(value.whereType<String>().toSet());
+        }
+      }
+    }
+    if (data['independentChats'] case final List rooms) {
+      _independentChats.addAll(rooms.whereType<String>());
+    }
     if (data['lastSeenVersion'] is String) lastSeenVersion = data['lastSeenVersion'] as String;
     final tm = data['themeMode'];
     if (tm is String) {
@@ -207,6 +235,8 @@ class AppSettings extends ChangeNotifier {
         'connections': [for (final c in connections) c.toJson()],
         'deviceName': deviceName,
         'lastSeenVersion': ?lastSeenVersion,
+        'chatRecipients': Map.of(_chatRecipients),
+        'independentChats': _independentChats.toList(),
       };
 
   void _scheduleSave() {

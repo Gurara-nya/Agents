@@ -13,6 +13,9 @@ import 'shortcuts_sheet.dart';
 
 /// 本版的新功能（升级后第一次进入工作区时自动展示一次，也可以从设置里打开）。
 const whatsNew = <(IconData, String, String)>[
+  (Icons.forum_outlined, '记住对话选择', '每张圆桌会恢复上次选中的席位。关闭输入框上方的「允许成员交流」后，选中的席位会独立作答。'),
+  (Icons.bolt_outlined, '实时 Token 用量', '输入框上方显示本桌由模型回传的累计用量，Android 小窗和后台常驻通知会同步显示。'),
+  (Icons.stop_circle_outlined, '一键停止', '点「全停」可停止这张圆桌正在运行和排队的任务。'),
   (Icons.system_update_alt_rounded, 'Android 更新安装', '下载并校验安装包后，点「安装」打开系统确认页。首次使用时按提示允许 Agents 安装应用，返回后继续确认。'),
   (Icons.dns_outlined, '主机也能检查更新', '在 Windows 主机托盘选择「检查主机更新」，或在 Ubuntu 运行 agents-host check-update，查看适用于主机的发行版本。'),
   (Icons.auto_awesome_rounded, '新的加载动画', '读取圆桌、打开文件时，三颗成员色光球沿着倾斜的轨道追逐，经过前方时加速、绕到后方时放慢，和左上角的标志是同一套图形；按钮和状态行里的小转圈也换成了它。系统开了“减弱动效”时光球停在原位，只留缓慢的呼吸。'),

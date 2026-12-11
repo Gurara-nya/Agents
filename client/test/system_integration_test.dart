@@ -18,6 +18,7 @@ class _FakeBridge extends SystemBridge {
 
   final shown = <String, Map<String, Object?>>{};
   final cancelled = <String>[];
+  String keepAliveText = '';
 
   @override
   Future<void> show({
@@ -48,7 +49,9 @@ class _FakeBridge extends SystemBridge {
   }
 
   @override
-  Future<void> setKeepAlive(bool enabled, {String text = ''}) async {}
+  Future<void> setKeepAlive(bool enabled, {String text = ''}) async {
+    keepAliveText = text;
+  }
 
   @override
   Future<void> setPip(bool enabled) async {}
@@ -251,6 +254,27 @@ void main() {
     await pumpFor(tester, 600);
     expect(done, isTrue);
     expect(picked, r'D:\work\file-sync');
+    await close(tester, app);
+  });
+
+  testWidgets('输入框、Android 小窗和通知使用同一个 Token 读数', (tester) async {
+    final app = await openDemo(tester);
+    final bridge = _FakeBridge();
+    final center = NotificationCenter(app, bridge: bridge, android: true)..start();
+    addTearDown(center.dispose);
+    app.roomTokens.value = 12345;
+    await pumpFor(tester, 600);
+    expect(find.text('Token · 12,345'), findsOneWidget);
+    expect(bridge.keepAliveText, contains('12,345 Token'));
+
+    SystemBridge.instance.pipMode.value = true;
+    addTearDown(() => SystemBridge.instance.pipMode.value = false);
+    await pumpFor(tester, 600);
+    expect(find.descendant(of: find.byType(PipStatusView), matching: find.text('Token · 12,345')), findsOneWidget);
+    app.roomTokens.value = 23456;
+    await pumpFor(tester, 600);
+    expect(find.descendant(of: find.byType(PipStatusView), matching: find.text('Token · 23,456')), findsOneWidget);
+    expect(bridge.keepAliveText, contains('23,456 Token'));
     await close(tester, app);
   });
 

@@ -1763,6 +1763,7 @@ class SendMessageRequest {
     this.board,
     this.orchestrate,
     this.discussion,
+    this.allowMemberCalls = true,
   });
 
   final String clientMessageId;
@@ -1785,6 +1786,7 @@ class SendMessageRequest {
 
   /// mode=discuss 且宿主支持 discussion.debate 时的讨论协议参数；为空则是接力式讨论。
   final DebateOptions? discussion;
+  final bool allowMemberCalls;
 
   /// 讨论协议下全体参与者并行立论；接力式只唤醒第一位。
   List<String> get firstWake => switch (mode) {
@@ -1799,6 +1801,7 @@ class SendMessageRequest {
         'body': body,
         'mode': mode.name,
         'recipients': recipients,
+        if (mode.isChatMode && !allowMemberCalls) 'allowMemberCalls': false,
         if (replyToId != null) 'replyToId': replyToId,
         if (attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
         if (mode.usesBudget) 'relay': {if (handoffLimit != null) 'handoffLimit': handoffLimit, 'doneWhen': doneWhen},
@@ -1900,6 +1903,9 @@ class HostCapabilities {
 
   /// 对话模式里成员可以互相点名交流、质疑、求助（send_message 的 intent，见 call_models.dart）。
   bool get membersCalls => has('members.calls');
+  bool get memberCallsToggle => has('members.callsToggle');
+  bool get stopRoomWork => has('rooms.stopAll');
+  bool get roomTokenUsage => has('rooms.tokenUsage');
   bool get artifactsPreview => has('artifacts.preview') || has('files.browse');
 
   factory HostCapabilities.fromJson(Json j) => HostCapabilities(

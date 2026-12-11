@@ -609,6 +609,10 @@ class RoomHttpServer(TableRoutes):
             if not self.db.get_room(room):
                 raise NotFound("未知圆桌")
             sub = path[2:]
+            if sub == ["stop-all"] and method == "POST":
+                return await self.q.stop_all(room)
+            if sub == ["token-usage"] and method == "GET":
+                return await self.collaboration_api.insights.usage({"roomId": room}, tokens_only=True)
             if sub == ["warm"] and method == "POST":
                 members = body.get("memberIds", self.db.get_room(room).member_ids)
                 if not isinstance(members, list) or len(members) > 32:

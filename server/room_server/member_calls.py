@@ -15,6 +15,10 @@ from __future__ import annotations
 
 from .fleet import Conflict
 
+def allows_member_calls(message):
+    return (message.get("meta") or {}).get("allowMemberCalls") is not False
+
+
 INTENTS = {"talk": "交流", "challenge": "质疑", "ask": "求助"}
 # 质疑和求助默认要回音：对方的回复会再唤醒发起者一次。
 EXPECTS_REPLY = frozenset(("challenge", "ask"))

@@ -1,5 +1,8 @@
 import 'dart:math';
 
+String formatTokenCount(int count) =>
+    count.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+
 String two(int n) => n.toString().padLeft(2, '0');
 
 /// 聊天里显示的时间：今天只显示时分，其余显示月日。

@@ -1761,6 +1761,7 @@ class RoomController extends ChangeNotifier {
     Json? board,
     Json? orchestrate,
     DebateOptions? discussion,
+    bool allowMemberCalls = true,
   }) async {
     final reply = replyTo.value;
     final selectedBefore = selectedRunId.value;
@@ -1777,6 +1778,7 @@ class RoomController extends ChangeNotifier {
       board: board,
       orchestrate: orchestrate,
       discussion: mode == SendMode.discuss ? discussion : null,
+      allowMemberCalls: allowMemberCalls,
     );
     // A retry after a lost acknowledgement must address the same host transaction.
     final pending = _unconfirmedSend;
@@ -1798,7 +1800,10 @@ class RoomController extends ChangeNotifier {
       deliveries: {if (wakes) for (final m in firstHop) m: DeliveryState.queued},
       deliveryRecords: {if (wakes) for (final m in firstHop) m: const DeliveryRecord(state: 'queued')},
       attachmentIds: attachmentIds,
-      meta: {'mode': mode.name},
+      meta: {
+        'mode': mode.name,
+        if (mode.isChatMode && !allowMemberCalls) 'allowMemberCalls': false,
+      },
     )));
     try {
       final receipt = await backend.sendMessage(req);

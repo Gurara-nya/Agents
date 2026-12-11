@@ -76,6 +76,46 @@ class AppController extends ChangeNotifier {
   String? roomId;
 
   final latency = ValueNotifier<int?>(null);
+  final roomTokens = ValueNotifier<int?>(null);
+  Timer? _roomTokenRefresh;
+  int _roomTokenGeneration = 0;
+  bool _roomTokensDirty = false;
+  bool _roomTokensFetching = false;
+
+  void _resetRoomTokens() {
+    _roomTokenGeneration++;
+    _roomTokenRefresh?.cancel();
+    _roomTokenRefresh = null;
+    _roomTokensDirty = _roomTokensFetching = false;
+    roomTokens.value = null;
+  }
+
+  void _refreshRoomTokens({bool immediate = false}) {
+    final source = _backend;
+    final rid = roomId;
+    if (_disposed || source == null || rid == null || offline.value || !capabilities.roomTokenUsage) return;
+    _roomTokensDirty = true;
+    if (_roomTokenRefresh != null || _roomTokensFetching) return;
+    final generation = _roomTokenGeneration;
+    _roomTokenRefresh = Timer(immediate ? Duration.zero : const Duration(milliseconds: 700), () async {
+      _roomTokenRefresh = null;
+      _roomTokensDirty = false;
+      _roomTokensFetching = true;
+      try {
+        final count = await source.roomTokens(rid);
+        if (!_disposed && generation == _roomTokenGeneration && identical(_backend, source) && roomId == rid) {
+          roomTokens.value = count;
+        }
+      } on Object catch (error) {
+        if (!_disposed && generation == _roomTokenGeneration) DiagLog.record('room.tokens', error);
+      } finally {
+        if (!_disposed && generation == _roomTokenGeneration) {
+          _roomTokensFetching = false;
+          if (_roomTokensDirty) _refreshRoomTokens();
+        }
+      }
+    });
+  }
 
   /// 离线查看：连不上主机，界面显示本机缓存；后台按 2–30 秒的间隔重试，连上后自动刷新。
   final offline = ValueNotifier<bool>(false);
@@ -514,6 +554,8 @@ class AppController extends ChangeNotifier {
   bool get connected => phase == ConnectionPhase.connected;
   bool get isDemo => _backend?.isDemo ?? false;
   String get connectionKey => '${isDemo ? 'demo' : (remote?.base.toString() ?? 'none')}#$_connSeq';
+  String composerPrefsKey(String rid) => '${isDemo ? 'demo' : (remote?.base ?? settings.serverUrl)}/$rid';
+
   bool hasFeature(String feature) => capabilities.has(feature);
   bool get sharedWrites => capabilities.sharedWrites;
   // 手机永远不和主机在同一台设备上：用数据线转发时地址虽然也是 127.0.0.1，文件仍在电脑上。
@@ -867,6 +909,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> disconnect() async {
     _connectAttempt++;
+    _resetRoomTokens();
     AppWindows.instance.closeForConnection(connectionKey);
     _pingTimer?.cancel();
     _pingTimer = null;
@@ -953,6 +996,8 @@ class AppController extends ChangeNotifier {
     }
     final changed = roomId != id;
     roomId = id;
+    if (changed) _resetRoomTokens();
+    _refreshRoomTokens(immediate: true);
     if (remote != null) {
       for (final entry in _members.entries) {
         final cached = _presence['$id/${entry.key}']?.$2;
@@ -1194,6 +1239,9 @@ class AppController extends ChangeNotifier {
   void _onEvent(BackendEvent e) {
     // 离线查看时事件流自己连上了：主机回来了，马上刷新并退出离线。
     if (offline.value) unawaited(reconnectNow());
+    if (e is HostReset || (e is ProcessUpdated && e.roomId == roomId && e.group == 'usage')) {
+      _refreshRoomTokens(immediate: e is HostReset);
+    }
     if (e is ApprovalRequested && remote != null) {
       _hostApprovals[e.approval.id] = e.approval;
       _syncAttention();
@@ -1433,6 +1481,8 @@ class AppController extends ChangeNotifier {
       n.dispose();
     }
     _members.clear();
+    _roomTokenRefresh?.cancel();
+    roomTokens.dispose();
     latency.dispose();
     offline.dispose();
     updates.dispose();

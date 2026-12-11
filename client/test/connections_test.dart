@@ -76,6 +76,25 @@ void main() {
   setUp(() => DeviceTokens.debugMemory = {});
   tearDown(() => DeviceTokens.debugMemory = null);
 
+  test('对话选择和交流开关按主机与圆桌保存，空选也能恢复', () async {
+    final dir = await Directory.systemTemp.createTemp('agents-recipient-prefs');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}${Platform.pathSeparator}prefs.json');
+    final settings = AppSettings(store: PrefsStore(file: file, enabled: true));
+    addTearDown(settings.dispose);
+    settings.rememberChatRecipients('host1/room', ['sol', 'carbon']);
+    settings.setChatMemberCalls('host1/room', false);
+    settings.rememberChatRecipients('host2/room', []);
+    await settings.flush();
+    final reopened = AppSettings(store: PrefsStore(file: file, enabled: true));
+    addTearDown(reopened.dispose);
+    expect(reopened.chatRecipients('host1/room'), ['sol', 'carbon']);
+    expect(reopened.allowChatMemberCalls('host1/room'), isFalse);
+    expect(reopened.chatRecipients('host2/room'), isEmpty);
+    expect(reopened.allowChatMemberCalls('host2/room'), isTrue);
+    expect(reopened.chatRecipients('host1/new-room'), isNull);
+  });
+
   test('地址栏：域名、IP、粘贴完整网址和默认端口', () {
     expect(HostAddress.parse('127.0.0.1')!.url(''), 'http://127.0.0.1:18820/');
     expect(HostAddress.parse('localhost')!.defaultPort, 18820);

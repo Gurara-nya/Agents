@@ -166,6 +166,8 @@ object AgentNotifications {
             .setColor(ACCENT)
             .setContentTitle("Agents 正在后台保持与主机的连接")
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setShowWhen(false)
             .setContentIntent(openIntent(context, "connection", null, "open", null))

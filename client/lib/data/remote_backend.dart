@@ -775,6 +775,18 @@ class RemoteBackend implements RoomBackend {
   Future<void> relayControl(String roomId, RelayCommand command) =>
       _send('POST', 'api/v1/rooms/${Uri.encodeComponent(roomId)}/relay', {'command': command.name});
 
+  @override
+  Future<void> stopRoom(String roomId) async {
+    await _send('POST', 'api/v1/rooms/${_e(roomId)}/stop-all', const {});
+  }
+
+  @override
+  Future<int?> roomTokens(String roomId) async {
+    final data = await _send('GET', 'api/v1/rooms/${_e(roomId)}/token-usage');
+    if ((data['measuredTurns'] as num?)?.toInt() == 0) return null;
+    return (data['totalTokens'] as num?)?.toInt();
+  }
+
   bool get isLoopback => const {'127.0.0.1', 'localhost', '::1'}.contains(base.host.toLowerCase());
 
   @override

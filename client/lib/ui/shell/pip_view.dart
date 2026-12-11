@@ -7,6 +7,7 @@ import '../../state/app_controller.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/orbit_logo.dart';
 import '../widgets/fit_text.dart';
+import '../widgets/token_count.dart';
 
 /// 画中画（悬浮窗）时只显示这张小卡片；平时原样显示应用。
 ///
@@ -155,10 +156,18 @@ class PipStatusView extends StatelessWidget {
                             color: pending > 0 ? c.warning : c.accent,
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            pending > 0 ? '$pending 项需要你处理' : '点小窗回到应用',
-                            style: TextStyle(fontSize: 13, color: pending > 0 ? c.warning : c.textSecondary),
+                          Expanded(
+                            child: FitText(
+                              pending > 0 ? '$pending 项需要你处理' : '点小窗回到应用',
+                              style: TextStyle(fontSize: 13, color: pending > 0 ? c.warning : c.textSecondary),
+                            ),
                           ),
+                          if (app.capabilities.roomTokenUsage)
+                            TokenCount(
+                              value: app.roomTokens,
+                              style: TextStyle(fontSize: 13, color: c.accent),
+                              reduceMotion: app.settings.reduceMotion,
+                            ),
                         ],
                       ),
                     ),

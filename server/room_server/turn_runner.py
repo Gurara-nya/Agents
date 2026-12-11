@@ -112,6 +112,8 @@ class TurnRunner:
                     "failed",
                     text=str(exc)[:1000],
                 )
+        if self.s.obj("cancel", room, str(row["id"]), False):
+            raise InterruptedError("回合已取消")
         await self.finish(row, answer, seen, peer.model)
         if handoff := getattr(peer, "handoff", None):
             peer.handoff = None

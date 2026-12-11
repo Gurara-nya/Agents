@@ -28,6 +28,7 @@ import 'path_completion.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
 import '../widgets/orbit_loading.dart';
+import '../widgets/token_count.dart';
 
 final _mentionPattern = RegExp(r'@([\w一-龥]*)$');
 
@@ -110,6 +111,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   /// 草稿被清空（发出或删光）、换圆桌时递增，输入框据此回到自然高度。
   int _draftEpoch = 0;
   bool _sending = false;
+  bool _stopping = false;
   bool _suppressDraftTrigger = false;
   TextEditingValue _lastEdit = TextEditingValue.empty;
   final List<_DraftAttachment> _attachments = [];
@@ -212,10 +214,9 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       _runLimitActiveRunId = null;
       _attachments.clear();
       _sending = false;
-      _to.clear();
+      _stopping = false;
       _draftEpoch++;
       final members = _members;
-      if (members.isNotEmpty) _to.add(members.first);
       if (app != null) {
         final saved = widget.inOrchestrator && (app.capabilities.orchestratorV1 || app.isDemo)
             ? SendMode.orchestrate
@@ -223,7 +224,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         _mode = saved;
         if (saved.isChatMode) _chatSubMode = saved;
       }
-      _syncRecipientsWithRoom(members);
+      _restoreRecipients(members);
     } else if (!oldWidget.inOrchestrator && widget.inOrchestrator) {
       final app = _app;
       if (app != null && (app.capabilities.orchestratorV1 || app.isDemo)) {
@@ -266,10 +267,6 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       app.composerInsert.addListener(_onInsertRequest);
       if (app.composerInsert.value != null) scheduleMicrotask(_onInsertRequest);
     }
-    if (!_modeInitialized && _to.isEmpty) {
-      final members = _members;
-      if (members.isNotEmpty) _to.add(members.first);
-    }
     if (!_modeInitialized) {
       _modeInitialized = true;
       final hasOrch = app.capabilities.orchestratorV1 || app.isDemo;
@@ -281,9 +278,9 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
             !app.settings.showLegacySendModes &&
             (saved == SendMode.relay || saved == SendMode.board);
         _mode = (saved == SendMode.orchestrate && !hasOrch) || legacyHidden ? SendMode.direct : saved;
-        if (_mode == SendMode.group) _to.clear();
         if (_mode.isChatMode) _chatSubMode = _mode;
       }
+      _restoreRecipients(_members);
     }
     _paintGhostOverlay();
   }
@@ -418,6 +415,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
           _to
             ..clear()
             ..add(reply.authorId);
+          _rememberChatRecipients();
         }
       });
     }
@@ -516,7 +514,27 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
           if (!_to.contains(id)) _to.add(id);
       }
     });
+    _rememberChatRecipients();
     _focus.requestFocus();
+  }
+
+  void _restoreRecipients(List<String> members) {
+    final app = _app;
+    final remembered = app?.settings.chatRecipients(app.composerPrefsKey(widget.room.roomId));
+    _to.clear();
+    if (_mode.isChatMode && remembered != null) {
+      _to.addAll(remembered.where(members.contains));
+    } else if (_mode != SendMode.group && members.isNotEmpty) {
+      _to.add(members.first);
+    }
+    _syncRecipientsWithRoom(members);
+  }
+
+  void _rememberChatRecipients() {
+    final app = _app;
+    if (app != null && _mode.isChatMode) {
+      app.settings.rememberChatRecipients(app.composerPrefsKey(widget.room.roomId), _to);
+    }
   }
 
   /// 对话模式下由选中的成员决定发送方式：一位都不选 = 只发到群里；一位 = 请 TA 回答；多位 = 各自回答。
@@ -540,15 +558,21 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
           }
       }
     });
+    _rememberChatRecipients();
   }
 
   void _setMode(SendMode m) {
+    final restore = !_mode.isChatMode && m.isChatMode && (_app?.capabilities.orchestratorV1 ?? false);
     setState(() {
       _mode = m;
       _runLimitNotice = null;
       if (m.isChatMode) _chatSubMode = m;
       if (m == SendMode.discuss && _limit > 6) _limit = 4;
       final members = _members;
+      if (restore) {
+        _restoreRecipients(members);
+        return;
+      }
       if (m == SendMode.group) _to.clear();
       if (m == SendMode.direct && _to.length > 1) _to.removeRange(1, _to.length);
       if (m != SendMode.group && m != SendMode.orchestrate && _to.isEmpty && members.isNotEmpty) _to.add(members.first);
@@ -558,7 +582,8 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         }
       }
     });
-    _app?.rememberRoomSendMode(widget.room.roomId, m);
+    _rememberChatRecipients();
+    _app?.rememberRoomSendMode(widget.room.roomId, _mode);
   }
 
   RunSummary? _effectiveTargetRun() {
@@ -817,6 +842,9 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         board: boardPayload,
         orchestrate: orchPayload,
         discussion: discussion,
+        allowMemberCalls: app == null ||
+            !app.capabilities.memberCallsToggle ||
+            app.settings.allowChatMemberCalls(app.composerPrefsKey(room.roomId)),
       );
       if (!mounted || widget.room != room) return;
       _app?.autocomplete.reportMessageSent(room.roomId);
@@ -1374,6 +1402,89 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     );
   }
 
+  Future<void> _stopRoom(AppController app) async {
+    if (_stopping) return;
+    final room = widget.room;
+    setState(() => _stopping = true);
+    try {
+      await app.backend.stopRoom(room.roomId);
+      if (mounted && widget.room == room) Toasts.of(context).show('已发出停止本桌全部任务的指令');
+    } on Object catch (error) {
+      if (mounted && widget.room == room) Toasts.of(context).show('停止失败：$error');
+    } finally {
+      if (mounted && widget.room == room) setState(() => _stopping = false);
+    }
+  }
+
+  Widget _memberCallsSwitch(BuildContext context, AppController app) {
+    final prefsKey = app.composerPrefsKey(widget.room.roomId);
+    return Tooltip(
+      message: '关闭后，本次发送的消息由选中成员独立处理',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('允许成员交流', style: TextStyle(fontSize: 12, color: context.colors.textSecondary)),
+          Semantics(
+            label: '允许成员交流',
+            child: SizedBox(
+              height: 30,
+              child: Transform.scale(
+                scale: 0.8,
+                child: Switch(
+                  key: const ValueKey('allow-member-calls'),
+                  value: app.settings.allowChatMemberCalls(prefsKey),
+                  onChanged: (value) => setState(() => app.settings.setChatMemberCalls(prefsKey, value)),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _usageAndStop(BuildContext context, AppController app) {
+    final c = context.colors;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (app.capabilities.roomTokenUsage)
+          Tooltip(
+            message: '本桌累计用量，来自模型回传的 Token 计数',
+            child: DecoratedBox(
+              decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(14)),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: TokenCount(
+                  value: app.roomTokens,
+                  reduceMotion: app.settings.reduceMotion,
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.accent),
+                ),
+              ),
+            ),
+          ),
+        if (app.capabilities.stopRoomWork) ...[
+          const SizedBox(width: 4),
+          Tooltip(
+            message: '停止本桌全部任务',
+            child: TextButton.icon(
+              key: const ValueKey('stop-room-work'),
+              style: TextButton.styleFrom(
+                foregroundColor: c.warning,
+                minimumSize: const Size(0, 30),
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(Icons.stop_circle_outlined, size: 15),
+              label: const Text('全停', style: TextStyle(fontSize: 12)),
+              onPressed: _stopping ? null : () => _stopRoom(app),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, cons) => _build(context, widget.compact || cons.maxWidth < 740),
@@ -1523,6 +1634,14 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     }
 
     // 补全状态行常驻时由它提示 Enter 发送，占位文字只说这条消息会发给谁。
+    final recipientControls = Row(
+      children: [
+        Expanded(child: Align(alignment: compact ? Alignment.centerLeft : Alignment.centerRight, child: rightStrip)),
+        if (_mode.isChatMode && app.capabilities.memberCallsToggle)
+          _memberCallsSwitch(context, app),
+      ],
+    );
+    final usageAndStop = _usageAndStop(context, app);
     final footer = _AutocompleteMicroBar.visibleFor(app.autocomplete);
     final hint = _mobile || footer ? _modeHint(app) : '${_modeHint(app)}  ·  Enter 发送';
     return GlassPanel(
@@ -1534,15 +1653,21 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         children: [
           ?widget.header,
           if (compact) ...[
-            modePill,
+            Row(
+              children: [
+                Expanded(child: Align(alignment: Alignment.centerLeft, child: modePill)),
+                usageAndStop,
+              ],
+            ),
             const SizedBox(height: 6),
-            rightStrip,
+            recipientControls,
           ] else
             Row(
               children: [
                 modePill,
                 const SizedBox(width: 10),
-                Expanded(child: Align(alignment: Alignment.centerRight, child: rightStrip)),
+                Expanded(child: recipientControls),
+                usageAndStop,
               ],
             ),
           if (_mode == SendMode.orchestrate) _buildOrchestratorRunBar(context, app),

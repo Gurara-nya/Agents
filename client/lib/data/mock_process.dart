@@ -135,6 +135,15 @@ class MockProcessStore {
   final Map<String, _Run> _runs = {};
   final Map<String, Timer> _coalesce = {};
 
+  int? roomTokens(String roomId) {
+    int? total;
+    for (final run in _runs.values.where((run) => run.roomId == roomId)) {
+      final count = run.steps.where((step) => step.kind == 'tokens').lastOrNull?.attributes['totalTokens'];
+      if (count is num) total = (total ?? 0) + count.toInt();
+    }
+    return total;
+  }
+
   bool has(String turnKey) => _runs.containsKey(turnKey);
   String? sourceIdOf(String turnKey) => _runs[turnKey]?.sourceId;
 

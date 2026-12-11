@@ -105,6 +105,7 @@ class MockBackend implements RoomBackend {
   final Map<String, Future<void>> _locks = {};
   final Map<String, int> _inflight = {};
   final Map<String, bool> _cancel = {};
+  final _roomStops = <String, int>{};
   final Set<String> _alwaysAllow = {};
   final Map<String, _RelayRun> _relays = {};
   final MockAutocomplete _autocomplete = MockAutocomplete();
@@ -242,6 +243,9 @@ class MockBackend implements RoomBackend {
           'members.aliases',
           'members.agentPage',
           'members.calls',
+          'members.callsToggle',
+          'rooms.stopAll',
+          'rooms.tokenUsage',
         },
         localClient: true,
         projectsHome: r'D:\work\Agents Projects',
@@ -1442,7 +1446,10 @@ class MockBackend implements RoomBackend {
           for (final m in firstTargets) m: const DeliveryRecord(state: 'queued'),
       },
       attachmentIds: r.attachmentIds,
-      meta: {'mode': r.mode.name},
+      meta: {
+        'mode': r.mode.name,
+        if (r.mode.isChatMode && !r.allowMemberCalls) 'allowMemberCalls': false,
+      },
     );
     _addMessage(userMsg);
     _touchRoom(r.roomId, '你：${_firstLine(r.body)}');
@@ -1474,7 +1481,7 @@ class MockBackend implements RoomBackend {
         break;
       case SendMode.direct:
       case SendMode.fanout:
-        final call = _demoCall(r, _name, _rooms[r.roomId]?.memberIds ?? const []);
+        final call = r.allowMemberCalls ? _demoCall(r, _name, _rooms[r.roomId]?.memberIds ?? const []) : null;
         for (var i = 0; i < r.recipients.length; i++) {
           final turn = _Turn(
             roomId: r.roomId,
@@ -1753,6 +1760,25 @@ class MockBackend implements RoomBackend {
       _setMember(memberId, (m) => m.copyWith(status: MemberStatus.idle, activity: null));
     }
   }
+
+  @override
+  Future<void> stopRoom(String roomId) async {
+    _roomStops.update(roomId, (generation) => generation + 1, ifAbsent: () => 1);
+    await relayControl(roomId, RelayCommand.stop);
+    for (final run in List.of(_orch.runsByRoom[roomId] ?? const <OrchestratorRun>[])) {
+      if (run.state.isLive) await stopRun(roomId, run.id, etag: run.etag);
+    }
+    final seatsWaitingForApproval = {
+      for (final a in _approvals[roomId] ?? const <ApprovalRequest>[])
+        if (a.isPending) a.memberId,
+    };
+    for (final member in seatsWaitingForApproval) {
+      await cancelTurn(member, roomId: roomId);
+    }
+  }
+
+  @override
+  Future<int?> roomTokens(String roomId) async => _process.roomTokens(roomId);
 
   String _mockFileBody(String path) {
     final norm = path.replaceAll('\\', '/');
@@ -2981,6 +3007,7 @@ class MockBackend implements RoomBackend {
 
   Future<String?> _enqueueTurn(_Turn t) {
     final mid = t.memberId;
+    final generation = _roomStops[t.roomId];
     final busy = (_inflight[mid] ?? 0) > 0;
     _inflight[mid] = (_inflight[mid] ?? 0) + 1;
     _patchDelivery(t.roomId, t.triggerId, mid, busy ? DeliveryState.queued : DeliveryState.delivered);
@@ -2989,20 +3016,26 @@ class MockBackend implements RoomBackend {
     final prev = _locks[mid] ?? Future<void>.value();
     final gate = Completer<void>();
     _locks[mid] = gate.future;
-    return prev.then((_) => _performTurn(t)).whenComplete(() {
+    return prev.then<String?>((_) {
+      if (_roomStops[t.roomId] != generation) {
+        _patchDelivery(t.roomId, t.triggerId, mid, DeliveryState.cancelled);
+        return null;
+      }
+      return _performTurn(t, generation);
+    }).whenComplete(() {
       _inflight[mid] = (_inflight[mid] ?? 1) - 1;
       _setMember(mid, (m) => m.copyWith(queued: max(0, (_inflight[mid] ?? 0) - 1)));
       gate.complete();
     });
   }
 
-  Future<String?> _performTurn(_Turn t) async {
+  Future<String?> _performTurn(_Turn t, int? generation) async {
     if (_closed) return null;
     final roomId = t.roomId;
     final mid = t.memberId;
     final script = _script(mid, t);
     _cancel[mid] = false;
-    bool cancelled() => _cancel[mid] == true || _closed;
+    bool cancelled() => _cancel[mid] == true || _roomStops[roomId] != generation || _closed;
 
     _patchDelivery(roomId, t.triggerId, mid, DeliveryState.working);
     _setMember(mid, (m) => m.copyWith(status: MemberStatus.thinking, activity: script.activity));
@@ -3234,7 +3267,7 @@ class MockBackend implements RoomBackend {
       state: wasCancelled ? MessageState.cancelled : MessageState.done,
       processRef: ProcessRef(turnKey: msgId, summary: _process.summaryOf(msgId)),
     );
-    _patchDelivery(roomId, t.triggerId, mid, wasCancelled ? DeliveryState.failed : DeliveryState.done, replyId: msgId);
+    _patchDelivery(roomId, t.triggerId, mid, wasCancelled ? DeliveryState.cancelled : DeliveryState.done, replyId: msgId);
     _setMember(mid, (m) => m.copyWith(status: MemberStatus.idle, activity: null, modelVerified: true));
     _cancel[mid] = false;
     if (wasCancelled) {

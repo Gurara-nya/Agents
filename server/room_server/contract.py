@@ -355,6 +355,7 @@ def specification():
             recipients=ids,
             replyToId=NS,
             attachmentIds={"type": "array", "items": S, "maxItems": 16, "uniqueItems": True},
+            allowMemberCalls={**B, "default": True, "description": "对话发言是否允许席位互相点名"},
             relay=obj(handoffLimit=I, doneWhen=S),
         ),
         InitProject=obj(name=S, path=S, initialBranch=S, allowNonEmpty=B),
@@ -998,6 +999,16 @@ def specification():
     )
     add("GET", room + "/messages/{messageId}", "getMessage", "查看公开原话", r("Message"))
     add("POST", room + "/read", "markRead", "标记此设备已读", codes=(204,))
+    add(
+        "POST", room + "/stop-all", "stopAllRoomWork", "停止本桌进行中与排队的任务",
+        obj("queued active", queued=I, active=I),
+        extra={"x-capability": "rooms.stopAll"},
+    )
+    add(
+        "GET", room + "/token-usage", "getRoomTokenUsage", "读取本桌已记录的 Token 用量",
+        obj("measuredTurns totalTokens", measuredTurns=I, totalTokens=I),
+        extra={"x-capability": "rooms.tokenUsage"},
+    )
     add(
         "POST",
         room + "/relay",

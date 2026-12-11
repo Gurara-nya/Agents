@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../core/format.dart';
 import '../core/system_bridge.dart';
 import '../data/models.dart';
 import 'app_controller.dart';
@@ -55,6 +56,7 @@ class NotificationCenter with WidgetsBindingObserver {
     app.pendingApprovals.addListener(_onApprovals);
     app.pendingQuestions.addListener(_onQuestions);
     app.presenceTick.addListener(_onPresence);
+    app.roomTokens.addListener(_sync);
     app.addListener(_onApp);
     app.settings.addListener(_onSettings);
     _notificationsOn = app.settings.systemNotifications;
@@ -79,6 +81,7 @@ class NotificationCenter with WidgetsBindingObserver {
     app.pendingApprovals.removeListener(_onApprovals);
     app.pendingQuestions.removeListener(_onQuestions);
     app.presenceTick.removeListener(_onPresence);
+    app.roomTokens.removeListener(_sync);
     app.removeListener(_onApp);
     app.settings.removeListener(_onSettings);
     unawaited(_sub?.cancel());
@@ -294,6 +297,7 @@ class NotificationCenter with WidgetsBindingObserver {
     final busy = _busyCount();
     final pending = app.pendingApprovals.value.length + app.pendingQuestions.value.length;
     final text = [
+      if (app.roomTokens.value case final tokens?) '${formatTokenCount(tokens)} Token',
       if (busy > 0) '$busy 位成员在工作',
       if (pending > 0) '$pending 项需要你处理',
     ].join(' · ');

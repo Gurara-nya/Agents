@@ -527,6 +527,10 @@ class ProcessTrace:
             if row["state"] in TERMINAL and state not in TERMINAL:
                 state = row["state"]
             merged = {**oldattr, **attr}
+            if category == "usage" and kind == "tokens" and "totalTokens" not in attr and (
+                "inputTokens" in attr or "outputTokens" in attr
+            ):
+                merged.pop("totalTokens", None)
             label = clean(title)[:240] if title else row["title"]
             changed = (
                 label != row["title"]

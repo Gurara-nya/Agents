@@ -6,6 +6,7 @@ import json
 from .debate import debate_budget, debate_options, new_debate
 from .fleet import Conflict
 from .ledger import digest
+from .member_calls import allows_member_calls
 from .models import BoardItemStatus, utc_now_iso
 from .process_trace import clean
 from .round_flow import handoff_meta
@@ -22,6 +23,10 @@ class DiscussionMachine:
         if not isinstance(mid, str) or not mid or len(mid) > 180:
             raise ValueError("clientMessageId 无效")
         mode = body.get("mode", "group")
+        allow_member_calls = body.get("allowMemberCalls", True)
+        if type(allow_member_calls) is not bool:
+            raise ValueError("allowMemberCalls 须为布尔值")
+        independent = not allow_member_calls and mode in ("group", "direct", "fanout")
         text = body.get("body", "")
         to = body.get("recipients", [])
         attached = body.get("attachmentIds", [])
@@ -72,6 +77,7 @@ class DiscussionMachine:
                 request_hash=signature,
                 attachment_ids=attached,
                 mode=mode,
+                meta={"allowMemberCalls": False} if independent else None,
             )
             task_id = None
             recipients = to
@@ -153,7 +159,7 @@ class DiscussionMachine:
                 self.s.enqueue(room, mid, member, task_id)
             self.s.save("mode", room, mid, mode)
             self.s.event("room.updated", room, self.s.room(room))
-        if not to and mode == "group" and self.f.peers:
+        if mode == "group" and not independent and self.f.peers:
             task_inject = asyncio.create_task(self.inject_idle(room))
             self.background.add(task_inject)
             task_inject.add_done_callback(self.background.discard)
@@ -443,6 +449,8 @@ class DiscussionMachine:
         row = self.active.get((room, member))
         if not row:
             raise Conflict("当前没有可发言的回合")
+        if self.s.obj("cancel", room, str(row["id"]), False):
+            raise Conflict("回合正在停止")
         to = args.get("to", [])
         if not isinstance(to, list) or not isinstance(args.get("body"), str) or not args["body"].strip():
             raise ValueError("正文或收件人无效")
@@ -460,6 +468,8 @@ class DiscussionMachine:
             raise Conflict("已达到交接上限，请将结论交给用户")
         # 对话模式（点名、各自作答）里成员可以自由点名彼此：交流、质疑或求助（见 member_calls）。
         targets = [m for m in to if m != "user"]
+        if targets and not row["task"] and not allows_member_calls(self.s.raw_message(room, source)):
+            raise Conflict("本轮已关闭成员交流")
         if row["task"]:
             task = self.s.task(room, row["task"])
             planned = (

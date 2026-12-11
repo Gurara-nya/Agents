@@ -265,6 +265,8 @@ abstract interface class RoomBackend {
 
   /// 单独取消某位成员正在执行或排队中的一轮（可指定圆桌与 turnKey 精准停止单张卡片）。
   Future<void> cancelTurn(String memberId, {String? roomId, String? turnKey});
+  Future<void> stopRoom(String roomId);
+  Future<int?> roomTokens(String roomId);
 
   /// 审批决定（F10：支持可选自定义命令前缀 `prefix`）。
   Future<void> resolveApproval(String approvalId, String optionId, {List<String>? prefix});

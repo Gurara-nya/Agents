@@ -291,7 +291,7 @@ class Insights:
             },
         }
 
-    async def usage(self, query):
+    async def usage(self, query, *, tokens_only=False):
         room = query.get("roomId")
         where = []
         params = []
@@ -349,7 +349,7 @@ class Insights:
                 (r["room"], r["id"]),
             ).fetchone()
             a = json.loads(r["retired_usage"] or "{}") if not last else json.loads(last[0])
-            if a:
+            if any(type(a.get(k)) is int for k in ("totalTokens", "inputTokens", "outputTokens")):
                 g["measuredTurns"] += 1
                 for k in (
                     "inputTokens",
@@ -366,6 +366,11 @@ class Insights:
                             else 0
                         )
                     )
+        if tokens_only:
+            return {
+                "measuredTurns": sum(g["measuredTurns"] for g in groups.values()),
+                "totalTokens": sum(g["totalTokens"] for g in groups.values()),
+            }
         error = None
         peer = next(
             (

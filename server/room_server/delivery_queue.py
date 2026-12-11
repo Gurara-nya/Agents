@@ -147,6 +147,58 @@ class DeliveryQueue:
         self.s.event("member.updated", room, self.member(room, member))
         self.s.event("room.updated", room, self.s.room(room))
 
+    async def stop_all(self, room):
+        """Freeze every delivery and producer in this room before awaiting native interrupts."""
+        interrupts = []
+        active = queued = 0
+        with self.s.transaction():
+            tasks = {task["id"]: task for task in self.s.objects("discussionTask", room)}
+            current = self.s.task(room)
+            if current:
+                tasks.setdefault(current["id"], current)
+            for task in tasks.values():
+                if task["status"] in ("running", "paused", "awaitingUser"):
+                    task.update(status="stopped", holderId=None)
+                    self.s.save_task(room, task)
+                    if task["mode"] in ("relay", "discuss"):
+                        self.task_card(room, task, "blocked", "user")
+            rows = self.s.sql.execute(
+                "SELECT * FROM host_work WHERE room=? AND state IN ('queued','preparing','working') ORDER BY id",
+                (room,),
+            ).fetchall()
+            if orch := getattr(self, "orchestrator", None):
+                for (rid,) in self.s.sql.execute(
+                    "SELECT id FROM orchestrator_runs WHERE room=? AND state NOT IN ('done','failed','stopped')",
+                    (room,),
+                ).fetchall():
+                    run = orch.get(room, rid)
+                    orch.lifecycle(run, "stop", {"cancelActiveTurns": False, "reason": "用户停止本桌全部任务"})
+                    orch.save(run)
+            for row in rows:
+                if row["state"] == "queued":
+                    self._cancel_queued(row)
+                    queued += 1
+                    continue
+                if self.s.obj("cancel", room, str(row["id"]), False):
+                    continue
+                self.s.save("cancel", room, str(row["id"]), True)
+                key = (room, row["member"])
+                self.expire(key)
+                active += 1
+                if row["state"] == "working" and (entry := self.f.peers.get(key)):
+                    interrupts.append(self._interrupt_turn(key, row["id"], entry))
+        await asyncio.gather(*interrupts)
+        self.kick()
+        return {"queued": queued, "active": active}
+
+    async def _interrupt_turn(self, key, work_id, entry):
+        try:
+            await asyncio.wait_for(entry[0].cancel(), timeout=5)
+        except (OSError, RuntimeError, TimeoutError):
+            row = self.active.get(key)
+            if row and row["id"] == work_id and self.f.peers.get(key) is entry:
+                await self.f.retire(*key)
+
     async def cancel(self, room, member, expected=None):
         key = (room, member)
         active = self.active.get(key)

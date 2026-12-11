@@ -68,7 +68,8 @@ class MemberCalls(unittest.IsolatedAsyncioTestCase):
                 return body["result"]
 
             async def cancel(self):
-                pass
+                if gate := getattr(self, "gate", None):
+                    gate.set()
 
             async def close(self):
                 self.proc.returncode = 0
@@ -91,10 +92,10 @@ class MemberCalls(unittest.IsolatedAsyncioTestCase):
             self.client.headers["Authorization"] = "Bearer " + (await res.json())["deviceToken"]
         self.s = self.host.s
 
-    async def send(self, key, mode, to, text):
+    async def send(self, key, mode, to, text, **options):
         async with self.client.post(
             self.base + "rooms/r/messages",
-            json={"clientMessageId": key, "mode": mode, "recipients": to, "body": text},
+            json={"clientMessageId": key, "mode": mode, "recipients": to, "body": text, **options},
         ) as res:
             self.assertEqual(res.status, 202, await res.text())
 
@@ -219,6 +220,86 @@ class MemberCalls(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((follow["to"], follow["meta"]["callFollowUp"]["intent"]), (["user"], "ask"))
         self.assertIn("[call] Astra 找你交流", next(t for m, t in self.prompts if m == "carbon"))
         self.assertEqual([m for m, _ in self.prompts].count("astra"), 2)
+
+    async def test_independent_round_uses_no_peer_context_or_wakeups(self):
+        async def forbidden_call(peer, room, text):
+            result = await peer.tool("send_message", {"to": ["sol"], "body": "请复核"})
+            self.assertTrue(result["isError"], result)
+            return "Astra 独立回答"
+
+        # Prior peer content and this round's other replies are both public, but are
+        # omitted from the automatic context when member calls are disabled.
+        with self.s.transaction():
+            self.s.post("r", "carbon", "别的成员的历史回复")
+        self.scripts = {"astra": [forbidden_call]}
+        await self.send("root", "fanout", ["astra", "sol"], "独立检查", allowMemberCalls=False)
+        await self.settled(2)
+        self.assertEqual(len(self.prompts), 2)
+        for _, text in self.prompts:
+            for injected in ("send_message", "[call]", "[roster]", "别的成员的历史回复", "Astra 独立回答"):
+                self.assertNotIn(injected, text)
+            self.assertIn("独立检查", text)
+        self.assertIsNone(self.reply_of("root", "carbon"))
+        self.assertEqual(self.s.message("r", "root")["meta"]["allowMemberCalls"], False)
+
+        self.scripts = {"astra": [lambda peer, room, text: "恢复交流"]}
+        await self.send("enabled", "direct", ["astra"], "继续")
+        await self.settled(3)
+        self.assertIn("send_message", self.prompts[-1][1])
+        self.assertIn("[roster]", self.prompts[-1][1])
+
+    async def test_stop_all_clears_running_and_queued_turns_in_one_request(self):
+        started = asyncio.Event()
+
+        async def running(peer, room, text):
+            peer.gate = asyncio.Event()
+            started.set()
+            await peer.gate.wait()
+            return "这条回复不应完成"
+
+        self.scripts = {"astra": [running]}
+        await self.send("active", "direct", ["astra"], "开始")
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await self.send("queued", "direct", ["astra"], "排队")
+        async with self.client.post(self.base + "rooms/r/stop-all", json={}) as res:
+            self.assertEqual(res.status, 200, await res.text())
+            self.assertEqual(await res.json(), {"queued": 1, "active": 1})
+        await self.settled(2)
+        for root in ("active", "queued"):
+            self.assertEqual(self.s.message("r", root)["deliveries"]["astra"], "cancelled")
+        self.assertEqual(len(self.prompts), 1)
+
+        await self.send("new", "direct", ["astra"], "新消息")
+        await self.settled(3)
+        self.assertEqual(self.reply_of("new", "astra")["state"], "done")
+
+    async def test_room_usage_reports_latest_measured_totals_while_a_turn_is_running(self):
+        reported = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def running(peer, room, text):
+            row = self.host.q.active[room, "astra"]
+            with self.s.transaction():
+                for counts in (
+                    {"totalTokens": 30},
+                    {"inputTokens": 40, "outputTokens": 10},
+                ):
+                    self.host.q.trace.step(
+                        room, row["reply"], "usage", "tokens", "usage", "本轮用量", "done", attributes=counts
+                    )
+            reported.set()
+            await finish.wait()
+            return "完成"
+
+        async with self.client.get(self.base + "rooms/r/token-usage") as res:
+            self.assertEqual(await res.json(), {"measuredTurns": 0, "totalTokens": 0})
+        self.scripts = {"astra": [running]}
+        await self.send("usage", "direct", ["astra"], "用量从运行时回传")
+        await asyncio.wait_for(reported.wait(), timeout=5)
+        async with self.client.get(self.base + "rooms/r/token-usage") as res:
+            self.assertEqual(await res.json(), {"measuredTurns": 1, "totalTokens": 50})
+        finish.set()
+        await self.settled(1)
 
     async def test_bad_calls_are_refused_and_the_round_has_a_budget(self):
         member_calls_limit = member_calls.ROUND_CALL_LIMIT

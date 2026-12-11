@@ -12101,6 +12101,11 @@
       },
       "SendRequest": {
         "properties": {
+          "allowMemberCalls": {
+            "default": true,
+            "description": "对话发言是否允许席位互相点名",
+            "type": "boolean"
+          },
           "attachmentIds": {
             "items": {
               "type": "string"
@@ -13596,7 +13601,7 @@
   "info": {
     "description": "API v1，路径在运行 AgentsHost 的 Windows 或 Ubuntu 主机上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
     "title": "AgentsHost Local API",
-    "version": "1.14.0"
+    "version": "1.15.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -31428,6 +31433,76 @@
         ]
       }
     },
+    "/api/v1/rooms/{roomId}/stop-all": {
+      "post": {
+        "operationId": "stopAllRoomWork",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "active": {
+                      "type": "integer"
+                    },
+                    "queued": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "queued",
+                    "active"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "停止本桌进行中与排队的任务",
+        "tags": [
+          "rooms"
+        ],
+        "x-capability": "rooms.stopAll"
+      }
+    },
     "/api/v1/rooms/{roomId}/suggestions": {
       "get": {
         "operationId": "listSuggestions",
@@ -31639,6 +31714,73 @@
           "rooms"
         ],
         "x-capability": "board.collaboration"
+      }
+    },
+    "/api/v1/rooms/{roomId}/token-usage": {
+      "get": {
+        "operationId": "getRoomTokenUsage",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "measuredTurns": {
+                      "type": "integer"
+                    },
+                    "totalTokens": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "measuredTurns",
+                    "totalTokens"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "读取本桌已记录的 Token 用量",
+        "tags": [
+          "rooms"
+        ],
+        "x-capability": "rooms.tokenUsage"
       }
     },
     "/api/v1/rooms/{roomId}/turns": {
