@@ -3,12 +3,16 @@
 #include <cstring>
 #include <flutter_linux/flutter_linux.h>
 
+#include "desktop_notifications.h"
+#include "desktop_tray.h"
 #include "flutter/generated_plugin_registrant.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   FlMethodChannel* window_channel;
+  DesktopTray* tray;
+  DesktopNotifications* notifications;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -25,28 +29,63 @@ static void window_method_call_cb(FlMethodChannel* channel,
                                   FlMethodCall* method_call,
                                   gpointer user_data) {
   (void)channel;
-  (void)user_data;
+  MyApplication* self = MY_APPLICATION(user_data);
   const gchar* method = fl_method_call_get_name(method_call);
+  FlValue* args = fl_method_call_get_args(method_call);
+  if (args != nullptr && fl_value_get_type(args) != FL_VALUE_TYPE_MAP) {
+    args = nullptr;
+  }
+  const auto lookup = [args](const char* key, FlValueType type) -> FlValue* {
+    FlValue* value = args == nullptr ? nullptr : fl_value_lookup_string(args, key);
+    return value != nullptr && fl_value_get_type(value) == type ? value : nullptr;
+  };
+  const bool quit = std::strcmp(method, "quitApp") == 0;
   g_autoptr(FlMethodResponse) response = nullptr;
 
   if (std::strcmp(method, "setCaption") == 0) {
-    FlValue* args = fl_method_call_get_args(method_call);
-    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
-      FlValue* dark_val = fl_value_lookup_string(args, "dark");
-      if (dark_val != nullptr &&
-          fl_value_get_type(dark_val) == FL_VALUE_TYPE_BOOL) {
-        apply_gtk_dark_theme(fl_value_get_bool(dark_val));
-      }
+    if (FlValue* dark = lookup("dark", FL_VALUE_TYPE_BOOL)) {
+      apply_gtk_dark_theme(fl_value_get_bool(dark));
     }
-    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
-  } else {
+  } else if (std::strcmp(method, "setTrayConfig") == 0) {
+    if (FlValue* close = lookup("closeToTray", FL_VALUE_TYPE_BOOL)) {
+      FlValue* tooltip = lookup("tooltip", FL_VALUE_TYPE_STRING);
+      self->tray->Configure(fl_value_get_bool(close),
+                            tooltip == nullptr ? nullptr
+                                               : fl_value_get_string(tooltip));
+    }
+  } else if (std::strcmp(method, "hideToTray") == 0) {
+    if (!self->tray->Hide()) {
+      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+          "tray-unavailable", "No system tray is available.", nullptr));
+    }
+  } else if (std::strcmp(method, "showNotification") == 0) {
+    self->notifications->Show(args);
+  } else if (std::strcmp(method, "cancelNotification") == 0) {
+    if (FlValue* tag = lookup("tag", FL_VALUE_TYPE_STRING)) {
+      self->notifications->Cancel(fl_value_get_string(tag));
+    }
+  } else if (std::strcmp(method, "cancelAllNotifications") == 0) {
+    self->notifications->CancelAll();
+  } else if (std::strcmp(method, "notificationsAllowed") == 0) {
+    g_autoptr(FlValue) allowed =
+        fl_value_new_bool(self->notifications->Available());
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(allowed));
+  } else if (!quit) {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
 
+  if (response == nullptr) {
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  }
   g_autoptr(GError) error = nullptr;
   if (!fl_method_call_respond(method_call, response, &error)) {
     g_warning("Failed to respond to window method call: %s", error->message);
   }
+  if (quit) self->tray->Quit();
+}
+
+static gboolean window_delete_cb(GtkWidget*, GdkEvent*, MyApplication* self) {
+  return self->tray != nullptr && self->tray->HideOnClose();
 }
 
 // Called when first Flutter frame received.
@@ -58,19 +97,31 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  GtkWindow* existing = gtk_application_get_active_window(GTK_APPLICATION(self));
+  if (existing != nullptr) {
+    gtk_window_present(existing);
+    return;
+  }
 
   apply_gtk_dark_theme(TRUE);
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  // FlView installs Flutter's exit handler on realize. Handle tray closes first.
+  g_signal_connect(window, "delete-event", G_CALLBACK(window_delete_cb), self);
   gtk_window_set_default_size(window, 1440, 900);
   gtk_window_set_title(window, "Agents");
   gtk_window_set_icon_name(window, "dev.agents.agents_client");
   g_autofree gchar* executable = g_file_read_link("/proc/self/exe", nullptr);
+  g_autofree gchar* icon = nullptr;
   if (executable != nullptr) {
     g_autofree gchar* directory = g_path_get_dirname(executable);
-    g_autofree gchar* icon = g_build_filename(directory, "data", "agents.png", nullptr);
-    gtk_window_set_icon_from_file(window, icon, nullptr);
+    icon = g_build_filename(directory, "data", "agents.png", nullptr);
+    if (g_file_test(icon, G_FILE_TEST_IS_REGULAR)) {
+      gtk_window_set_icon_from_file(window, icon, nullptr);
+    } else {
+      g_clear_pointer(&icon, g_free);
+    }
   }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
@@ -98,6 +149,10 @@ static void my_application_activate(GApplication* application) {
   g_clear_object(&self->window_channel);
   self->window_channel = fl_method_channel_new(messenger, "agents/window",
                                                FL_METHOD_CODEC(codec));
+  const char* desktop_icon = icon != nullptr ? icon : APPLICATION_ID;
+  self->tray = new DesktopTray(window, desktop_icon);
+  self->notifications =
+      new DesktopNotifications(window, self->window_channel, desktop_icon);
   fl_method_channel_set_method_call_handler(
       self->window_channel, window_method_call_cb, self, nullptr);
 
@@ -136,9 +191,15 @@ static void my_application_startup(GApplication* application) {
 
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application shutdown.
+  MyApplication* self = MY_APPLICATION(application);
+  if (self->window_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->window_channel, nullptr,
+                                             nullptr, nullptr);
+  }
+  delete self->notifications;
+  self->notifications = nullptr;
+  delete self->tray;
+  self->tray = nullptr;
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }

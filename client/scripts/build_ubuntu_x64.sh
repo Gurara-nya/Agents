@@ -94,6 +94,7 @@ Priority: optional
 Architecture: amd64
 Installed-Size: ${INSTALLED_KB}
 Depends: libgtk-3-0t64 | libgtk-3-0, libstdc++6, libgl1
+Recommends: libayatana-appindicator3-1
 Maintainer: Agents <dev@agents.local>
 Description: Agents multi-AI project room desktop client
  Native Flutter desktop client for connecting to the Agents room-server.

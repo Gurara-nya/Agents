@@ -40,7 +40,7 @@ class AppSettings extends ChangeNotifier {
   /// 行内灰字淡入与采纳确认动效（当 reduceMotion=true 时自动降级）。
   bool autocompleteAnimations = true;
 
-  /// Windows 桌面端点击关闭按钮时最小化到系统托盘，保持后台连接（右键托盘图标可完全退出）。
+  /// 支持托盘的桌面端关闭窗口时隐藏至托盘，保持后台连接。
   bool closeToTray = true;
 
   /// 输入区显示旧版发送方式（接力、看板协作）。默认隐藏，只保留「对话 / 讨论 / 指挥」。
