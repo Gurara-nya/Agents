@@ -1,4 +1,3 @@
-import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +12,7 @@ import 'host_folder_picker.dart';
 import 'sheet.dart';
 import '../widgets/fit_text.dart';
 import '../widgets/orbit_loading.dart';
+import '../../core/platform.dart';
 
 enum ProjectSheetTab {
   open('打开项目'),
@@ -90,7 +90,7 @@ class _ProjectSheetBodyState extends State<_ProjectSheetBody> {
     final n = name.trim();
     if (p.isEmpty) return n;
     if (n.isEmpty) return p;
-    final sep = p.contains('\\') || Platform.isWindows ? '\\' : '/';
+    final sep = p.contains('\\') || NativePlatform.isWindows ? '\\' : '/';
     return '$p$sep$n';
   }
 

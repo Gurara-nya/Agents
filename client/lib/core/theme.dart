@@ -1,7 +1,7 @@
-import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'platform.dart';
 
 /// 设计令牌（v2 · Liquid Glass × macOS）。
 ///
@@ -302,7 +302,7 @@ abstract final class Radii {
 abstract final class AppFonts {
   static String? get family {
     if (kIsWeb) return null;
-    if (Platform.isWindows) return 'Noto Sans SC';
+    if (NativePlatform.isWindows) return 'Noto Sans SC';
     return null;
   }
 
@@ -320,8 +320,8 @@ abstract final class AppFonts {
 
   static String get mono {
     if (kIsWeb) return 'monospace';
-    if (Platform.isWindows) return 'Cascadia Mono';
-    if (Platform.isMacOS || Platform.isIOS) return 'Menlo';
+    if (NativePlatform.isWindows) return 'Cascadia Mono';
+    if (NativePlatform.isMacOS || NativePlatform.isIOS) return 'Menlo';
     return 'monospace';
   }
 

@@ -1,4 +1,3 @@
-import 'dart:io';
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/models.dart';
 import '../state/app_controller.dart';
 import '../state/room_controller.dart';
+import 'platform.dart';
 
 /// 文件分类与视觉样式（用于 Markdown 文件胶囊、文件列表与预览顶栏）。
 @immutable
@@ -444,7 +444,7 @@ ResolvedFileRef resolveFileRef(
         }
       }
     }
-    final nativeAbs = Platform.isWindows ? cleaned.replaceAll('/', r'\') : cleaned;
+    final nativeAbs = NativePlatform.isWindows ? cleaned.replaceAll('/', r'\') : cleaned;
     if (bestProject != null && bestRel != null) {
       return ResolvedFileRef(
         rawPath: cleaned,

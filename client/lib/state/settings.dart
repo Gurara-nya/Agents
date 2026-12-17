@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/autocomplete_models.dart';
 import 'connections.dart';
 import 'prefs_store.dart';
+import '../core/platform.dart';
 
 export 'connections.dart' show SavedConnection;
 
@@ -19,7 +19,7 @@ enum ChatLayout { timeline, flow, orchestrator }
 class AppSettings extends ChangeNotifier {
   AppSettings({PrefsStore? store})
       : _store = store ?? PrefsStore(),
-        glass = !Platform.isAndroid,
+        glass = !NativePlatform.isWeb && !NativePlatform.isAndroid,
         deviceName = _defaultDeviceName() {
     _loadFromStore();
   }
@@ -342,7 +342,7 @@ class AppSettings extends ChangeNotifier {
       _ => 'Linux',
     };
     try {
-      final host = Platform.localHostname;
+      final host = NativePlatform.localHostname;
       if (host.isNotEmpty && host != 'localhost') return '$host · $os';
     } on Object {
       // 部分平台拿不到主机名

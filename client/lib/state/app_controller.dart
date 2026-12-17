@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -562,12 +561,12 @@ class AppController extends ChangeNotifier {
   bool hasFeature(String feature) => capabilities.has(feature);
   bool get sharedWrites => capabilities.sharedWrites;
   // 手机永远不和主机在同一台设备上：用数据线转发时地址虽然也是 127.0.0.1，文件仍在电脑上。
-  bool get isLocalHost => isDemo || (!isPhone && (remote?.isLoopback ?? false));
+  bool get isLocalHost => isDemo || (!NativePlatform.isWeb && !isPhone && (remote?.isLoopback ?? false));
 
   /// 仅当连接的是本机回环宿主（非远程/反代）时，才展示“打开文件所在位置”。
   /// 优先走宿主 `files.revealLocal` 接口；若运行中的本机 Windows 宿主尚未升级该接口，回退原生资源管理器定位。
   bool get canRevealLocalFiles =>
-      isDemo || (isLocalHost && (capabilities.localClient != false) && (capabilities.revealLocal || Platform.isWindows));
+      isDemo || (isLocalHost && (capabilities.localClient != false) && (capabilities.revealLocal || NativePlatform.isWindows));
   Project? get project => projects.where((p) => p.id == projectId).firstOrNull;
   Room? get room => roomId == null ? null : _rooms[roomId!];
   RoomController? get roomController => roomId == null ? null : _controllers[roomId!];
@@ -763,7 +762,7 @@ class AppController extends ChangeNotifier {
       _recomputeMood();
       // 连上主机后才知道去哪里检查更新（主机连着的转发服务器）：到时间了就查一次。
       final checked = updates.lastCheck;
-      if (backend is RemoteBackend &&
+      if (!NativePlatform.isWeb && backend is RemoteBackend &&
           settings.autoCheckUpdates &&
           (checked == null || DateTime.now().difference(checked) > UpdateController.checkEvery)) {
         unawaited(updates.check(quiet: true));

@@ -1,7 +1,7 @@
 import 'dart:collection';
-import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
+import 'platform.dart';
 
 /// 客户端诊断日志环形缓冲（F8）：替代静默吞错，供设置页「复制诊断信息」一键导出。
 @immutable
@@ -68,7 +68,7 @@ class DiagLog {
       ..writeln('# Agents Client Diagnostics')
       ..writeln('- generatedAt: ${DateTime.now().toIso8601String()}')
       ..writeln('- clientVersion: $clientVersion')
-      ..writeln('- os: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}')
+      ..writeln('- os: ${NativePlatform.operatingSystem} ${NativePlatform.operatingSystemVersion}')
       ..writeln('- mode: ${isDemo ? 'demo' : 'remote'}')
       ..writeln('- serverUrl: ${isDemo ? 'local-mock' : serverUrl}')
       ..writeln('- deviceName: $deviceName')

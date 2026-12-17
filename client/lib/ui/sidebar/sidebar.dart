@@ -1,4 +1,3 @@
-import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -21,6 +20,7 @@ import '../widgets/common.dart';
 import '../widgets/member_avatar.dart';
 import '../widgets/orbit_loading.dart';
 import '../widgets/ultra_switch.dart';
+import '../../core/platform.dart';
 
 /// 左栏（macOS 源列表风格）：项目切换 · 圆桌 · 成员 · 底部状态条。
 ///
@@ -38,7 +38,7 @@ class Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final rowHeight = framed ? 32.0 : 44.0;
-    final topInset = framed && Platform.isMacOS ? 26.0 : 0.0;
+    final topInset = framed && NativePlatform.isMacOS ? 26.0 : 0.0;
 
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

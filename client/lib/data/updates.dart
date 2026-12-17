@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../core/sha256.dart';
 import 'backend.dart';
 import 'relay.dart';
+import '../core/platform.dart';
 
 /// 去哪里检查更新：转发服务器上的 `/updates/v1/`，证书按指纹固定（和经转发连接主机时一样）。
 @immutable
@@ -161,7 +162,7 @@ Future<File> downloadUpdate(
     throw const BackendException('更新清单中的安装包文件名无效');
   }
   await dir.create(recursive: true);
-  final target = File('${dir.path}${Platform.pathSeparator}${file.name}');
+  final target = File('${dir.path}${NativePlatform.pathSeparator}${file.name}');
   Future<bool> matches(File candidate) async =>
       await candidate.exists() && await candidate.length() == file.size && await sha256OfFile(candidate) == file.sha256;
   if (await matches(target)) {
@@ -170,7 +171,7 @@ Future<File> downloadUpdate(
   }
   // Older Android builds used Dart's temporary directory (usually code_cache).
   if (legacyDirectory != null && legacyDirectory.path != dir.path && !await target.exists()) {
-    final previous = File('${legacyDirectory.path}${Platform.pathSeparator}${file.name}');
+    final previous = File('${legacyDirectory.path}${NativePlatform.pathSeparator}${file.name}');
     try {
       if (await matches(previous)) {
         await previous.rename(target.path);

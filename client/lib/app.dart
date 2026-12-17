@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -15,11 +14,13 @@ import 'state/app_controller.dart';
 import 'state/notification_center.dart';
 import 'state/settings.dart';
 import 'ui/connect/connect_screen.dart';
+import 'ui/connect/web_connect_screen.dart';
 import 'ui/widgets/page_reveal.dart';
 import 'ui/widgets/toast.dart';
 import 'ui/shell/pip_view.dart';
 import 'ui/shell/workspace_shell.dart';
 import 'ui/widgets/ambient_background.dart';
+import 'core/platform.dart';
 
 class AgentsApp extends StatefulWidget {
   const AgentsApp({
@@ -57,14 +58,18 @@ class _AgentsAppState extends State<AgentsApp> {
   void initState() {
     super.initState();
     SystemBridge.instance.install();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _notices.start();
-    });
+    if (!NativePlatform.isWeb) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _notices.start();
+      });
+    }
     if (widget.host!=null) _settings.serverUrl=widget.host!;
     _settings.addListener(_applyCacheLimit);
     _applyCacheLimit();
     // 自动检查更新（设置里可以关掉）；测试和演示启动时不检查。
-    if (!widget.demo && Platform.environment['FLUTTER_TEST'] != 'true') _app.updates.start();
+    if (!NativePlatform.isWeb && !widget.demo && NativePlatform.environment['FLUTTER_TEST'] != 'true') {
+      _app.updates.start();
+    }
     _settings.themeMode = widget.themeMode;
     _settings.chatLayout = widget.layout;
     if (widget.demo) {
@@ -151,7 +156,9 @@ class _Root extends StatelessWidget {
             )),
           ),
         if (!app.connected)
-          ConnectScreen(key: const ValueKey('connect'), onDemoConnected: onDemoConnected),
+          NativePlatform.isWeb
+              ? const WebConnectScreen()
+              : ConnectScreen(key: const ValueKey('connect'), onDemoConnected: onDemoConnected),
       ],
     );
   }
@@ -177,7 +184,7 @@ class _WindowChromeState extends State<_WindowChrome> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final c = context.colors;
-    if ((Platform.isWindows || Platform.isLinux) && _applied != c.bg) {
+    if ((NativePlatform.isWindows || NativePlatform.isLinux) && _applied != c.bg) {
       _applied = c.bg;
       // Windows（windows/runner/flutter_window.cpp）与 Linux（linux/runner/my_application.cc）实现；没有实现时静默忽略。
       _channel.invokeMethod<void>('setCaption', {'dark': c.isDark, 'color': c.bg.toARGB32()}).catchError((Object _) {});
@@ -207,7 +214,7 @@ class _WindowChromeState extends State<_WindowChrome> {
   }
 
   void _syncTray() {
-    if (!Platform.isWindows) return;
+    if (!NativePlatform.isWindows) return;
     final app = _app;
     if (app == null) return;
     final closeToTray = app.settings.closeToTray;

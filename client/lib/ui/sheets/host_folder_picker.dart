@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +13,7 @@ import '../widgets/common.dart';
 import '../widgets/orbit_loading.dart';
 import 'sheet.dart';
 import '../widgets/fit_text.dart';
+import '../../core/platform.dart';
 
 /// 选主机上的目录（项目目录、新项目的父目录、工作目录）。
 ///
@@ -29,7 +29,7 @@ Future<String?> pickHostFolder(
   String confirmLabel = '选择这个文件夹',
 }) async {
   final app = AppScope.read(context);
-  if (!app.isDemo && app.isLocalHost && Platform.isWindows) {
+  if (!app.isDemo && app.isLocalHost && NativePlatform.isWindows) {
     return RemoteBackend.platform.invokeMethod<String>('pickDirectory');
   }
   if (!app.canBrowseHost) {

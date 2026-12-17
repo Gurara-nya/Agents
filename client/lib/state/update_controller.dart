@@ -11,6 +11,7 @@ import '../data/relay.dart';
 import '../data/remote_backend.dart';
 import '../data/updates.dart';
 import 'settings.dart';
+import '../core/platform.dart';
 
 enum UpdateStage { idle, checking, upToDate, available, downloading, downloaded, failed }
 
@@ -50,7 +51,7 @@ class UpdateController extends ChangeNotifier {
   bool openingInstaller = false;
 
   String get _platform =>
-      platform ?? (Platform.isIOS ? 'ios' : Platform.isAndroid ? 'android' : Platform.isWindows ? 'windows' : 'linux');
+      platform ?? (NativePlatform.isIOS ? 'ios' : NativePlatform.isAndroid ? 'android' : NativePlatform.isWindows ? 'windows' : 'linux');
 
   /// 这台设备的客户端安装包。
   UpdateFile? get package => switch (_platform) {
@@ -149,8 +150,8 @@ class UpdateController extends ChangeNotifier {
       if (path == null || path.isEmpty) throw const BackendException('无法取得 Android 更新目录');
       return Directory(path);
     }
-    final env = Platform.environment;
-    if (Platform.isWindows) {
+    final env = NativePlatform.environment;
+    if (NativePlatform.isWindows) {
       final local = env['LOCALAPPDATA'] ?? env['APPDATA'] ?? Directory.systemTemp.path;
       return Directory('$local\\Agents\\updates');
     }
@@ -178,7 +179,7 @@ class UpdateController extends ChangeNotifier {
         src,
         file,
         await _downloadDir(),
-        legacyDirectory: Platform.isAndroid ? Directory('${Directory.systemTemp.path}/updates') : null,
+        legacyDirectory: NativePlatform.isAndroid ? Directory('${Directory.systemTemp.path}/updates') : null,
         cancel: _cancel,
         onProgress: (got, all) {
           received = got;
@@ -246,7 +247,7 @@ class UpdateController extends ChangeNotifier {
         case 'zip':
           return await _installWindowsZip(file, latest?.version ?? 'new');
         default:
-          await Process.start(Platform.isMacOS ? 'open' : 'xdg-open', [file.parent.path], mode: ProcessStartMode.detached);
+          await Process.start(NativePlatform.isMacOS ? 'open' : 'xdg-open', [file.parent.path], mode: ProcessStartMode.detached);
           return '安装包在 ${file.path}';
       }
     } on Object catch (e) {
@@ -258,7 +259,7 @@ class UpdateController extends ChangeNotifier {
   /// Windows 一体包：解压到当前文件夹旁边的「Agents-版本号」，退出后由一个隐藏的 PowerShell 打开新版本。
   /// 设置、配对和本机缓存都不在程序文件夹里，新版本直接沿用。
   Future<String> _installWindowsZip(File zip, String version) async {
-    final current = File(Platform.resolvedExecutable).parent;
+    final current = File(NativePlatform.resolvedExecutable).parent;
     final dest = Directory('${current.parent.path}\\Agents-$version');
     if (dest.path.toLowerCase() == current.path.toLowerCase()) return '已经是这个版本';
     if (await dest.exists()) await dest.delete(recursive: true);

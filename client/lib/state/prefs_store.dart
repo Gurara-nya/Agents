@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../core/diagnostics.dart';
+import '../core/browser_support.dart';
+import '../core/platform.dart';
 
 /// 零第三方依赖的本机偏好持久化（F4）：
 /// 使用临时文件 + 原子替换写入 `%APPDATA%\Agents\prefs.json`（Windows）
@@ -10,40 +12,41 @@ import '../core/diagnostics.dart';
 class PrefsStore {
   PrefsStore({File? file, bool? enabled})
       : _file = file ?? _defaultFile(),
-        _enabled = enabled ?? (file != null || Platform.environment['FLUTTER_TEST'] != 'true');
+        _enabled = enabled ?? (file != null || NativePlatform.environment['FLUTTER_TEST'] != 'true');
 
   final File? _file;
   final bool _enabled;
   Future<void> _writeQueue = Future<void>.value();
 
-  bool get enabled => _enabled && _file != null;
+  bool get enabled => _enabled && (NativePlatform.isWeb || _file != null);
   String? get path => _file?.path;
 
   static File? _defaultFile() {
+    if (NativePlatform.isWeb) return null;
     try {
-      if (Platform.isWindows) {
-        final appData = Platform.environment['APPDATA'] ?? Platform.environment['LOCALAPPDATA'];
+      if (NativePlatform.isWindows) {
+        final appData = NativePlatform.environment['APPDATA'] ?? NativePlatform.environment['LOCALAPPDATA'];
         if (appData == null || appData.isEmpty) return null;
         return File('$appData\\Agents\\prefs.json');
       }
-      if (Platform.isAndroid) {
+      if (NativePlatform.isAndroid) {
         // 应用私有目录（/data/user/<用户>/<包名>）；系统临时目录就在它下面。
         final data = Directory.systemTemp.parent;
         if (!data.path.contains('/data/')) return null;
         return File('${data.path}/files/agents/prefs.json');
       }
-      if (Platform.isIOS) {
+      if (NativePlatform.isIOS) {
         return File('${Directory.systemTemp.parent.path}/Library/Application Support/Agents/prefs.json');
       }
-      if (Platform.isMacOS) {
-        final home = Platform.environment['HOME'];
+      if (NativePlatform.isMacOS) {
+        final home = NativePlatform.environment['HOME'];
         if (home == null || home.isEmpty) return null;
         return File('$home/Library/Application Support/Agents/prefs.json');
       }
-      final xdg = Platform.environment['XDG_CONFIG_HOME'];
+      final xdg = NativePlatform.environment['XDG_CONFIG_HOME'];
       final base = (xdg != null && xdg.isNotEmpty)
           ? xdg
-          : (Platform.environment['HOME'] != null ? '${Platform.environment['HOME']}/.config' : null);
+          : (NativePlatform.environment['HOME'] != null ? '${NativePlatform.environment['HOME']}/.config' : null);
       if (base == null || base.isEmpty) return null;
       return File('$base/agents/prefs.json');
     } on Object catch (e) {
@@ -54,11 +57,12 @@ class PrefsStore {
 
   Map<String, Object?> readSync() {
     if (!enabled) return const {};
-    final file = _file!;
     try {
-      if (!file.existsSync()) return const {};
-      final raw = file.readAsStringSync();
-      if (raw.trim().isEmpty) return const {};
+      final file = _file;
+      final raw = NativePlatform.isWeb
+          ? readBrowserPrefs()
+          : file != null && file.existsSync() ? file.readAsStringSync() : null;
+      if (raw == null || raw.trim().isEmpty) return const {};
       final decoded = jsonDecode(raw);
       return decoded is Map ? decoded.cast<String, Object?>() : const {};
     } on Object catch (e) {
@@ -76,9 +80,13 @@ class PrefsStore {
   }
 
   Future<void> _writeSerial(Map<String, Object?> data) async {
-    final file = _file!;
     File? tmp;
     try {
+      if (NativePlatform.isWeb) {
+        writeBrowserPrefs(jsonEncode(data));
+        return;
+      }
+      final file = _file!;
       final parent = file.parent;
       if (!parent.existsSync()) {
         await parent.create(recursive: true);

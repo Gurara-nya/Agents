@@ -1,4 +1,3 @@
-import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +6,7 @@ import 'app.dart';
 import 'state/settings.dart';
 import 'ui/widgets/page_reveal.dart';
 import 'ui/windows/app_windows.dart';
+import 'core/platform.dart';
 
 /// 桌面端支持命令行参数：
 ///   --demo       启动后直接进入演示模式
@@ -18,7 +18,7 @@ import 'ui/windows/app_windows.dart';
 void main(List<String> args) {
   enableMultiWindow(args);
   WidgetsFlutterBinding.ensureInitialized();
-  if (Platform.isAndroid) {
+  if (NativePlatform.isAndroid) {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
   final host = args.where((v)=>v.startsWith('--host=')).firstOrNull;
@@ -37,7 +37,7 @@ void main(List<String> args) {
   // 多窗口：主窗口之外，工作过程等页面可以各开一个原生窗口。
   final dark = theme == ThemeMode.dark ||
       (theme == ThemeMode.system && WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark);
-  final entry = StartupSurface(dark: dark, child: app);
+  final entry = NativePlatform.isWeb ? app : StartupSurface(dark: dark, child: app);
   if (AppWindows.instance.supported) {
     runWidget(MultiWindowRoot(app: entry));
   } else {

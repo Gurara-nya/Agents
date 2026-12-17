@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,6 +22,7 @@ import 'update_pane.dart';
 import 'whats_new_sheet.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
+import '../../core/platform.dart';
 
 enum SettingsTab {
   general('常规'),
@@ -71,7 +70,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
       if (app.isDemo || caps.hostUsage) SettingsTab.usage,
       if (app.isDemo || caps.hostAutomations || caps.runtimesAcpProfiles) SettingsTab.automations,
       SettingsTab.connection,
-      SettingsTab.update,
+      if (!NativePlatform.isWeb) SettingsTab.update,
     ];
     final activeTab = visibleTabs.contains(_tab) ? _tab : SettingsTab.general;
 
@@ -246,7 +245,7 @@ class _GeneralTab extends StatelessWidget {
             onChanged: (v) => s.update((x) => x.autocompleteAnimations = v),
           ),
         ),
-        if (Platform.isWindows) ...[
+        if (NativePlatform.isWindows) ...[
           const SizedBox(height: 12),
           const SectionLabel('窗口与系统托盘'),
           SheetRow(
@@ -309,7 +308,7 @@ class _NotificationsSection extends StatefulWidget {
 class _NotificationsSectionState extends State<_NotificationsSection> {
   bool? _allowed;
 
-  bool get _android => defaultTargetPlatform == TargetPlatform.android;
+  bool get _android => NativePlatform.isAndroid;
 
   @override
   void initState() {
@@ -508,7 +507,7 @@ class _ConnectionTab extends StatelessWidget {
                 app.disconnect();
               },
               icon: const Icon(Icons.logout_rounded, size: 18),
-              label: Text(app.isDemo ? '断开连接' : '断开 · 切换主机'),
+              label: Text(app.isDemo || NativePlatform.isWeb ? '断开连接' : '断开 · 切换主机'),
             ),
           ],
         ),
@@ -516,13 +515,13 @@ class _ConnectionTab extends StatelessWidget {
         Text(
           [
             'Agents $kClientVersion',
-            Platform.isWindows
+            NativePlatform.isWindows
                 ? 'Windows 客户端'
-                : Platform.isAndroid
+                : NativePlatform.isAndroid
                     ? 'Android 客户端'
-                    : Platform.isLinux
+                    : NativePlatform.isLinux
                         ? 'Linux 客户端'
-                        : Platform.isMacOS
+                        : NativePlatform.isMacOS
                             ? 'macOS 客户端'
                             : '客户端',
             if (app.host?.version != null && app.host!.version.isNotEmpty) '主机 ${app.host!.version}',

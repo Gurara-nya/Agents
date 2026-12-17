@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:io' show Platform, Process;
+import 'dart:io' show Process;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +15,8 @@ import '../sheets/file_preview_sheet.dart';
 import 'common.dart';
 import 'fit_text.dart';
 import 'toast.dart';
+import '../../core/platform.dart';
+import '../../core/browser_support.dart';
 
 /// 轻量 Markdown：段落、标题、列表、勾选项、引用、行内代码、加粗、文件/网页链接胶囊和带高亮的代码块。
 /// 流式输出时传入 [caretColor]，在文字末尾显示闪烁光标。
@@ -618,7 +620,11 @@ class _WebLinkChipState extends State<_WebLinkChip> {
       Toasts.of(context).show('不支持打开此链接格式');
       return;
     }
-    if (Platform.isWindows) {
+    if (NativePlatform.isWeb) {
+      openBrowserLink(Uri.parse(safeUrl));
+      return;
+    }
+    if (NativePlatform.isWindows) {
       // 使用 rundll32 url.dll,FileProtocolHandler 直接交给系统默认浏览器，绕过 cmd.exe 对 &/|/^ 等元字符的解析。
       unawaited(Process.start('rundll32', ['url.dll,FileProtocolHandler', safeUrl], runInShell: false).then(
         (_) {},
@@ -629,7 +635,7 @@ class _WebLinkChipState extends State<_WebLinkChip> {
           }
         },
       ));
-    } else if (Platform.isAndroid) {
+    } else if (NativePlatform.isAndroid) {
       unawaited(const MethodChannel('agents/window').invokeMethod<bool>('openUrl', {'url': safeUrl}).then(
         (opened) {
           if (opened == true) return;

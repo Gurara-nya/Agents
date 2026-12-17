@@ -69,12 +69,12 @@ abstract final class DeviceTokens {
 /// 没有原生凭据通道的平台：配置目录里的小文件，写入前先收紧权限再原子替换。
 abstract final class _FileTokens {
   static File? get _file {
-    if (Platform.environment['FLUTTER_TEST'] == 'true') return null;
-    final home = Platform.environment['HOME'];
-    if (Platform.isMacOS) {
+    if (NativePlatform.environment['FLUTTER_TEST'] == 'true') return null;
+    final home = NativePlatform.environment['HOME'];
+    if (NativePlatform.isMacOS) {
       return home == null || home.isEmpty ? null : File('$home/Library/Application Support/Agents/device-tokens.json');
     }
-    final xdg = Platform.environment['XDG_CONFIG_HOME'];
+    final xdg = NativePlatform.environment['XDG_CONFIG_HOME'];
     final base = xdg != null && xdg.isNotEmpty ? xdg : (home != null && home.isNotEmpty ? '$home/.config' : null);
     return base == null ? null : File('$base/agents/device-tokens.json');
   }
@@ -102,7 +102,7 @@ abstract final class _FileTokens {
     await file.parent.create(recursive: true);
     final staged = File('${file.path}.tmp.$pid');
     await staged.writeAsString('');
-    if (!Platform.isWindows) await Process.run('chmod', ['600', staged.path]);
+    if (!NativePlatform.isWindows) await Process.run('chmod', ['600', staged.path]);
     await staged.writeAsString(jsonEncode(tokens), flush: true);
     await staged.rename(file.path);
   }

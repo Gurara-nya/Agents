@@ -1,11 +1,12 @@
 import 'dart:async';
-import 'dart:io' show File, Platform;
+import 'dart:io' show File;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/file_links.dart';
+import '../../core/browser_support.dart';
 import '../../core/format.dart';
 import '../../core/platform.dart';
 import '../../core/motion.dart';
@@ -646,6 +647,24 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       Toasts.of(context).show('单条消息最多附加 16 个文件');
       return;
     }
+    if (NativePlatform.isWeb) {
+      try {
+        final files = await pickBrowserFiles(_maxAttachments - _attachments.length);
+        for (final file in files) {
+          if (!mounted || widget.room != room || _attachments.length >= _maxAttachments) break;
+          if (file.size > _maxAttachmentBytes) {
+            Toasts.of(context).show('${file.name} 超过 25 MB 上限，已跳过');
+            continue;
+          }
+          final bytes = await file.read();
+          if (!mounted || widget.room != room) return;
+          await _uploadBytes(file.name, bytes);
+        }
+      } on Object catch (error) {
+        if (mounted) Toasts.of(context).show('读取附件失败 · $error');
+      }
+      return;
+    }
     List<String> paths = const [];
     if (hasNativeBridge) {
       try {
@@ -965,7 +984,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     if (key == LogicalKeyboardKey.keyV &&
         HardwareKeyboard.instance.isControlPressed &&
         HardwareKeyboard.instance.isShiftPressed &&
-        Platform.isWindows) {
+        NativePlatform.isWindows) {
       unawaited(_pasteClipboardImage());
       return KeyEventResult.handled;
     }
@@ -1805,7 +1824,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
                     badge: _attachments.length,
                     onTap: _pickFiles,
                   ),
-                  if (Platform.isWindows)
+                  if (NativePlatform.isWindows)
                     IconAction(
                       icon: Icons.add_photo_alternate_outlined,
                       size: 30,

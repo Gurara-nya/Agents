@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/file_links.dart';
+import '../../core/browser_support.dart';
 import '../../core/motion.dart';
 import '../../core/platform.dart';
 import '../../core/theme.dart';
@@ -165,7 +166,7 @@ String? _deriveLocalAbsPath(AppController app, PreviewTarget target) {
     }
   }
   if (target.path != null && isAbsoluteFilePath(target.path!)) {
-    return Platform.isWindows ? target.path!.replaceAll('/', r'\') : target.path!;
+    return NativePlatform.isWindows ? target.path!.replaceAll('/', r'\') : target.path!;
   }
   return null;
 }
@@ -203,14 +204,18 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
       bytes = res.$1;
       filename = res.$2;
     }
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (NativePlatform.isWeb) {
+      saveBrowserFile(filename, bytes);
+      return;
+    }
+    if (NativePlatform.isAndroid || NativePlatform.isIOS) {
       // 系统“另存为”：用户选位置，原生侧把内容写进去；取消时返回 null。
       final saved = await RemoteBackend.platform.invokeMethod<String>('saveBytes', {'filename': filename, 'bytes': bytes});
       if (saved != null) toasts.show('已保存：$saved');
       return;
     }
     String? destPath;
-    if (Platform.isWindows) {
+    if (NativePlatform.isWindows) {
       try {
         destPath = await RemoteBackend.platform.invokeMethod<String>('saveFile', {'filename': filename});
         if (destPath == null) return; // 用户取消保存
@@ -221,18 +226,18 @@ Future<void> downloadPreviewTarget(BuildContext context, PreviewTarget rawTarget
       }
     }
     if (destPath == null) {
-      final home = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? Directory.systemTemp.path;
-      final dir = Directory('$home${Platform.pathSeparator}Downloads');
+      final home = NativePlatform.environment['USERPROFILE'] ?? NativePlatform.environment['HOME'] ?? Directory.systemTemp.path;
+      final dir = Directory('$home${NativePlatform.pathSeparator}Downloads');
       if (!dir.existsSync()) dir.createSync(recursive: true);
       final safeName = filename.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
-      destPath = '${dir.path}${Platform.pathSeparator}$safeName';
+      destPath = '${dir.path}${NativePlatform.pathSeparator}$safeName';
     }
     final file = File(destPath);
     await file.writeAsBytes(bytes, flush: true);
     toasts.show(
       '已保存到 ${file.path}',
-      actionLabel: Platform.isWindows ? '打开位置' : null,
-      onAction: Platform.isWindows
+      actionLabel: NativePlatform.isWindows ? '打开位置' : null,
+      onAction: NativePlatform.isWindows
           ? () => unawaited(RemoteBackend.platform
               .invokeMethod<void>('revealLocalPath', {'path': file.path})
               .catchError((Object _) {}))
@@ -267,7 +272,7 @@ Future<void> revealPreviewTarget(BuildContext context, PreviewTarget rawTarget) 
       return;
     }
     final abs = _deriveLocalAbsPath(app, target);
-    if (abs == null || !Platform.isWindows) {
+    if (abs == null || !NativePlatform.isWindows) {
       toasts.show('无法确定本地文件路径，请先升级/重启本机宿主或改用「下载」');
       return;
     }
@@ -562,7 +567,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
       });
       return;
     }
-    final native = t.localPath!.replaceAll('/', Platform.pathSeparator);
+    final native = t.localPath!.replaceAll('/', NativePlatform.pathSeparator);
     final file = File(native);
     if (!file.existsSync()) {
       setState(() {
@@ -854,7 +859,7 @@ class _FilePreviewSheetState extends State<FilePreviewSheet> {
     // 仅下载 / 音视频
     final host = AppScope.read(context).remote;
     final link = d.links['view-link'];
-    if (Platform.isAndroid && host != null && link != null && (d.kind == 'audio' || d.kind == 'video')) {
+    if (NativePlatform.isAndroid && host != null && link != null && (d.kind == 'audio' || d.kind == 'video')) {
       return Center(child: Wrap(spacing: 12, alignment: WrapAlignment.center, children: [
         FilledButton.icon(onPressed: _openingMedia ? null : () => _openMedia(host, link),
             icon: const Icon(Icons.play_arrow_rounded), label: Text(_openingMedia ? '正在打开…' : '在线播放')),

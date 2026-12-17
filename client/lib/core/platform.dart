@@ -1,4 +1,4 @@
-import 'dart:io' show Platform;
+import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart';
 
@@ -16,4 +16,20 @@ bool get touchFirst =>
 bool get isIOS => defaultTargetPlatform == TargetPlatform.iOS;
 
 /// 实现了设备令牌和文件选择的原生通道 `agents/window`。
-bool get hasNativeBridge => !kIsWeb && (Platform.isWindows || Platform.isAndroid || Platform.isIOS);
+bool get hasNativeBridge => NativePlatform.isWindows || NativePlatform.isAndroid || NativePlatform.isIOS;
+
+/// System APIs that are absent in a browser.
+abstract final class NativePlatform {
+  static const isWeb = kIsWeb;
+  static bool get isWindows => !isWeb && io.Platform.isWindows;
+  static bool get isMacOS => !isWeb && io.Platform.isMacOS;
+  static bool get isLinux => !isWeb && io.Platform.isLinux;
+  static bool get isAndroid => !isWeb && io.Platform.isAndroid;
+  static bool get isIOS => !isWeb && io.Platform.isIOS;
+  static String get operatingSystem => isWeb ? 'web' : io.Platform.operatingSystem;
+  static String get operatingSystemVersion => isWeb ? '' : io.Platform.operatingSystemVersion;
+  static String get localHostname => isWeb ? '' : io.Platform.localHostname;
+  static String get pathSeparator => isWindows ? r'\' : '/';
+  static String get resolvedExecutable => isWeb ? '' : io.Platform.resolvedExecutable;
+  static Map<String, String> get environment => isWeb ? const {} : io.Platform.environment;
+}

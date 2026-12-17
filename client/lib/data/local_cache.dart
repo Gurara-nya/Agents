@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/diagnostics.dart';
 import '../core/sha256.dart';
+import '../core/platform.dart';
 
 /// 本机缓存里的一条：主机原样返回的正文，加上主机给的内容摘要（下次带着它去问“变了没有”）。
 @immutable
@@ -46,22 +47,22 @@ class LocalCache {
   static Directory? get _root {
     final debug = debugRoot;
     if (debug != null) return debug;
-    if (Platform.environment['FLUTTER_TEST'] == 'true') return null;
+    if (NativePlatform.isWeb || NativePlatform.environment['FLUTTER_TEST'] == 'true') return null;
     try {
-      final env = Platform.environment;
-      if (Platform.isWindows) {
+      final env = NativePlatform.environment;
+      if (NativePlatform.isWindows) {
         final local = env['LOCALAPPDATA'] ?? env['APPDATA'];
         return local == null || local.isEmpty ? null : Directory('$local\\Agents\\cache');
       }
-      if (Platform.isAndroid) {
+      if (NativePlatform.isAndroid) {
         final data = Directory.systemTemp.parent;
         return data.path.contains('/data/') ? Directory('${data.path}/files/agents/cache') : null;
       }
-      if (Platform.isIOS) {
+      if (NativePlatform.isIOS) {
         return Directory('${Directory.systemTemp.parent.path}/Library/Caches/Agents');
       }
       final home = env['HOME'];
-      if (Platform.isMacOS) return home == null || home.isEmpty ? null : Directory('$home/Library/Caches/Agents');
+      if (NativePlatform.isMacOS) return home == null || home.isEmpty ? null : Directory('$home/Library/Caches/Agents');
       final xdg = env['XDG_CACHE_HOME'];
       if (xdg != null && xdg.isNotEmpty) return Directory('$xdg/agents');
       return home == null || home.isEmpty ? null : Directory('$home/.cache/agents');
@@ -76,7 +77,7 @@ class LocalCache {
 
   static Directory? _hostDir(String identity) {
     final root = _root;
-    return root == null ? null : Directory('${root.path}${Platform.pathSeparator}${_hex(sha256(utf8.encode(identity)), 12)}');
+    return root == null ? null : Directory('${root.path}${NativePlatform.pathSeparator}${_hex(sha256(utf8.encode(identity)), 12)}');
   }
 
   /// 这台主机的缓存；平台没有可写的缓存目录时返回 null（照常联网，只是不缓存）。
@@ -85,7 +86,7 @@ class LocalCache {
     return dir == null ? null : LocalCache._(dir);
   }
 
-  File _file(String key) => File('${_dir.path}${Platform.pathSeparator}${_hex(sha256(utf8.encode(key)), 16)}');
+  File _file(String key) => File('${_dir.path}${NativePlatform.pathSeparator}${_hex(sha256(utf8.encode(key)), 16)}');
 
   Future<CacheEntry?> read(String key) async {
     final file = _file(key);

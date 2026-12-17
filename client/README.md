@@ -15,3 +15,7 @@ A few resources to get you started if this is your first Flutter project:
 For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
+
+## 网页客户端
+
+在 iPhone 或 Android 的浏览器中打开自托管 HTTPS 地址，使用现有转发密钥和主机配对码。部署方式见 [Agents Web](../server/WEB_ACCESS.md)。
