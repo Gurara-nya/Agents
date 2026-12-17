@@ -1036,7 +1036,7 @@ class _ViewMenu extends StatelessWidget {
             onPressed: () => room.setShowEvents(!room.showEvents.value),
             child: const Text('显示系统提示（交接、阶段切换等）'),
           ),
-          if (app.capabilities.orchestratorV1 || app.isDemo) ...[
+          if (app.showOrchestrator) ...[
             const Divider(height: 9),
             MenuItemButton(
               leadingIcon: const Icon(Icons.auto_awesome_outlined, size: 16),
@@ -1200,12 +1200,12 @@ class _LayoutMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final c = context.colors;
-    final showOrch = app.capabilities.orchestratorV1 || app.isDemo;
+    final showOrch = app.showOrchestrator;
     return ListenableBuilder(
       listenable: Listenable.merge([room, app.layoutTick, app.settings]),
       builder: (context, _) {
         final current = app.layoutForRoom(room.roomId);
-        final pending = room.pendingOrchestratorItems;
+        final pending = showOrch ? room.pendingOrchestratorItems : 0;
         (IconData, String) info(ChatLayout v) => switch (v) {
               ChatLayout.timeline => (Icons.forum_outlined, '时间线：按时间看所有发言'),
               ChatLayout.flow => (Icons.account_tree_outlined, '流程图：谁交给了谁、谁质疑了谁'),
@@ -1253,13 +1253,13 @@ class _LayoutToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final c = context.colors;
-    final showOrch = app.capabilities.orchestratorV1 || app.isDemo;
+    final showOrch = app.showOrchestrator;
     return ListenableBuilder(
       listenable: Listenable.merge([room, app.layoutTick, app.settings]),
       builder: (context, _) {
         final current = app.layoutForRoom(room.roomId);
-        final hasLiveRun = room.activeRuns.isNotEmpty;
-        final pendingItems = room.pendingOrchestratorItems;
+        final hasLiveRun = showOrch && room.activeRuns.isNotEmpty;
+        final pendingItems = showOrch ? room.pendingOrchestratorItems : 0;
         Widget seg(IconData icon, String tip, ChatLayout v, {bool pulse = false, int badge = 0}) {
           final selected = current == v;
           return Pressable(

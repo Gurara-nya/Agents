@@ -95,7 +95,7 @@ class Sidebar extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               const _Header('系统成员'),
-              if (app.capabilities.orchestratorV1 || app.isDemo)
+              if (app.showOrchestrator)
                 _OrchestratorRow(height: rowHeight + 2),
               _ScribeRow(height: rowHeight + 2),
             ],

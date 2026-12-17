@@ -626,7 +626,7 @@ class _BoardItemRow extends StatelessWidget {
                   ],
                 ),
               if (focused) Tag('聚焦中', color: c.accent, filled: true),
-              if (item.runId != null && item.runId!.isNotEmpty)
+              if (app.showOrchestrator && item.runId != null && item.runId!.isNotEmpty)
                 Pressable(
                   onTap: () => app.openOrchestratorConsole(runId: item.runId),
                   tooltip: '跳转到指挥台查看该任务所属编排 Run',

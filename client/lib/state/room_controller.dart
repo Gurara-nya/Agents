@@ -478,6 +478,7 @@ class RoomController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   final Map<String, TurnProcess> _processes = {};
+  final processEvent = ValueNotifier<ProcessUpdated?>(null);
 
   TurnProcess process(String turnKey, {ProcessSummary? initialSummary}) {
     final p = _processes.putIfAbsent(
@@ -1543,6 +1544,7 @@ class RoomController extends ChangeNotifier {
         _notify();
       case ProcessUpdated(:final turnKey):
         _processes[turnKey]?.onUpdated(e);
+        processEvent.value = e;
       case PlanUpdated(:final plan):
         plans = [
           for (final x in plans) x.id == plan.id ? plan : x,
@@ -1921,6 +1923,7 @@ class RoomController extends ChangeNotifier {
     for (final p in _processes.values) {
       p.dispose();
     }
+    processEvent.dispose();
     replyTo.dispose();
     highlight.dispose();
     selectedArtifact.dispose();

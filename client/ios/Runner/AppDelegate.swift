@@ -31,6 +31,15 @@ import UniformTypeIdentifiers
         return
       }
       keychain(call.method, host: host, token: args["token"] as? String, result: result)
+    case "openUrl":
+      guard let text = args["url"] as? String,
+            let url = URL(string: text),
+            let scheme = url.scheme, ["http", "https"].contains(scheme),
+            let host = url.host, !host.isEmpty else {
+        result(false)
+        return
+      }
+      UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
     case "pickFiles":
       let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
       picker.allowsMultipleSelection = true

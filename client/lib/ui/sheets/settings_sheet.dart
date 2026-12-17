@@ -196,8 +196,8 @@ class _GeneralTab extends StatelessWidget {
           child: SizedBox(
             width: 260,
             child: SegmentedPill<ChatLayout>(
-              values: const [ChatLayout.timeline, ChatLayout.flow, ChatLayout.orchestrator],
-              selected: s.chatLayout,
+              values: [ChatLayout.timeline, ChatLayout.flow, if (app.showOrchestrator) ChatLayout.orchestrator],
+              selected: app.layoutForRoom(null),
               label: (l) => switch (l) {
                 ChatLayout.timeline => '时间线',
                 ChatLayout.flow => '流程图',

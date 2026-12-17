@@ -149,6 +149,23 @@ bool HandleHostControl(HWND window, const flutter::MethodCall<EncodableValue>& c
     result->Success(EncodableValue(utf8));
     return true;
   }
+  if (method == "openUrl") {
+    const auto* args = std::get_if<EncodableMap>(call.arguments());
+    const std::string* url = nullptr;
+    if (args) {
+      const auto it = args->find(EncodableValue("url"));
+      if (it != args->end()) url = std::get_if<std::string>(&it->second);
+    }
+    if (!url || (url->rfind("https://", 0) != 0 && url->rfind("http://", 0) != 0) ||
+        url->find_first_of("\r\n") != std::string::npos || url->find('\0') != std::string::npos) {
+      result->Success(EncodableValue(false));
+      return true;
+    }
+    const auto address = Wide(*url);
+    const auto outcome = ShellExecuteW(window, L"open", address.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    result->Success(EncodableValue(reinterpret_cast<INT_PTR>(outcome) > 32));
+    return true;
+  }
   if (method == "revealLocalPath") {
     const auto* map = std::get_if<EncodableMap>(call.arguments());
     if (!map || !map->count(EncodableValue("path"))) {

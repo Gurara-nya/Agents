@@ -158,7 +158,11 @@ class MultiWindowRoot extends StatelessWidget {
 }
 
 /// 打开成员这一轮的完整工作过程：支持多窗口时开一个新窗口，否则用应用内弹层。
-void openTurnDetail(BuildContext context, {required RoomController room, required ValueNotifier<Message> message}) {
+void openTurnDetail(BuildContext context, {
+  required RoomController room,
+  required ValueNotifier<Message> message,
+  int tab = 0,
+}) {
   final app = AppScope.read(context);
   final m = message.value;
   final key = '${app.connectionKey}:turn:${room.roomId}:${m.processRef?.turnKey ?? m.id}';
@@ -168,10 +172,10 @@ void openTurnDetail(BuildContext context, {required RoomController room, require
     title: title,
     builder: (_) => DetailWindowApp(
       app: app,
-      child: TurnDetail(room: room, message: message, standalone: true),
+      child: TurnDetail(room: room, message: message, standalone: true, initialTab: tab),
     ),
   );
-  if (!opened) showTurnDetail(context, room: room, message: message);
+  if (!opened) showTurnDetail(context, room: room, message: message, tab: tab);
 }
 
 /// 独立窗口的外壳：共用主窗口的 AppController、主题与外观设置，标题栏跟随深浅色。

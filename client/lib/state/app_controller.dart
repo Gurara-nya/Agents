@@ -19,12 +19,13 @@ import 'update_controller.dart';
 
 enum ConnectionPhase { disconnected, connecting, preparing, connected }
 
-/// 右栏「协作面板」的 4 个页签：任务、纪要、产物、审批。
-enum ContextTab { board, minutes, artifacts, approvals }
+/// 右栏「协作面板」的页签。
+enum ContextTab { board, progress, minutes, artifacts, approvals }
 
 extension ContextTabLabel on ContextTab {
   String get label => switch (this) {
         ContextTab.board => '任务',
+        ContextTab.progress => '进度',
         ContextTab.minutes => '纪要',
         ContextTab.artifacts => '产物',
         ContextTab.approvals => '审批',
@@ -168,7 +169,9 @@ class AppController extends ChangeNotifier {
   /// F9：全局待处理注意力总数（优先使用 0.8 宿主 `GET /api/v1/attention`，老宿主回退本地聚合）。
   int get attentionCount {
     final feed = serverAttention.value;
-    if (feed != null) return feed.counts.total;
+    if (feed != null) {
+      return showOrchestrator ? feed.counts.total : (feed.counts.total - feed.counts.orchestrator).clamp(0, feed.counts.total);
+    }
     final rc = roomController;
     return pendingApprovals.value.length +
         pendingQuestions.value.length +
@@ -584,9 +587,15 @@ class AppController extends ChangeNotifier {
   final Map<String, ChatLayout> _roomLayouts = {};
   final layoutTick = ValueNotifier<int>(0);
 
-  ChatLayout layoutForRoom(String? rid) => (rid == null ? null : _roomLayouts[rid]) ?? settings.chatLayout;
+  bool get showOrchestrator => orchestratorUiEnabled && (capabilities.orchestratorV1 || isDemo);
+
+  ChatLayout layoutForRoom(String? rid) {
+    final layout = (rid == null ? null : _roomLayouts[rid]) ?? settings.chatLayout;
+    return !showOrchestrator && layout == ChatLayout.orchestrator ? ChatLayout.timeline : layout;
+  }
 
   void setRoomLayout(String rid, ChatLayout layout) {
+    if (!showOrchestrator && layout == ChatLayout.orchestrator) return;
     if (_roomLayouts[rid] == layout) return;
     _roomLayouts[rid] = layout;
     layoutTick.value++;
@@ -594,8 +603,12 @@ class AppController extends ChangeNotifier {
 
   /// 按圆桌在内存中记住上次发言方式（首次默认“对话” SendMode.direct）。
   final Map<String, SendMode> _roomSendModes = {};
-  SendMode sendModeForRoom(String rid) => _roomSendModes[rid] ?? SendMode.direct;
+  SendMode sendModeForRoom(String rid) {
+    final mode = _roomSendModes[rid] ?? SendMode.direct;
+    return !showOrchestrator && mode.isOrchestrate ? SendMode.direct : mode;
+  }
   void rememberRoomSendMode(String rid, SendMode mode) {
+    if (!showOrchestrator && mode.isOrchestrate) return;
     _roomSendModes[rid] = mode;
   }
 
@@ -640,6 +653,7 @@ class AppController extends ChangeNotifier {
 
   /// 一键跳转至指定圆桌（及可选 Run）的全画布「指挥台」（不修改默认视图偏好）。
   void openOrchestratorConsole({String? targetRoomId, String? runId}) {
+    if (!showOrchestrator) return;
     final rid = targetRoomId ?? roomId;
     if (rid != null && rid != roomId && _rooms.containsKey(rid)) {
       final p = projects.where((proj) => proj.rooms.any((r) => r.id == rid)).firstOrNull;

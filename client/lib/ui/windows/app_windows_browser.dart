@@ -30,6 +30,7 @@ void openTurnDetail(
   BuildContext context, {
   required RoomController room,
   required ValueNotifier<Message> message,
+  int tab = 0,
 }) {
-  showTurnDetail(context, room: room, message: message);
+  showTurnDetail(context, room: room, message: message, tab: tab);
 }

@@ -1,0 +1,234 @@
+import 'package:agents_client/app.dart';
+import 'package:agents_client/core/platform.dart';
+import 'package:agents_client/core/theme.dart';
+import 'package:agents_client/data/events.dart';
+import 'package:agents_client/data/mock_backend.dart';
+import 'package:agents_client/data/models.dart';
+import 'package:agents_client/state/app_controller.dart';
+import 'package:agents_client/state/room_controller.dart';
+import 'package:agents_client/state/settings.dart';
+import 'package:agents_client/ui/context/progress_tab.dart';
+import 'package:agents_client/ui/process/turn_detail.dart';
+import 'package:agents_client/ui/shell/workspace_shell.dart';
+import 'package:agents_client/ui/widgets/markdown_text.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'workspace_test_support.dart';
+
+class _ProgressBackend extends MockBackend {
+  final byTurn = <String, List<ProcessStep>>{};
+  final reads = <String>[];
+
+  @override
+  Future<ProcessStepPage> processSteps(
+    String roomId,
+    String turnKey, {
+    String? group,
+    int offset = 0,
+    int limit = 200,
+    String? fileFormat,
+  }) async {
+    expectSync(group, isNull);
+    reads.add(turnKey);
+    final steps = byTurn[turnKey] ?? const [];
+    return ProcessStepPage(items: steps, total: steps.length);
+  }
+}
+
+void main() {
+  testWidgets('点击时间线成员卡片打开和流程图相同的工作过程', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const AgentsApp(demo: true));
+    await waitForWorkspace(tester);
+    final app = AppScope.read(tester.element(find.byType(WorkspaceShell)));
+    if (!orchestratorUiEnabled) {
+      expect(find.text('指挥'), findsNothing);
+      app.setRoomLayout(app.roomId!, ChatLayout.orchestrator);
+      expect(app.layoutForRoom(app.roomId), ChatLayout.timeline);
+    }
+    final defer = find.byTooltip('稍后处理');
+    if (defer.evaluate().isNotEmpty) {
+      await tester.tap(defer);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+    }
+    final card = find.byKey(const ValueKey('timeline-turn-m5'));
+    await tester.ensureVisible(card);
+    final rect = tester.getRect(card);
+    await tester.tapAt(Offset(rect.center.dx, rect.top + 15));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(TurnDetail), findsOneWidget);
+    await app.disconnect();
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('进度追加所有步骤并默认折叠正文', (tester) async {
+    final backend = _ProgressBackend();
+    final room = RoomController(roomId: 'progress', backend: backend)
+      ..loading = false;
+    final settings = AppSettings();
+    final app = AppController(settings);
+    final start = DateTime(2026);
+    Message message(String id, String member) => Message(
+      id: id,
+      roomId: room.roomId,
+      authorId: member,
+      createdAt: start,
+      processRef: ProcessRef(turnKey: id),
+      state: MessageState.streaming,
+    );
+    ProcessStep step(String id, String kind, String text, int seconds) =>
+        ProcessStep(
+          id: id,
+          group: 'progress',
+          kind: kind,
+          title: kind,
+          status: StepStatus.running,
+          preview: text,
+          startedAt: start.add(Duration(seconds: seconds)),
+        );
+    backend.byTurn['a'] = [step('summary', 'summary', '正在检查输入', 0)];
+    room.apply(MessageCreated(message('a', 'astra')));
+    await tester.pumpWidget(
+      AppScope(
+        controller: app,
+        child: MaterialApp(
+          theme: buildTheme(AppColors.dark),
+          home: Scaffold(body: ProgressTab(room: room)),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pump();
+    expect(find.text('正在检查输入'), findsNothing);
+    expect(find.byTooltip('展开 模型公开摘要'), findsOneWidget);
+    backend.byTurn['a'] = [
+      step('summary', 'summary', '已检查输入', 0),
+      step('tool', 'toolProgress', '内部工具进度', 1),
+    ];
+    backend.byTurn['b'] = [step('reply', 'narration', '已经复核结果', 2)];
+    room.apply(MessageCreated(message('b', 'sol')));
+    room.apply(
+      const ProcessUpdated(roomId: 'progress', turnKey: 'a', group: 'progress'),
+    );
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('正在检查输入'), findsNothing);
+    expect(find.text('已检查输入'), findsNothing);
+    expect(find.text('已经复核结果'), findsNothing);
+    expect(find.byTooltip('展开 模型公开摘要'), findsOneWidget);
+    expect(room.count, 2);
+    expect(backend.reads, contains('b'));
+    expect(find.byTooltip('展开 过程回复'), findsOneWidget);
+    expect(find.byTooltip('展开 toolProgress'), findsOneWidget);
+    await tester.tap(find.byTooltip('展开 模型公开摘要'));
+    await tester.pump();
+    expect(find.text('已检查输入'), findsOneWidget);
+    expect(find.text('已经复核结果'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    room.dispose();
+    app.dispose();
+    settings.dispose();
+    await backend.close();
+  });
+
+  testWidgets('可以翻到较早回合的折叠进度', (tester) async {
+    final backend = _ProgressBackend();
+    final room = RoomController(roomId: 'progress', backend: backend)
+      ..loading = false;
+    final settings = AppSettings();
+    final app = AppController(settings);
+    for (var day = 1; day <= 17; day++) {
+      final id = 'turn-$day';
+      room.apply(
+        MessageCreated(
+          Message(
+            id: id,
+            roomId: room.roomId,
+            authorId: 'sol',
+            createdAt: DateTime(2026, 1, day),
+            processRef: ProcessRef(turnKey: id),
+            state: MessageState.done,
+          ),
+        ),
+      );
+    }
+    backend.byTurn['turn-1'] = [
+      const ProcessStep(
+        id: 'old',
+        group: 'progress',
+        kind: 'summary',
+        title: 'summary',
+        status: StepStatus.done,
+        preview: '早期工作记录',
+      ),
+    ];
+    await tester.pumpWidget(
+      AppScope(
+        controller: app,
+        child: MaterialApp(
+          theme: buildTheme(AppColors.dark),
+          home: Scaffold(body: ProgressTab(room: room)),
+        ),
+      ),
+    );
+    for (var batch = 0; batch < 4; batch++) {
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+    }
+    expect(backend.reads, isNot(contains('turn-1')));
+    await tester.tap(find.text('加载更早的进度'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(backend.reads, contains('turn-1'));
+    expect(find.byTooltip('展开 模型公开摘要'), findsOneWidget);
+    expect(find.text('早期工作记录'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    room.dispose();
+    app.dispose();
+    settings.dispose();
+    await backend.close();
+  });
+
+  testWidgets('公开回复里的裸链接和 Markdown 链接交给默认浏览器', (tester) async {
+    const channel = MethodChannel('agents/window');
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      expect(call.method, 'openUrl');
+      calls.add((call.arguments as Map)['url'] as String);
+      return true;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(AppColors.dark),
+        home: const Scaffold(
+          body: MarkdownText(
+            'https://example.com/page。\n\n[帮助](https://example.org/help)',
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('https://example.com/page'));
+    await tester.pump();
+    await tester.tap(find.text('帮助'));
+    await tester.pump();
+    expect(calls, ['https://example.com/page', 'https://example.org/help']);
+  }, skip: !hasNativeBridge);
+}

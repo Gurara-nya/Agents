@@ -13,6 +13,9 @@ import 'shortcuts_sheet.dart';
 
 /// 本版的新功能（升级后第一次进入工作区时自动展示一次，也可以从设置里打开）。
 const whatsNew = <(IconData, String, String)>[
+  (Icons.forum_outlined, '点击卡片打开工作过程', '时间线和流程图里的成员卡片都可以打开完整工作过程。'),
+  (Icons.timeline_rounded, '协作面板 · 进度', '按成员颜色追加显示本桌已记录的工作步骤。步骤正文默认折叠，可逐条展开或打开完整过程。'),
+  (Icons.open_in_new_rounded, '网页链接', '点击回复里的网页地址可从系统默认浏览器打开。'),
   (Icons.forum_outlined, '记住对话选择', '每张圆桌会恢复上次选中的席位。关闭输入框上方的「允许成员交流」后，选中的席位会独立作答。'),
   (Icons.bolt_outlined, '实时 Token 用量', '输入框上方显示本桌由模型回传的累计用量，Android 小窗和后台常驻通知会同步显示。'),
   (Icons.stop_circle_outlined, '一键停止', '点「全停」可停止这张圆桌正在运行和排队的任务。'),

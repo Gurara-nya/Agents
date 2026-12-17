@@ -195,7 +195,7 @@ class _HostOpsPaneState extends State<HostOpsPane> {
     final retTurns = parsePosInt(_retTurnsCtrl.text, '保留回合数');
     if (retTurns == null) return;
     int? approveWait;
-    if (app.capabilities.orchestratorV1 || app.isDemo) {
+    if (app.showOrchestrator) {
       approveWait = parsePosInt(_orchApproveWaitCtrl.text, '审批等待告警分钟');
       if (approveWait == null) return;
     }
@@ -213,7 +213,7 @@ class _HostOpsPaneState extends State<HostOpsPane> {
         'scribeBatchSeconds': scribeBatch,
         'retentionDays': retDays,
         'retentionTurns': retTurns,
-        if (app.capabilities.orchestratorV1 || app.isDemo)
+        if (app.showOrchestrator)
           'orchestrator': {
             if (_orchVendorCtrl.text.trim().isNotEmpty) 'vendor': _orchVendorCtrl.text.trim(),
             if (_orchPlanModelCtrl.text.trim().isNotEmpty) 'planningModel': _orchPlanModelCtrl.text.trim(),
@@ -312,7 +312,7 @@ class _HostOpsPaneState extends State<HostOpsPane> {
                 _NumField(label: '过程保留回合（0=永久）', controller: _retTurnsCtrl),
               ],
             ),
-            if (app.capabilities.orchestratorV1 || app.isDemo) ...[
+            if (app.showOrchestrator) ...[
               const SizedBox(height: 12),
               const SectionLabel('圆桌指挥者默认配置（双档模型与隔离策略）'),
               Wrap(

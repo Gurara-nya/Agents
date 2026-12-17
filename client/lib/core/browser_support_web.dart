@@ -60,5 +60,12 @@ void saveBrowserFile(String filename, Uint8List bytes) {
   Timer(const Duration(seconds: 10), () => web.URL.revokeObjectURL(url));
 }
 
-void openBrowserLink(Uri uri) =>
-    web.window.open(uri.toString(), '_blank', 'noopener,noreferrer');
+void openBrowserLink(Uri uri) {
+  final link = web.HTMLAnchorElement()
+    ..href = uri.toString()
+    ..target = '_blank'
+    ..rel = 'noopener noreferrer';
+  web.document.body?.appendChild(link);
+  link.click();
+  link.remove();
+}

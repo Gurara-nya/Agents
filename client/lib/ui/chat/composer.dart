@@ -219,7 +219,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       _draftEpoch++;
       final members = _members;
       if (app != null) {
-        final saved = widget.inOrchestrator && (app.capabilities.orchestratorV1 || app.isDemo)
+        final saved = widget.inOrchestrator && app.showOrchestrator
             ? SendMode.orchestrate
             : app.sendModeForRoom(widget.room.roomId);
         _mode = saved;
@@ -228,7 +228,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       _restoreRecipients(members);
     } else if (!oldWidget.inOrchestrator && widget.inOrchestrator) {
       final app = _app;
-      if (app != null && (app.capabilities.orchestratorV1 || app.isDemo)) {
+      if (app != null && app.showOrchestrator) {
         _mode = SendMode.orchestrate;
         app.rememberRoomSendMode(widget.room.roomId, SendMode.orchestrate);
       }
@@ -237,7 +237,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
 
   void _onIntent() {
     final intent = widget.intentNotifier?.value;
-    if (intent == null || !mounted) return;
+    if (intent == null || !mounted || _app?.showOrchestrator != true) return;
     widget.intentNotifier?.value = null;
     setState(() {
       _mode = SendMode.orchestrate;
@@ -270,13 +270,12 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     }
     if (!_modeInitialized) {
       _modeInitialized = true;
-      final hasOrch = app.capabilities.orchestratorV1 || app.isDemo;
+      final hasOrch = app.showOrchestrator;
       if (widget.inOrchestrator && hasOrch) {
         _mode = SendMode.orchestrate;
       } else {
         final saved = app.sendModeForRoom(widget.room.roomId);
-        final legacyHidden = hasOrch &&
-            !app.settings.showLegacySendModes &&
+        final legacyHidden = !app.settings.showLegacySendModes &&
             (saved == SendMode.relay || saved == SendMode.board);
         _mode = (saved == SendMode.orchestrate && !hasOrch) || legacyHidden ? SendMode.direct : saved;
         if (_mode.isChatMode) _chatSubMode = _mode;
@@ -563,7 +562,8 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
   }
 
   void _setMode(SendMode m) {
-    final restore = !_mode.isChatMode && m.isChatMode && (_app?.capabilities.orchestratorV1 ?? false);
+    if (m.isOrchestrate && _app?.showOrchestrator != true) return;
+    final restore = !_mode.isChatMode && m.isChatMode;
     setState(() {
       _mode = m;
       _runLimitNotice = null;
@@ -1515,107 +1515,78 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
     final members = _members;
     _syncRecipientsWithRoom(members);
     final suggestions = _suggestions();
-    final hasOrch = app.capabilities.orchestratorV1 || app.isDemo;
+    final hasOrch = app.showOrchestrator;
 
-    // 0.9 收敛三大主模式：对话 | 指挥 | 讨论（默认对话；旧接力/看板协作折叠至更多菜单保留兼容）。
-    final Widget modePill;
-    if (hasOrch) {
-      final primary = _mode == SendMode.orchestrate
-          ? 'orchestrate'
-          : (_mode == SendMode.discuss ? 'discuss' : 'chat');
-      modePill = Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          SizedBox(
-            width: compact ? 210 : 226,
-            child: SegmentedPill<String>(
-              values: const ['chat', 'orchestrate', 'discuss'],
-              selected: primary,
-              label: (k) => switch (k) {
-                'orchestrate' => '指挥',
-                'chat' => '对话',
-                _ => '讨论',
-              },
-              onChanged: (k) {
-                if (k == 'orchestrate') {
-                  _setMode(SendMode.orchestrate);
-                } else if (k == 'discuss') {
-                  _setMode(SendMode.discuss);
-                } else {
-                  _setMode(_chatSubMode);
-                }
-              },
-              height: 30,
-            ),
+    final primary = _mode == SendMode.orchestrate
+        ? 'orchestrate'
+        : (_mode == SendMode.discuss ? 'discuss' : 'chat');
+    final modePill = Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        SizedBox(
+          width: compact ? 210 : 226,
+          child: SegmentedPill<String>(
+            values: ['chat', if (hasOrch) 'orchestrate', 'discuss'],
+            selected: primary,
+            label: (k) => switch (k) {
+              'orchestrate' => '指挥',
+              'chat' => '对话',
+              _ => '讨论',
+            },
+            onChanged: (k) {
+              if (k == 'orchestrate') {
+                _setMode(SendMode.orchestrate);
+              } else if (k == 'discuss') {
+                _setMode(SendMode.discuss);
+              } else {
+                _setMode(_chatSubMode);
+              }
+            },
+            height: 30,
           ),
-          if (app.settings.showLegacySendModes || _mode == SendMode.relay || _mode == SendMode.board) ...[
-          PopupMenuButton<SendMode>(
-            tooltip: '旧版发送方式（接力 / 看板协作）',
-            onSelected: _setMode,
-            itemBuilder: (context) => [
-              const PopupMenuItem(value: SendMode.relay, child: Text('接力：按顺序一个接一个回答')),
-              if (app.capabilities.boardCollaboration || app.isDemo)
-                const PopupMenuItem(value: SendMode.board, child: Text('看板协作：按工作项分工完成')),
-            ],
-            child: Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(
-                color: (_mode == SendMode.relay || _mode == SendMode.board) ? c.accentSoft : c.cardHigh,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: (_mode == SendMode.relay || _mode == SendMode.board) ? c.accent : c.paneBorder,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _mode == SendMode.relay
-                        ? '接力'
-                        : (_mode == SendMode.board ? '看板' : '更多'),
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: (_mode == SendMode.relay || _mode == SendMode.board) ? c.accent : c.textSecondary,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  Icon(Icons.arrow_drop_down_rounded, size: 16, color: c.textSecondary),
-                ],
-              ),
-            ),
-          ),
-          ],
-        ],
-      );
-    } else {
-      final availableModes = [
-        SendMode.group,
-        SendMode.direct,
-        SendMode.fanout,
-        SendMode.discuss,
-        SendMode.relay,
-        if (app.capabilities.boardCollaboration || app.isDemo) SendMode.board,
-      ];
-      if (!availableModes.contains(_mode)) _mode = SendMode.direct;
-      modePill = SizedBox(
-        width: availableModes.length > 5 ? 430 : 380,
-        child: SegmentedPill<SendMode>(
-          values: availableModes,
-          selected: _mode,
-          label: (m) => switch (m) {
-            SendMode.fanout => compact ? '各自' : '各自作答',
-            SendMode.discuss => '讨论',
-            SendMode.board => '看板',
-            _ => m.label,
-          },
-          onChanged: _setMode,
-          height: 30,
         ),
-      );
-    }
+        if (app.settings.showLegacySendModes || _mode == SendMode.relay || _mode == SendMode.board) ...[
+        PopupMenuButton<SendMode>(
+          tooltip: '旧版发送方式（接力 / 看板协作）',
+          onSelected: _setMode,
+          itemBuilder: (context) => [
+            const PopupMenuItem(value: SendMode.relay, child: Text('接力：按顺序一个接一个回答')),
+            if (app.capabilities.boardCollaboration || app.isDemo)
+              const PopupMenuItem(value: SendMode.board, child: Text('看板协作：按工作项分工完成')),
+          ],
+          child: Container(
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: (_mode == SendMode.relay || _mode == SendMode.board) ? c.accentSoft : c.cardHigh,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: (_mode == SendMode.relay || _mode == SendMode.board) ? c.accent : c.paneBorder,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _mode == SendMode.relay
+                      ? '接力'
+                      : (_mode == SendMode.board ? '看板' : '更多'),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: (_mode == SendMode.relay || _mode == SendMode.board) ? c.accent : c.textSecondary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                Icon(Icons.arrow_drop_down_rounded, size: 16, color: c.textSecondary),
+              ],
+            ),
+          ),
+        ),
+        ],
+      ],
+    );
 
     final Widget rightStrip;
     if (_mode == SendMode.orchestrate) {
@@ -1631,7 +1602,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            if (hasOrch) ...[
+            ...[
               Tooltip(
                 message: _mode.isChatMode ? '点头像选择谁来回答；可以多选，一位都不选就只发到群里' : '点头像增减参与的成员',
                 child: Text(stripLabel, style: TextStyle(fontSize: 11.5, color: c.textTertiary)),

@@ -99,6 +99,7 @@ class _AttentionBodyState extends State<_AttentionBody> {
     final serverFeed = app.serverAttention.value;
     if (serverFeed != null) {
       for (final item in serverFeed.items) {
+        if (!app.showOrchestrator && item.kind == 'orchestrator') continue;
         if (item.approvalId != null && seenApprovalIds.contains(item.approvalId)) continue;
         if (item.questionId != null && seenQuestionIds.contains(item.questionId)) continue;
         if (item.kind == 'plan' && item.sourceId != null && seenPlanIds.contains(item.sourceId)) continue;
@@ -136,7 +137,7 @@ class _AttentionBodyState extends State<_AttentionBody> {
       unawaited(app.roomController?.jumpTo(item.message!.id));
     } else if (item.serverItem != null) {
       final s = item.serverItem!;
-      if (s.runId != null && s.runId!.isNotEmpty) {
+      if (app.showOrchestrator && s.runId != null && s.runId!.isNotEmpty) {
         app.openOrchestratorConsole(targetRoomId: s.roomId, runId: s.runId);
       } else if (s.kind == 'review') {
         app.showContext(ContextTab.artifacts);

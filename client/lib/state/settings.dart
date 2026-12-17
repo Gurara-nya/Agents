@@ -10,6 +10,9 @@ import '../core/platform.dart';
 
 export 'connections.dart' show SavedConnection;
 
+/// Keep the orchestration screens available for development while they are redesigned.
+const orchestratorUiEnabled = bool.fromEnvironment('AGENTS_ORCHESTRATOR_UI');
+
 /// 聊天区域的显示方式：对话时间线 / 流程视图 / 指挥台（0.9 核心全画布工作台）。
 enum ChatLayout { timeline, flow, orchestrator }
 

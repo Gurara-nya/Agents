@@ -27,6 +27,7 @@ import 'turn_report.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
 import '../widgets/orbit_loading.dart';
+import '../windows/app_windows.dart';
 
 /// 时间线上的一条：用户气泡、成员卡片或系统事件。
 class MessageTile extends StatelessWidget {
@@ -67,7 +68,7 @@ class MessageTile extends StatelessWidget {
                 compactIndent: compactUserIndent,
                 trailing: metaTrailing,
               ),
-            _ => _AgentCard(message: m, room: room, compact: compact),
+            _ => _AgentCard(notifier: notifier, room: room, compact: compact),
           };
           return _Highlight(room: room, id: m.id, child: child);
         },
@@ -145,8 +146,10 @@ class _HighlightState extends State<_Highlight> with SingleTickerProviderStateMi
 // ---------------------------------------------------------------------------
 
 class _AgentCard extends StatefulWidget {
-  const _AgentCard({required this.message, required this.room, required this.compact});
-  final Message message;
+  const _AgentCard({required this.notifier, required this.room, required this.compact});
+
+  final ValueNotifier<Message> notifier;
+  Message get message => notifier.value;
   final RoomController room;
   final bool compact;
 
@@ -158,6 +161,10 @@ final _cardRunRequests = Expando<Set<String>>('agentCardRunRequests');
 
 class _AgentCardState extends State<_AgentCard> {
   bool _hover = false;
+
+  void _openProcess() {
+    openTurnDetail(context, room: widget.room, message: widget.notifier);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -195,7 +202,12 @@ class _AgentCardState extends State<_AgentCard> {
           child: ClampedContent(
             enabled: !streaming && !widget.room.fresh.contains(m.id),
             child: SelectionArea(
-              child: MarkdownText(effectiveBody, room: widget.room, memberId: m.authorId, turnKey: m.processRef?.turnKey, caretColor: streaming ? style.solid : null),
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                excludeFromSemantics: true,
+                onTap: _openProcess,
+                child: MarkdownText(effectiveBody, room: widget.room, memberId: m.authorId, turnKey: m.processRef?.turnKey, caretColor: streaming ? style.solid : null),
+              ),
             ),
           ),
         ),
@@ -212,7 +224,8 @@ class _AgentCardState extends State<_AgentCard> {
         const SizedBox(height: 8),
         TurnReport(text: report),
       ],
-      if (m.meta['runId'] is String && (m.meta['orchestratorCard'] == true || m.authorId == orchestratorId)) ...[
+      if (app.showOrchestrator && m.meta['runId'] is String &&
+          (m.meta['orchestratorCard'] == true || m.authorId == orchestratorId)) ...[
         const SizedBox(height: 10),
         ListenableBuilder(
           listenable: widget.room,
@@ -247,8 +260,12 @@ class _AgentCardState extends State<_AgentCard> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
+      child: Pressable(
+        key: ValueKey('timeline-turn-${m.id}'),
+        onTap: _openProcess,
         onLongPress: () => _showActions(context),
+        pressScale: 1,
+        tooltip: '打开 ${app.nameOf(m.authorId)} 的完整工作过程',
         child: AnimatedContainer(
           duration: Motion.fast,
           margin: const EdgeInsets.symmetric(vertical: 2),

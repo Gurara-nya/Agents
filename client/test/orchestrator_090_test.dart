@@ -441,5 +441,5 @@ void main() {
       await tester.pumpAndSettle(const Duration(milliseconds: 250));
       expect(find.textContaining('常用安排模板'), findsWidgets);
     });
-  });
+  }, skip: !orchestratorUiEnabled);
 }

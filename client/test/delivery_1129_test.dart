@@ -542,7 +542,7 @@ void main() {
       await _pumpMs(tester, 200);
       expect(find.byType(UserActionCard), findsNWidgets(4));
     });
-  });
+  }, skip: !orchestratorUiEnabled);
 
   group('F1 成员单页与系统席位验收', () {
     testWidgets('4 页签统一草稿、作用范围切换、改动摘要确认、完全访问二次确认与内嵌审批规则/守卫', (tester) async {
@@ -800,8 +800,9 @@ void main() {
       ));
       await _pumpMs(tester, 300);
       expect(find.text('系统成员'), findsOneWidget);
-      expect(find.text('指挥者'), findsWidgets);
+      expect(find.text('指挥者'), orchestratorUiEnabled ? findsWidgets : findsNothing);
       expect(find.text('书记员'), findsWidgets);
+      if (!orchestratorUiEnabled) return;
 
       unawaited(showAgentPage(sysCtx, orchestratorId));
       await _pumpMs(tester, 350);

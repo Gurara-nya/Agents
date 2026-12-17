@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:io' show Process;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/external_links.dart';
 import '../../core/file_links.dart';
 import '../../core/motion.dart';
 import '../../core/syntax.dart';
@@ -15,8 +15,6 @@ import '../sheets/file_preview_sheet.dart';
 import 'common.dart';
 import 'fit_text.dart';
 import 'toast.dart';
-import '../../core/platform.dart';
-import '../../core/browser_support.dart';
 
 /// 轻量 Markdown：段落、标题、列表、勾选项、引用、行内代码、加粗、文件/网页链接胶囊和带高亮的代码块。
 /// 流式输出时传入 [caretColor]，在文字末尾显示闪烁光标。
@@ -240,11 +238,27 @@ class _MarkdownBody extends StatelessWidget {
       child: MarkdownFileChip(label: label, destination: path, purpose: purpose,
           lineHint: line ?? fileReferenceLine(path)?.toString()),
     );
+    WidgetSpan webLink(String label, String destination) => WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+        child: _WebLinkChip(label: label, url: destination),
+      ),
+    );
     void plain(String value) {
       var offset = 0;
       for (final match in _plainPaths.allMatches(value)) {
         final token = match.group(0)!;
         final path = match.group(1) ?? token.replaceFirst(RegExp(r'[.:]+$'), '');
+        if (isWebUrlDestination(path) && hostFileLink(path, base: host) == null) {
+          final url = match.group(1) == null ? _bareWebUrl(path) : path;
+          if (externalWebUri(url) != null) {
+            if (match.start > offset) spans.add(TextSpan(text: value.substring(offset, match.start)));
+            spans.add(webLink(url, url));
+            offset = match.group(1) == null ? match.start + url.length : match.end;
+            continue;
+          }
+        }
         if (!looksLikeFileReference(path, delimited: match.group(1) != null) && hostFileLink(path, base: host) == null) {
           // 中文紧贴着路径（“请修改src/sync/retry.py的第3行”）：在词里找出 ASCII 路径。
           if (match.group(1) == null && _cjkChar.hasMatch(token)) {
@@ -298,13 +312,7 @@ class _MarkdownBody extends StatelessWidget {
             ),
           ));
         } else if (isWebUrlDestination(dest)) {
-          spans.add(WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-              child: _WebLinkChip(label: label, url: dest),
-            ),
-          ));
+          spans.add(webLink(label.isEmpty ? dest : label, dest));
         } else {
           spans.add(TextSpan(
             text: label,
@@ -341,6 +349,15 @@ class _MarkdownBody extends StatelessWidget {
 final _inlineTokens = RegExp(
   r'(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(!?\[([^\]\n]*)\]\((?:<([^>\n]+)>|((?:[^()\n]|\([^()\n]*\))+))\))|(:[\w-]*file-citation\{([^}\n]+)\})|【F:([^†】\n]+)(?:†L(\d+(?:-L?\d+)?))?】',
 );
+String _bareWebUrl(String token) {
+  var url = token.replaceFirst(RegExp(r'[.,;!?\]}]+$'), '');
+  final excessClosers = ')'.allMatches(url).length - '('.allMatches(url).length;
+  for (var i = 0; i < excessClosers && url.endsWith(')'); i++) {
+    url = url.substring(0, url.length - 1);
+  }
+  return url;
+}
+
 final _linkTitle = RegExp(r'''[\t ]+["'][^"'\n]*["']$''');
 final _cjkChar = RegExp(r'[㐀-鿿豈-﫿　-〿＀-￯]');
 
@@ -608,53 +625,15 @@ class _WebLinkChip extends StatefulWidget {
 class _WebLinkChipState extends State<_WebLinkChip> {
   bool _hover = false;
 
-  void _openUrl(BuildContext context) {
-    final uri = Uri.tryParse(widget.url.trim());
-    final safeUrl = uri != null &&
-            (uri.scheme == 'http' || uri.scheme == 'https') &&
-            uri.host.isNotEmpty &&
-            !RegExp(r'[\x00-\x1F\x7F]').hasMatch(widget.url)
-        ? uri.toString()
-        : null;
-    if (safeUrl == null) {
+  Future<void> _openUrl(BuildContext context) async {
+    final uri = externalWebUri(widget.url);
+    if (uri == null) {
       Toasts.of(context).show('不支持打开此链接格式');
       return;
     }
-    if (NativePlatform.isWeb) {
-      openBrowserLink(Uri.parse(safeUrl));
-      return;
-    }
-    if (NativePlatform.isWindows) {
-      // 使用 rundll32 url.dll,FileProtocolHandler 直接交给系统默认浏览器，绕过 cmd.exe 对 &/|/^ 等元字符的解析。
-      unawaited(Process.start('rundll32', ['url.dll,FileProtocolHandler', safeUrl], runInShell: false).then(
-        (_) {},
-        onError: (Object _) {
-          Clipboard.setData(ClipboardData(text: safeUrl));
-          if (context.mounted) {
-            Toasts.of(context).show('已复制链接：$safeUrl');
-          }
-        },
-      ));
-    } else if (NativePlatform.isAndroid) {
-      unawaited(const MethodChannel('agents/window').invokeMethod<bool>('openUrl', {'url': safeUrl}).then(
-        (opened) {
-          if (opened == true) return;
-          Clipboard.setData(ClipboardData(text: safeUrl));
-          if (context.mounted) {
-            Toasts.of(context).show('没有可用的浏览器，已复制链接：$safeUrl');
-          }
-        },
-        onError: (Object _) {
-          Clipboard.setData(ClipboardData(text: safeUrl));
-          if (context.mounted) {
-            Toasts.of(context).show('已复制链接：$safeUrl');
-          }
-        },
-      ));
-    } else {
-      Clipboard.setData(ClipboardData(text: safeUrl));
-      Toasts.of(context).show('已复制链接：$safeUrl');
-    }
+    if (await openExternalLink(uri)) return;
+    await Clipboard.setData(ClipboardData(text: uri.toString()));
+    if (context.mounted) Toasts.of(context).show('浏览器打开失败，已复制链接');
   }
 
   Future<void> _openMenu(BuildContext context, TapDownDetails d) async {

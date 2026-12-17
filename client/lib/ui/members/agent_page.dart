@@ -31,7 +31,9 @@ Future<void> showAgentPage(
   String? roomId,
   AgentPageTab initialTab = AgentPageTab.overview,
 }) {
-  final targetRoom = roomId ?? AppScope.read(context).roomId;
+  final app = AppScope.read(context);
+  if (memberId == orchestratorId && !app.showOrchestrator) return Future.value();
+  final targetRoom = roomId ?? app.roomId;
   return showAdaptiveSheet<void>(
       context,
       maxWidth: 740,

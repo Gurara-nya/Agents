@@ -20,11 +20,12 @@ import 'board_tab.dart';
 import 'diff_view.dart';
 import 'minutes_tab.dart';
 import 'plan_card.dart';
+import 'progress_tab.dart';
 import '../widgets/toast.dart';
 import '../widgets/fit_text.dart';
 import '../widgets/orbit_loading.dart';
 
-/// 右栏「协作面板」：任务、纪要、产物与差异、权限审批。
+/// 右栏「协作面板」：任务、进度、纪要、产物与差异、权限审批。
 class ContextPanel extends StatelessWidget {
   const ContextPanel({
     super.key,
@@ -70,7 +71,8 @@ class ContextPanel extends StatelessWidget {
             ],
           ),
         ),
-        ListenableBuilder(
+        if (app.showOrchestrator)
+          ListenableBuilder(
           listenable: room,
           builder: (context, _) {
             final live = room.activeRuns;
@@ -131,6 +133,7 @@ class ContextPanel extends StatelessWidget {
                 key: ValueKey((room.roomId, tab)),
                 child: switch (tab) {
                   ContextTab.board => BoardTab(room: room, onJump: onJump ?? room.jumpTo),
+                  ContextTab.progress => ProgressTab(room: room),
                   ContextTab.minutes => MinutesTab(room: room, onJump: onJump ?? room.jumpTo),
                   ContextTab.artifacts => _ArtifactsAndDiffTab(room: room),
                   ContextTab.approvals => _ApprovalsTab(room: room),
