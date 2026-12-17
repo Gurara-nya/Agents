@@ -51,6 +51,17 @@ def relay_data(root):
 
 
 class Units(unittest.TestCase):
+    def test_fresh_windows_pairing_roundoff_is_bounded_to_five_minutes(self):
+        # On Windows a whole renewal may fit in a single monotonic clock tick.
+        tick = 212.007
+        ttl = (tick + 300) - tick
+        self.assertGreater(ttl, 300)
+        link = relay_mod.HostLink("qa1234", "QA", "1.20.0", None)
+        with patch.object(relay_mod.time, "monotonic", return_value=120.0):
+            link.announce_pairing({"proof": "a" * 64, "ttl": ttl})
+        self.assertEqual(link.pair_proof, "a" * 64)
+        self.assertEqual(link.pair_expires, 420.0)
+
     def test_linux_host_package_is_distinct_from_the_desktop_client(self):
         self.assertEqual(relay_mod._kind("agents-host_1.13.0_amd64.deb"), ("linux", "host-deb"))
         self.assertEqual(relay_mod._kind("agents-client_1.12.0_amd64.deb"), ("linux", "deb"))

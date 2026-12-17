@@ -391,9 +391,10 @@ class HostLink:
         self.pair_expires = 0
         proof, ttl = message.get("proof"), message.get("ttl")
         if (isinstance(proof, str) and re.fullmatch(r"[0-9a-f]{64}", proof)
-                and type(ttl) in (int, float) and 0 < ttl <= 300):
+                and type(ttl) in (int, float) and ttl > 0):
             self.pair_proof = proof
-            self.pair_expires = time.monotonic() + ttl
+            # A freshly computed (expires - now) can round just above 300.
+            self.pair_expires = time.monotonic() + min(ttl, 300)
 
     def send(self, message):
         try:

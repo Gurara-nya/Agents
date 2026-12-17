@@ -18,7 +18,7 @@
 
 ## 一、在服务器上装转发服务
 
-把 `agents_relay.py` 放到服务器上（主机「主机设置」页可以下载它，也可以复制「部署提示词」交给服务器上的 AI 助手），然后用 root 运行：
+从 [1.20.0 发行版下载转发程序](https://github.com/Gurara-nya/Agents/releases/download/host-v1.20.0/agents_relay.py)，其中包含对 Windows 配对码有效期舍入误差的修复。把文件放到服务器上，以 root 身份运行下面的命令。
 
 ```bash
 sudo python3 agents_relay.py install --port 18900 --open-firewall
