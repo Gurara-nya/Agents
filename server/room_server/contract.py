@@ -1000,6 +1000,15 @@ def specification():
         codes=(202,),
     )
     add("GET", room + "/messages/{messageId}", "getMessage", "查看公开原话", r("Message"))
+    for method, suffix, operation, title, capability in (
+        ("POST", "/recall", "recallQueuedMessage", "撤回仍在排队的投递", "messages.recall"),
+        ("DELETE", "", "deleteMessage", "删除圆桌中的单条消息或答复", "messages.delete"),
+    ):
+        add(
+            method, room + "/messages/{messageId}" + suffix, operation, title,
+            obj("removedIds cancelled", removedIds=arr(S), cancelled=arr(S)),
+            extra={"x-capability": capability},
+        )
     add("POST", room + "/read", "markRead", "标记此设备已读", codes=(204,))
     add(
         "POST", room + "/stop-all", "stopAllRoomWork", "停止本桌进行中与排队的任务",

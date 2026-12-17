@@ -16,6 +16,7 @@ import '../process/turn_detail.dart';
 import '../windows/app_windows.dart';
 import '../widgets/fit_text.dart';
 import '../widgets/bounded_scroll.dart';
+import '../widgets/reading_pane.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/orbit_loading.dart';
@@ -645,15 +646,15 @@ class _ProgressList extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (s.kind == 'summary' || s.kind == 'toolProgress')
-                        Text(s.kind == 'summary' ? '摘要' : s.title,
+                      if (s.kind == 'toolProgress')
+                        Text(s.title,
                             style: TextStyle(fontSize: 11, color: c.textTertiary, fontWeight: FontWeight.w500)),
-                      MarkdownText(
+                      ReadingPane(child: MarkdownText(
                         (p.textOf(s.id) ?? s.title).trim(),
                         fontSize: 12.5,
                         color: c.textSecondary,
                         caretColor: s.status.isLive ? ink : null,
-                      ),
+                      )),
                     ],
                   ),
                 ),

@@ -154,6 +154,95 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.02)
         self.fail("turn did not finish")
 
+    async def test_recall_is_scoped_to_queued_deliveries_and_cannot_interrupt(self):
+        await self.invite()
+        path = self.room + "/messages"
+
+        def request(mid):
+            return {"clientMessageId": mid, "mode": "direct", "recipients": ["reader"], "body": mid}
+
+        try:
+            await self.call("POST", path, request("WAIT_FOR_TEST"))
+            for _ in range(100):
+                if self.prompts:
+                    break
+                await asyncio.sleep(.01)
+            self.assertTrue(self.prompts)
+            await self.call("POST", path, request("queued-secret"))
+            status, _ = await self.call("POST", path + "/WAIT_FOR_TEST/recall", {})
+            self.assertEqual(status, 409)
+            self.assertFalse(self.gate.is_set())
+            self.assertEqual((await self.call("DELETE", path + "/queued-secret"))[0], 409)
+            for _ in range(2):
+                status, receipt = await self.call("POST", path + "/queued-secret/recall", {})
+                self.assertEqual(status, 200, receipt)
+                self.assertEqual(receipt["removedIds"], ["queued-secret"])
+                self.assertEqual(receipt["cancelled"], ["reader"])
+            self.assertEqual(self.h.s.message(self.rid, "queued-secret")["body"], "")
+            self.assertEqual((await self.call("GET", path + "/queued-secret"))[0], 404)
+            await self.call("POST", path, request("queued-secret"))
+            self.assertEqual(self.h.s.sql.execute(
+                "SELECT state FROM host_work WHERE source='queued-secret'"
+            ).fetchone()[0], "cancelled")
+        finally:
+            self.gate.set()
+        snap = await self.done()
+        self.assertNotIn("queued-secret", [m["id"] for m in snap["messages"]])
+        self.assertEqual(sum(model == "test-model" for model, _, _ in self.prompts), 1)
+
+    async def test_recall_only_cancels_the_unstarted_recipient(self):
+        await self.invite()
+        await self.invite("second")
+        self.h.settings.patch({"maxParallel": 1}, self.h.settings.get()["etag"])
+        try:
+            status, result = await self.call("POST", self.room + "/messages", {
+                "clientMessageId": "both", "body": "WAIT_FOR_TEST", "mode": "fanout",
+                "recipients": ["reader", "second"],
+            })
+            self.assertEqual(status, 202, result)
+            for _ in range(100):
+                if self.prompts:
+                    break
+                await asyncio.sleep(.01)
+            self.assertTrue(self.prompts)
+            prior = self.h.s.message(self.rid, "both")["deliveries"]
+            self.assertCountEqual(prior.values(), ["working", "queued"])
+            queued = next(member for member, state in prior.items() if state == "queued")
+            status, receipt = await self.call("POST", self.room + "/messages/both/recall", {})
+            self.assertEqual(status, 200, receipt)
+            self.assertEqual(receipt, {"removedIds": [], "cancelled": [queued]})
+            self.assertEqual((await self.call("POST", self.room + "/messages/both/recall", {}))[1], receipt)
+            msg = self.h.s.message(self.rid, "both")
+            self.assertEqual(msg["body"], "WAIT_FOR_TEST")
+            self.assertEqual(msg["deliveries"], {**prior, queued: "cancelled"})
+            self.assertFalse(self.gate.is_set())
+        finally:
+            self.gate.set()
+        await self.done()
+
+    async def test_delete_single_message_preserves_replies_and_removes_from_history(self):
+        await self.invite()
+        path = self.room + "/messages"
+        await self.call("POST", path, {
+            "clientMessageId": "root", "mode": "direct", "recipients": ["reader"], "body": "obsolete",
+        })
+        snap = await self.done()
+        reply = next(m for m in snap["messages"] if m["authorId"] == "reader")
+        status, response = await self.call("DELETE", path + "/root")
+        self.assertEqual(status, 200, response)
+        self.assertEqual(response["removedIds"], ["root"])
+        page = (await self.call("GET", path + "?includeRoots=true"))[1]["items"]
+        self.assertNotIn("root", [m["id"] for m in page])
+        self.assertIn(reply["id"], [m["id"] for m in page])
+        self.assertEqual((await self.call("GET", self.room + "/search?q=obsolete"))[1]["items"], [])
+        self.assertEqual((await self.call("GET", self.room + "/rounds/root/flow"))[1]["edges"], [])
+        self.assertEqual((await self.call("GET", path + "/root"))[0], 404)
+        self.assertEqual((await self.call("GET", path + "/" + reply["id"]))[1]["body"], reply["body"])
+        for _ in range(2):
+            self.assertEqual((await self.call("DELETE", path + "/" + reply["id"]))[0], 200)
+        self.assertEqual((await self.call("GET", self.room + "/rounds"))[1]["items"], [])
+        self.assertEqual((await self.call("GET", self.room))[1]["messages"], [])
+
     async def test_ultra_is_a_host_override_applied_to_new_turns(self):
         await self.invite()
         with self.h.s.transaction():
@@ -163,7 +252,7 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
             })
         settings_path = self.room + "/members/reader/settings"
         _, seat = await self.call("GET", settings_path)
-        status, updated = await self.call("PATCH", settings_path, {"accessMode": "read-only"}, seat["etag"])
+        status, updated = await self.call("PATCH", settings_path, {"accessMode": "read-only", "planGate": "always"}, seat["etag"])
         self.assertEqual(status, 200, updated)
         _, host = await self.call("GET", "host/settings")
         self.assertFalse(host["ultraMode"])
@@ -172,12 +261,15 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(enabled["ultraMode"])
         _, seat = await self.call("GET", settings_path)
         self.assertEqual(seat["requested"]["accessMode"], "read-only")
+        self.assertEqual(seat["requested"]["planGate"], "always")
+        self.assertEqual(seat["permission"]["preset"], "fullAccess")
         self.assertEqual(seat["effective"]["accessMode"], "danger-full-access")
         self.assertEqual(seat["effective"]["approvalPolicy"], "never")
         self.assertEqual(seat["effective"]["reasoningEffort"], "max")
 
         await self.call("POST", self.room + "/messages", {
-            "clientMessageId": "ultra-turn", "mode": "direct", "recipients": ["reader"], "body": "检查设置",
+            "clientMessageId": "ultra-turn", "mode": "direct", "recipients": ["reader"],
+            "body": "检查设置 REQUEST_APPROVAL_FOR_TEST",
         })
         await self.done()
         native = self.h.f.peers[self.rid, "reader"][0]
@@ -193,6 +285,30 @@ class MembersProcess(unittest.IsolatedAsyncioTestCase):
         _, seat = await self.call("GET", settings_path)
         self.assertEqual(seat["effective"]["accessMode"], "read-only")
         self.assertIsNone(seat["effective"]["reasoningEffort"])
+
+    async def test_ultra_applies_to_google_and_deepseek_with_saved_overrides(self):
+        await self.invite()
+        with self.h.s.transaction():
+            self.h.s.save("agentSettings", self.rid, "reader", {
+                "permissionPreset": "readOnly", "overrides": {"accessMode": "read-only", "planGate": "always"},
+            })
+        self.h.settings.patch({"ultraMode": True}, self.h.settings.get()["etag"])
+        original = self.h.s.profiles.profile("reader")
+        for vendor in ("google", "deepseek"):
+            with self.subTest(vendor=vendor), patch.object(
+                self.h.s.profiles, "profile", return_value={**original, "vendor": vendor}
+            ):
+                seat = self.h.f.settings.view(self.rid, "reader")
+                self.assertEqual(seat["permission"]["preset"], "fullAccess")
+                effective = seat["effective"]
+                self.assertEqual(effective["planGate"], "off")
+                self.assertEqual(effective["accessMode"], "danger-full-access")
+                self.assertEqual(effective["reasoningEffort"], "highest")
+                if vendor == "google":
+                    self.assertTrue(effective["agyTurbo"])
+                else:
+                    self.assertEqual(effective["dshApprovalPolicy"], "never")
+        self.assertEqual(self.h.f.settings.view(self.rid, "scribe")["effective"]["accessMode"], "read-only")
 
     async def test_codex_ultra_uses_max_or_the_highest_available_lower_level(self):
         for offered, expected in (

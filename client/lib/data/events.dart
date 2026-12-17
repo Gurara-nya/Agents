@@ -42,7 +42,7 @@ sealed class BackendEvent {
                   .toList()
               : null,
           deliveries: (src['deliveries'] as Map?)?.map(
-            (k, v) => MapEntry(k.toString(), DeliveryState.values.asNameMap()[v] ?? DeliveryState.queued),
+            (k, v) => MapEntry(k.toString(), deliveryStateOf(v)),
           ),
           deliveryRecords: (src['deliveryRecords'] as Map?)?.map(
             (k, v) => MapEntry(

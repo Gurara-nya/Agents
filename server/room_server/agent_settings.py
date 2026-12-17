@@ -204,7 +204,7 @@ class AgentSettings:
             access = "read-only"
         elif access == "inherit":
             access = "workspace-write"
-        gate = requested["planGate"]
+        gate = "off" if ultra and full_access else requested["planGate"]
         turn = self.f.turn_policy.get((room, member))
         if (
             self.f.run_workspaces.get((room, member), {}).get("taskReadOnly")
@@ -214,8 +214,8 @@ class AgentSettings:
             access = "read-only"
         can_write = access != "read-only"
         effective = {"model": model, "reasoningEffort": launch["reasoningEffort"], "accessMode": access}
-        if vendor == "openai" and ultra:
-            effective["ultraMode"] = True
+        if ultra and full_access:
+            effective.update(ultraMode=True, planGate=gate)
         if vendor == "openai":
             effective.update(
                 approvalPolicy=(launch["approvalPolicy"] or "untrusted") if can_write else "never",
@@ -248,8 +248,10 @@ class AgentSettings:
                 preset = "autoRules"
         if member == "scribe" or vendor == "manual":
             preset = "readOnly"
+        elif ultra:
+            preset = "fullAccess" if can_write else "readOnly"
         policy = self.permission_view(
-            room, member, vendor, preset, requested, effective, turn, stored.get("permissionPreset")
+            room, member, vendor, preset, {**requested, "planGate": gate}, effective, turn, stored.get("permissionPreset")
         )
         return {
             "model": {

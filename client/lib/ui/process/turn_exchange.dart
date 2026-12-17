@@ -8,7 +8,7 @@ import '../../data/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/room_controller.dart';
 import '../chat/member_call_views.dart' show callIcon, callTone;
-import '../widgets/clamped.dart';
+import '../widgets/reading_pane.dart';
 import '../widgets/common.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
@@ -268,7 +268,7 @@ class _TurnExchangeState extends State<TurnExchange> {
                 : source.authorId == systemId
                     ? '宿主的安排'
                     : '${app.nameOf(source.authorId)} 的消息',
-            child: ClampedContent(
+            child: ReadingPane(
               maxHeight: source.authorId == userId ? 200 : 150,
               child: MarkdownText(
                 source.body,
@@ -300,7 +300,7 @@ class _TurnExchangeState extends State<TurnExchange> {
           for (final s in primary) ...[
             _Quote(
               label: _segmentTitle(s),
-              child: ClampedContent(
+              child: ReadingPane(
                 maxHeight: s.kind == 'debate' ? 320 : 180,
                 child: s.kind == 'request'
                     ? MarkdownText(s.text, fontSize: 13.5)
@@ -344,7 +344,7 @@ class _TurnExchangeState extends State<TurnExchange> {
             const SizedBox(height: 6),
             _Quote(
               label: '${_segmentTitle(s)} · ${s.chars > 0 ? s.chars : s.text.length} 字',
-              child: ClampedContent(
+              child: ReadingPane(
                 maxHeight: 160,
                 child: SelectableText(s.text.trim(), style: monoStyle(context, size: 11.5, color: c.textSecondary)),
               ),
@@ -390,7 +390,8 @@ class _TurnExchangeState extends State<TurnExchange> {
           Text(m.isStreaming ? '还在思考，回复写出来后会显示在这里。' : '（没有正文）',
               style: TextStyle(fontSize: 13, color: c.textTertiary))
         else
-          MarkdownText(body, room: widget.room, memberId: m.authorId, turnKey: m.processRef?.turnKey, fontSize: 13.5, caretColor: m.isStreaming ? c.accent : null),
+          ReadingPane(maxHeight: 360, child: MarkdownText(body, room: widget.room, memberId: m.authorId,
+            turnKey: m.processRef?.turnKey, fontSize: 13.5, caretColor: m.isStreaming ? c.accent : null)),
       ],
     );
   }

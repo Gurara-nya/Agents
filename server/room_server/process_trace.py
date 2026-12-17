@@ -428,6 +428,20 @@ class ProcessTrace:
         )
         self.step(room, key, "run", "execution", f"execute-{run['attempt']}", "模型正在处理", "running")
 
+    def remove_steer(self, room, key, mid):
+        """Remove the linked copy of a user's instruction in the live progress feed."""
+        row = self.sql.execute(
+            """SELECT seq,id FROM process_steps WHERE room=? AND run=? AND kind='userSteer'
+               AND json_extract(attributes,'$.messageId')=?""", (room, key, mid)
+        ).fetchone()
+        if row:
+            self.sql.execute("DELETE FROM process_chunks WHERE step=?", (row["seq"],))
+            self.sql.execute(
+                """UPDATE process_steps SET chars=0,title='插话已移除',updated=?,
+                   text_generation=text_generation+1 WHERE seq=?""", (utc_now_iso(), row["seq"])
+            )
+            self.notify(room, key, "progress", row["id"])
+
     def step_id(self, room, key, kind, source):
         run = self._row(room, key)
         attempt = run["attempt"] if run else 1

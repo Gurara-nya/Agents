@@ -42,7 +42,23 @@ class TurnProcess extends ChangeNotifier {
   ProcessSummary? summary;
   ProcessPanel? panel;
   Object? error;
-  List<ProcessStep> steps = const [];
+  List<ProcessStep> _steps = const [];
+  List<ProcessStep>? _timeline;
+  final _stepIndex = <String, int>{};
+  List<ProcessStep> get steps => _steps;
+  set steps(List<ProcessStep> next) {
+    _steps = next;
+    _timeline = null;
+    _stepIndex.clear();
+    for (final (i, step) in next.indexed) {
+      _stepIndex[step.id] = i;
+    }
+  }
+
+  ProcessStep? _step(String id) {
+    final index = _stepIndex[id];
+    return index == null ? null : _steps[index];
+  }
   bool stepsLoaded = false;
 
   /// 已读取的步骤正文（多页时已拼接，保留 endOffset / textGeneration）。
@@ -82,8 +98,7 @@ class TurnProcess extends ChangeNotifier {
       if (s.revision > _revision) _revision = s.revision;
     } else if (s.revision > _revision) {
       // 详情或步骤已加载时不要静默吞掉 revision，触发节流重拉保持 panel/steps 与最新摘要一致。
-      _refresh?.cancel();
-      _refresh = Timer(const Duration(milliseconds: 220), _reload);
+      _scheduleReload();
     }
     if (notify) _notify();
   }
@@ -155,6 +170,7 @@ class TurnProcess extends ChangeNotifier {
         if (page == null || _disposed) return false;
         all.addAll(page.items);
         total = page.total;
+        if (page.nextOffset != null && page.nextOffset! <= offset) return false;
         offset = page.nextOffset;
       }
     } on Object catch (e) {
@@ -293,7 +309,17 @@ class TurnProcess extends ChangeNotifier {
     }
   }
 
+  // Do not restart this timer for each token. A busy stream may never go
+  // quiet long enough for a trailing debounce to fire.
+  void _scheduleReload() {
+    _refresh ??= Timer(const Duration(milliseconds: 220), () {
+      _refresh = null;
+      if (!_disposed) unawaited(_reload());
+    });
+  }
+
   Future<void> _reload() async {
+    if (_disposed) return;
     if (_busy) {
       _dirty = true;
       return;
@@ -306,7 +332,7 @@ class TurnProcess extends ChangeNotifier {
         if (_disposed) return;
         // 本地刚改过、尚未写回的折叠偏好优先。
         panel = _viewPatch.isEmpty ? p : p.withView(p.view.merge(_viewPatch));
-        if (p.summary != null) summary = p.summary;
+        if (p.summary != null && p.summary!.revision >= (summary?.revision ?? 0)) summary = p.summary;
         _revision = p.run.revision;
         error = null;
         if (expanded || p.run.live) _wantSteps = true;
@@ -338,8 +364,8 @@ class TurnProcess extends ChangeNotifier {
     if (stepsLoaded && live && _loadedLive && !_changesUnknown) {
       start = steps.length;
       for (final id in _changedSteps) {
-        final i = steps.indexWhere((x) => x.id == id);
-        if (i >= 0 && i < start) start = i;
+        final i = _stepIndex[id];
+        if (i != null && i < start) start = i;
       }
     }
     _changedSteps.clear();
@@ -356,6 +382,9 @@ class TurnProcess extends ChangeNotifier {
       );
       if (_disposed) return;
       tail.addAll(page.items);
+      if (page.nextOffset != null && page.nextOffset! <= offset) {
+        throw const BackendException('工作过程分页游标没有前进');
+      }
       offset = page.nextOffset;
     }
     var all = start == 0 ? tail : [...steps.take(start), ...tail];
@@ -367,30 +396,45 @@ class TurnProcess extends ChangeNotifier {
     steps = all;
     stepsLoaded = true;
     _loadedLive = live;
+    for (final s in tail) {
+      final known = details[s.id];
+      if (known == null) continue;
+      if (!s.hasText || (isInline(s) && (_replaced(s, known) || _completePreview(s)))) {
+        details.remove(s.id);
+        _detailLoads.remove(s.id);
+        failedDetails.remove(s.id);
+      }
+    }
     // 步骤先显示出来，正文随后并行补齐（经转发时逐条串行要等很久）。
     _notify();
-    await _loadInlineDetails(all);
+    await _loadInlineDetails(tail);
     // 已展开的长输出：按后端返回的 Unicode 码点游标（endOffset/resumeOffset）续读新增部分。
     await _inParallel([
       for (final id in details.keys.toList())
-        if (all.where((x) => x.id == id).firstOrNull case final s? when !isInline(s))
-          if (s.detailLength > details[id]!.resumeOffset && details[id]!.nextOffset == null)
-            () => _fetchDetail(id)
-          else if (s.detailLength < details[id]!.resumeOffset)
-            () => _fetchDetail(id, reset: true),
+        if (_step(id) case final s? when !isInline(s))
+          if (_replaced(s, details[id]!))
+            () => _fetchDetail(id, reset: true)
+          else if (s.detailLength > details[id]!.resumeOffset && details[id]!.nextOffset == null)
+            () => _fetchDetail(id),
     ]);
   }
 
-  /// 计划、公开进度这类短文本内联显示：preview 已完整时免去详情请求，否则按需读取（并行）。
+  static bool _completePreview(ProcessStep s) =>
+      s.preview != null && s.preview!.runes.length >= s.detailLength;
+
+  static bool _replaced(ProcessStep s, ProcessDetail previous) =>
+      (s.textGeneration != null && s.textGeneration != previous.textGeneration) || s.detailLength < previous.total;
+
+  /// Preserve the user's paging position. Only append to a verified generation.
   Future<void> _loadInlineDetails(List<ProcessStep> all) => _inParallel([
         for (final s in all)
-          if (isInline(s) && s.hasText && !(s.preview != null && s.preview!.runes.length >= s.detailLength))
+          if (isInline(s) && s.hasText && !_completePreview(s))
             if (details[s.id] case final known
-                when known == null ||
-                    known.total != s.detailLength ||
-                    known.nextOffset != null ||
-                    s.kind == 'plan')
-              () => _fetchDetail(s.id, reset: true),
+                when known == null || _replaced(s, known) ||
+                    (known.nextOffset == null && known.total < s.detailLength) ||
+                    (s.kind == 'plan' && s.textGeneration == null))
+              () => _readDetail(s.id, more: known != null && capabilities.detailGeneration &&
+                  known.total < s.detailLength && !_replaced(s, known)),
       ]);
 
   /// 最多 [width] 个请求同时进行。
@@ -408,15 +452,18 @@ class TurnProcess extends ChangeNotifier {
 
   /// 读取（或续读）步骤正文。
   Future<void> loadDetail(String stepId, {bool more = false}) async {
+    await _readDetail(stepId, more: more);
+    _notify();
+  }
+
+  Future<void> _readDetail(String stepId, {required bool more}) async {
     if (_disposed || _detailInFlight.contains(stepId)) return;
     failedDetails.remove(stepId);
     try {
       await _fetchDetail(stepId, reset: !more && details.containsKey(stepId));
-      _notify();
     } on Object catch (e) {
       error = e;
       failedDetails.add(stepId);
-      _notify();
     }
   }
 
@@ -431,11 +478,23 @@ class TurnProcess extends ChangeNotifier {
     unawaited(loadDetail(s.id));
   }
 
+  /// The progress tab loads step headers separately and can stay open without
+  /// a process panel. Fetch only the newly appended text when its preview fills.
+  void ensureProgressText(ProcessStep step) {
+    if (_disposed || failedDetails.contains(step.id) || _detailInFlight.contains(step.id)) return;
+    final known = details[step.id];
+    if (known == null) {
+      ensureDetail(step);
+    } else if (_replaced(step, known) || (known.nextOffset == null && known.total < step.detailLength)) {
+      unawaited(loadDetail(step.id, more: capabilities.detailGeneration && !_replaced(step, known)));
+    }
+  }
+
   Future<void> _fetchDetail(String stepId, {bool reset = false, bool allowResetRetry = true}) async {
     if (_disposed || !_detailInFlight.add(stepId)) return;
     try {
       final prev = reset ? null : details[stepId];
-      final stepMeta = steps.where((s) => s.id == stepId).firstOrNull;
+      final stepMeta = _step(stepId);
       // F7：超长非内联终端输出首次打开时用 tail=4096 快速展示末尾内容，减少一次性传输体积。
       final useTail = prev == null &&
           !reset &&
@@ -449,7 +508,10 @@ class TurnProcess extends ChangeNotifier {
         ProcessDetail? d;
         if (prev == null && !useTail && stepMeta != null && !stepMeta.status.isLive && _settled) {
           final cached = await backend.cachedProcessDetail(roomId, turnKey, stepId, offset: 0, limit: 16384);
-          if (cached != null && cached.nextOffset == null && cached.total == stepMeta.detailLength) d = cached;
+          if (cached != null && cached.nextOffset == null && cached.total == stepMeta.detailLength &&
+              !_replaced(stepMeta, cached)) {
+            d = cached;
+          }
         }
         d ??= await backend.processDetail(
           roomId,
@@ -502,8 +564,7 @@ class TurnProcess extends ChangeNotifier {
       }
     }
     if (panel == null && !_wantSteps) return; // 卡片还没出现过，出现时再读
-    _refresh?.cancel();
-    _refresh = Timer(const Duration(milliseconds: 220), _reload);
+    _scheduleReload();
   }
 
   // ---------------------------------------------------------------------------
@@ -577,7 +638,7 @@ class TurnProcess extends ChangeNotifier {
   String? textOf(String stepId) {
     final full = details[stepId]?.text;
     if (full != null) return full;
-    final stepPreview = steps.where((s) => s.id == stepId).firstOrNull?.preview;
+    final stepPreview = _step(stepId)?.preview;
     if (stepPreview != null) return stepPreview;
     if (stepId == '_summary_narration') return summary?.latestNarration;
     if (summary?.current?.stepId == stepId && summary?.current?.preview != null) return summary!.current!.preview;
@@ -587,14 +648,15 @@ class TurnProcess extends ChangeNotifier {
   List<ProcessStep> stepsOf(String group) => [for (final s in steps) if (s.group == group) s];
 
   /// 按发生时间排列的步骤（不含用量；运行类只保留失败、换模型和整理上下文）。
-  List<ProcessStep> get timeline {
+  List<ProcessStep> get timeline => _timeline ??= _orderedSteps();
+
+  List<ProcessStep> _orderedSteps() {
     final list = [
       for (final s in steps)
         if (s.group != 'usage' &&
             (s.group != 'run' || s.status.isBad || s.kind == 'modelChange' || s.kind == 'compaction'))
           s,
     ];
-    final order = {for (var i = 0; i < steps.length; i++) steps[i].id: i};
     list.sort((a, b) {
       final ta = a.startedAt ?? a.updatedAt, tb = b.startedAt ?? b.updatedAt;
       if (ta != null && tb != null) {
@@ -603,9 +665,9 @@ class TurnProcess extends ChangeNotifier {
       } else if (ta != null || tb != null) {
         return ta == null ? 1 : -1;
       }
-      return order[a.id]!.compareTo(order[b.id]!);
+      return _stepIndex[a.id]!.compareTo(_stepIndex[b.id]!);
     });
-    return list;
+    return List.unmodifiable(list);
   }
 
   /// 最近几步：流程卡片上显示。优先步骤列表，未加载时回退 summary.recentSteps。

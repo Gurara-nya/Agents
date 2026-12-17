@@ -441,23 +441,31 @@ extension MockBackendCollab on MockBackend {
   }) async {
     await _sleep(55);
     final m = _members[memberId];
-    final live = m?.status.isBusy ?? false;
+    final live = m?.vendor == Vendor.openai;
+    final id = clientMessageId ?? newId('steer');
     final receipt = SteerReceipt(
       turnKey: turnKey,
       memberId: memberId,
-      delivered: true,
+      delivered: live,
       mode: live ? 'live' : 'queued_next_turn',
-      messageId: clientMessageId ?? newId('steer'),
+      messageId: id,
     );
+    if (_find(roomId, id) != null) return receipt;
     _addMessage(Message(
-      id: newId('e'),
+      id: id,
       roomId: roomId,
-      authorId: systemId,
+      authorId: userId,
+      to: [memberId],
       createdAt: DateTime.now(),
-      kind: MessageKind.event,
-      body: '已向 ${_name(memberId)} 插话（${receipt.label}）：${MockBackend._firstLine(text, max: 48)}',
-      meta: {'type': 'turn.steer', 'memberId': memberId, 'turnKey': turnKey},
+      body: text,
+      replyToId: turnKey,
+      roundId: _find(roomId, turnKey)?.roundId ?? _find(roomId, turnKey)?.replyToId,
+      meta: {'type': 'userSteer', 'mode': 'direct', 'turnKey': turnKey},
+      deliveries: {if (!live) memberId: DeliveryState.queued},
     ));
+    if (!live) {
+      unawaited(_enqueueTurn(_Turn(roomId: roomId, memberId: memberId, triggerId: id, prompt: text)));
+    }
     return receipt;
   }
 
@@ -814,51 +822,6 @@ extension MockBackendCollab on MockBackend {
 
   Future<UsageReport> _usageReport({String? roomId, String? runId, String? from, String? to}) async {
     await _sleep(45);
-    final today = DateTime.now().toIso8601String().substring(0, 10);
-    final all = [
-      UsageGroup(
-        roomId: 'r-retry',
-        memberId: 'sol',
-        model: 'gpt-6.2-sol',
-        day: today,
-        turns: 6,
-        measuredTurns: 6,
-        inputTokens: 48200,
-        cachedInputTokens: 31000,
-        outputTokens: 6420,
-        reasoningOutputTokens: 2180,
-        totalTokens: 54620,
-        durationMs: 42300,
-      ),
-      UsageGroup(
-        roomId: 'r-retry',
-        memberId: 'carbon',
-        model: 'gemini-4-carbon',
-        day: today,
-        turns: 4,
-        measuredTurns: 4,
-        inputTokens: 31500,
-        cachedInputTokens: 14200,
-        outputTokens: 4120,
-        reasoningOutputTokens: 980,
-        totalTokens: 35620,
-        durationMs: 28900,
-      ),
-      UsageGroup(
-        roomId: 'r-resume',
-        memberId: 'astra',
-        model: 'gpt-6.2-astra',
-        day: today,
-        turns: 3,
-        measuredTurns: 3,
-        inputTokens: 22400,
-        cachedInputTokens: 12000,
-        outputTokens: 3280,
-        reasoningOutputTokens: 1120,
-        totalTokens: 25680,
-        durationMs: 19400,
-      ),
-    ];
     final byRun = <Json>[];
     for (final entry in _orch.runsByRoom.entries) {
       if (roomId != null && roomId.isNotEmpty && entry.key != roomId) continue;
@@ -878,7 +841,7 @@ extension MockBackendCollab on MockBackend {
       }
     }
     return UsageReport(
-      groups: roomId == null || roomId.isEmpty ? all : all.where((g) => g.roomId == roomId).toList(),
+      groups: _process.usageGroups(roomId),
       byRun: byRun,
       limitsStatus: 'ok',
       rateLimits: const {'primaryWindowPercent': 18, 'secondaryWindowPercent': 9},

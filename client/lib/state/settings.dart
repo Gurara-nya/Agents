@@ -100,6 +100,24 @@ class AppSettings extends ChangeNotifier {
 
   final _chatRecipients = <String, List<String>>{};
   final _independentChats = <String>{};
+  final _lastProjects = <String, String>{};
+  final _lastRooms = <String, Map<String, String>>{};
+
+  String? lastProject(String host) => _lastProjects[host];
+  String? lastRoom(String host, String project) => _lastRooms[host]?[project];
+
+  void rememberWorkspace(String host, String project, String? room) {
+    if (_lastProjects[host] == project && lastRoom(host, project) == room) return;
+    _lastProjects[host] = project;
+    final rooms = _lastRooms.putIfAbsent(host, () => {});
+    if (room == null) {
+      rooms.remove(project);
+    } else {
+      rooms[project] = room;
+    }
+    // A window may be closed immediately after a room switch.
+    unawaited(flush());
+  }
 
   List<String>? chatRecipients(String key) => _chatRecipients[key];
 
@@ -122,6 +140,18 @@ class AppSettings extends ChangeNotifier {
     final data = _store.readSync();
     if (data.isEmpty) return;
     hadPrefs = true;
+    if (data['workspaces'] case final Map saved) {
+      for (final MapEntry(:key, :value) in saved.entries) {
+        if (key is! String || value is! Map) continue;
+        if (value['project'] case final String project) _lastProjects[key] = project;
+        if (value['rooms'] case final Map rooms) {
+          _lastRooms[key] = {
+            for (final entry in rooms.entries)
+              if (entry.key is String && entry.value is String) entry.key as String: entry.value as String,
+          };
+        }
+      }
+    }
     if (data['chatRecipients'] case final Map selected) {
       for (final MapEntry(:key, :value) in selected.entries) {
         if (key is String && value is List) {
@@ -240,6 +270,10 @@ class AppSettings extends ChangeNotifier {
         'lastSeenVersion': ?lastSeenVersion,
         'chatRecipients': Map.of(_chatRecipients),
         'independentChats': _independentChats.toList(),
+        'workspaces': {
+          for (final host in _lastProjects.keys)
+            host: {'project': _lastProjects[host], 'rooms': {...?_lastRooms[host]}},
+        },
       };
 
   void _scheduleSave() {
@@ -303,6 +337,8 @@ class AppSettings extends ChangeNotifier {
   /// 从历史连接里删掉（设备令牌由调用方另行清除）。
   void forgetConnection(String url) {
     final norm = url.trim();
+    _lastProjects.remove(norm);
+    _lastRooms.remove(norm);
     connections = [for (final c in connections) if (c.url != norm) c];
     recentHosts = [for (final h in recentHosts) if (h != norm) h];
     if (serverUrl == norm) serverUrl = connections.firstOrNull?.url ?? 'http://127.0.0.1:18820/';

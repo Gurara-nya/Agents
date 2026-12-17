@@ -270,6 +270,10 @@ class Platform(unittest.IsolatedAsyncioTestCase):
             "POST", "rooms/r/members/carbon/steer", {"turnKey": row["reply"], "text": "follow up"}
         )
         self.assertEqual(queued["mode"], "queued_next_turn")
+        removed = await self.call("POST", "rooms/r/messages/" + queued["messageId"] + "/recall", {})
+        self.assertEqual(removed["cancelled"], ["carbon"])
+        steps = self.q.trace.steps("r", row["reply"], {})["items"]
+        self.assertNotIn("follow up", [step["preview"] for step in steps])
 
     async def test_memory_conflict_fork_and_timezone_receipts(self):
         old = await self.call("GET", "rooms/r/memory")

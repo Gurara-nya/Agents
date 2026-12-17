@@ -102,7 +102,8 @@ class Collaboration(ReviewService, ManualReplies):
         room, member, key = row["room"], row["member"], row["reply"]
         review = self.s.obj("reviewContext", room, key)
         config = self.h.f.settings.view(room, member)
-        gate = config["requested"]["planGate"]
+        # The host override is temporary. Keep seat preferences for when Ultra ends.
+        gate = config["effective"].get("planGate", config["requested"]["planGate"])
         needs = gate == "always" or (gate == "onWrite" and config["requested"]["accessMode"] != "read-only")
         approved = self.s.obj("approvedPlan", room, key)
         if approved and approved["scope"] != self.scope(room, member):
@@ -258,6 +259,7 @@ class Collaboration(ReviewService, ManualReplies):
                 if not data["delivered"]:
                     data["nextTurnKey"] = self.s.enqueue(room, msg["id"], member)
                 self.s.save("steer", room, receipt, data)
+                self.s.event("room.updated", room, self.s.room(room))
                 self.q.trace.step(
                     room,
                     key,

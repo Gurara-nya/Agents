@@ -61,8 +61,15 @@ class ApprovalBroker:
             return allow
         info = inspect_request(action, params, self.f.workspace(room, member))
         policy, rule_id = self.rules.decide(room, member, info)
-        if policy=="allow" and self.s.obj("agentSettings",room,member,{}).get("permissionPreset")=="askFirst":
-            policy="ask"
+        # Some ACP clients still ask the host even when launched for full access.
+        # Only apply the override to a peer actually launched under Ultra.
+        entry = self.f.peers.get((room, member))
+        launch = getattr(entry[0], "settings", {}) if entry else {}
+        if launch.get("ultraMode") and launch.get("accessMode") == "danger-full-access":
+            if rule_id is None:
+                policy, rule_id = "allow", "host/ultra"
+        elif policy == "allow" and self.s.obj("agentSettings", room, member, {}).get("permissionPreset") == "askFirst":
+            policy = "ask"
         if policy in ("allow", "deny"):
             selected = next(
                 (

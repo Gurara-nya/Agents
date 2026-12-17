@@ -22,17 +22,21 @@ void main(List<String> args) {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
   final host = args.where((v)=>v.startsWith('--host=')).firstOrNull;
+  final settings = AppSettings();
   final theme = switch (args.where((v) => v.startsWith('--theme=')).firstOrNull?.substring(8)) {
     'light' => ThemeMode.light,
     'system' => ThemeMode.system,
-    _ => ThemeMode.dark,
+    'dark' => ThemeMode.dark,
+    _ => settings.themeMode,
   };
   final app = AgentsApp(
+    initialSettings: settings,
     host: host?.substring(7),
     demo: args.contains('--demo'),
     autoplay: args.contains('--autoplay'),
     themeMode: theme,
-    layout: args.contains('--layout=flow') ? ChatLayout.flow : ChatLayout.timeline,
+    layout: args.contains('--layout=flow') ? ChatLayout.flow
+        : args.contains('--layout=timeline') ? ChatLayout.timeline : settings.chatLayout,
   );
   // 多窗口：主窗口之外，工作过程等页面可以各开一个原生窗口。
   final dark = theme == ThemeMode.dark ||

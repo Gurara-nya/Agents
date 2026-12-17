@@ -141,7 +141,7 @@ class RoundFlow:
                 raise ApiError(404, "message_not_found", "游标不属于此轮次")
             after = anchor[0]
         page = self.sql.execute(
-            "SELECT seq,payload FROM host_messages WHERE room=? AND round_id=? AND seq>? ORDER BY seq LIMIT ?",
+            "SELECT seq,payload FROM host_messages WHERE room=? AND round_id=? AND removed=0 AND seq>? ORDER BY seq LIMIT ?",
             (room, root, after, limit + 1),
         ).fetchall()
         messages = [json.loads(row["payload"]) for row in page[:limit]]
@@ -151,7 +151,7 @@ class RoundFlow:
             self.sql.execute(
                 """SELECT w.*,actual.seq AS posted FROM host_work w JOIN host_messages src ON src.room=w.room AND src.id=w.source
             LEFT JOIN host_messages actual ON actual.room=w.room AND actual.id=w.reply
-            WHERE w.room=? AND src.round_id=? AND (actual.seq BETWEEN ? AND ? OR
+            WHERE w.room=? AND src.round_id=? AND src.removed=0 AND coalesce(actual.removed,0)=0 AND (actual.seq BETWEEN ? AND ? OR
             (actual.seq IS NULL AND src.seq BETWEEN ? AND ?)) ORDER BY w.id""",
                 (
                     room,
@@ -232,7 +232,7 @@ class RoundFlow:
             if (
                 parent
                 and self.sql.execute(
-                    "SELECT 1 FROM host_messages WHERE room=? AND round_id=? AND id=?", (room, root, parent)
+                    "SELECT 1 FROM host_messages WHERE room=? AND round_id=? AND id=? AND removed=0", (room, root, parent)
                 ).fetchone()
             ):
                 edges.append(

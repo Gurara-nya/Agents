@@ -9,6 +9,7 @@ import '../core/format.dart';
 import '../data/backend.dart';
 import '../data/events.dart';
 import '../data/models.dart';
+import 'composer_draft.dart';
 import 'turn_process.dart';
 
 /// 单个专题圆桌的客户端状态：
@@ -22,7 +23,10 @@ class RoomController extends ChangeNotifier {
     required this.backend,
     this.onSnapshot,
     this.capabilities = const HostCapabilities(),
-  });
+    ComposerDraft? draft,
+  }) : draft = draft ?? ComposerDraft();
+
+  final ComposerDraft draft;
 
   static const int maxLoadedMessages = 1000;
 
@@ -86,6 +90,9 @@ class RoomController extends ChangeNotifier {
 
   final List<String> _order = [];
   final Map<String, ValueNotifier<Message>> _messages = {};
+  final _removedIds = <String>{};
+  final _queue = ValueNotifier<List<Message>>(const []);
+  bool _hasLegacyPosts = false;
   final List<BackendEvent> _buffer = [];
   bool _replaying = false;
   bool _roundsDirty = false;
@@ -362,6 +369,8 @@ class RoomController extends ChangeNotifier {
     _roundOf.clear();
     _foldedInto.clear();
     _companionPosts.clear();
+    _hasLegacyPosts = false;
+    final queued = <Message>[];
 
     // 预索引：turnKey -> 回合消息 ID、被引用的消息 ID、跨成员交接来源 ID。
     final byTurnKey = <String, String>{};
@@ -371,6 +380,7 @@ class RoomController extends ChangeNotifier {
     for (final id in _order) {
       final m = _messages[id]?.value;
       if (m == null) continue;
+      if (m.canRecall) queued.add(m);
       if (!m.isEvent && !m.isUser) {
         final tk = m.processRef?.turnKey;
         if (tk != null && tk.isNotEmpty) byTurnKey[tk] = m.id;
@@ -411,7 +421,9 @@ class RoomController extends ChangeNotifier {
             parent.authorId == m.authorId) {
           parentId = parent.id;
         }
-      } else if (m.id.startsWith('post_') && m.body.trim().isNotEmpty) {
+      } else if (m.id.startsWith('post_')) {
+        _hasLegacyPosts = true;
+        if (m.body.trim().isEmpty) continue;
         // Old posts match the earliest turn with the same author, body and round or reply parent.
         legacyParents ??= _legacyParents();
         final norm = _normText(m.body);
@@ -444,6 +456,14 @@ class RoomController extends ChangeNotifier {
         final rid = _roundOf[effectiveMessageId(m.replyToId!)];
         if (rid != null) target = byId[rid];
       }
+      // A deleted root (or one outside this page) must not attach its replies
+      // to the previous question.
+      if (target == null && m.roundId != null) {
+        target = TimelineRound(id: m.roundId!, start: m.createdAt);
+        rounds.add(target);
+        byId[target.id] = target;
+        latest = target;
+      }
       target ??= latest;
       if (target == null) {
         target = TimelineRound(id: 'round:${m.id}', start: m.createdAt);
@@ -459,6 +479,7 @@ class RoomController extends ChangeNotifier {
       if (parentRound != null) _roundOf[entry.key] = parentRound;
     }
     _rounds = rounds;
+    _publishQueue(queued.reversed.toList(growable: false));
   }
 
   Map<(String, bool, String, String), (int, String)> _legacyParents() {
@@ -496,6 +517,30 @@ class RoomController extends ChangeNotifier {
   }
 
   int get count => _order.length;
+
+  ValueListenable<List<Message>> get queue => _queue;
+  List<Message> get queuedMessages => _queue.value;
+
+  void _publishQueue(List<Message> next) {
+    if (!listEquals(next, _queue.value)) _queue.value = List.unmodifiable(next);
+  }
+
+  // Delivery updates touch only the pending items, independent of history size.
+  void _updateQueue(Message before, Message after) {
+    if (!before.canRecall && !after.canRecall) return;
+    final items = _queue.value.where((m) => m.id != after.id).toList();
+    if (after.canRecall) {
+      final index = items.indexWhere((m) => !m.createdAt.isAfter(after.createdAt));
+      items.insert(index < 0 ? items.length : index, after);
+    }
+    _publishQueue(items);
+  }
+
+  bool get hasLocalWork => pending.isNotEmpty ||
+      runs.any((r) => r.state == RunState.compiling || r.state == RunState.running) ||
+      _messages.values.any((n) => n.value.isStreaming || n.value.deliveries.values.any(
+        (s) => s == DeliveryState.queued || s == DeliveryState.working || s == DeliveryState.delivered,
+      ));
 
   /// 0 表示最新一条（聊天列表倒序排布）。
   ValueNotifier<Message> newest(int index) => _messages[_order[_order.length - 1 - index]]!;
@@ -682,6 +727,7 @@ class RoomController extends ChangeNotifier {
     _order.clear();
     _messages.clear();
     for (final m in snap.messages) {
+      if (_removedIds.contains(m.id) || m.meta['removed'] != null) continue;
       final existing = _messages[m.id];
       if (existing != null) {
         if (m.revision >= existing.value.revision) {
@@ -1243,9 +1289,11 @@ class RoomController extends ChangeNotifier {
   void _mergeMessages(List<Message> incoming, {bool prune = true, bool pruneFromEnd = false}) {
     var added = false;
     for (final m in incoming) {
+      if (_removedIds.contains(m.id) || m.meta['removed'] != null) continue;
       final existing = _messages[m.id];
       if (existing != null) {
         if (m.revision >= existing.value.revision && !_sameMessage(existing.value, m)) {
+          _updateQueue(existing.value, m);
           existing.value = m;
         }
       } else {
@@ -1350,7 +1398,10 @@ class RoomController extends ChangeNotifier {
         if (_disposed) return;
         flushPendingDeltas();
         final n = _messages[messageId];
-        if (n != null && freshMsg.revision >= n.value.revision) n.value = freshMsg;
+        if (n != null && freshMsg.revision >= n.value.revision) {
+          _updateQueue(n.value, freshMsg);
+          n.value = freshMsg;
+        }
       } while (_repeatMessageSync.contains(messageId));
     } on Object catch (e) {
       DiagLog.record('room.resyncMessage:$messageId', e);
@@ -1409,6 +1460,11 @@ class RoomController extends ChangeNotifier {
 
     switch (e) {
       case MessageCreated(:final message):
+        if (message.meta['removed'] != null) {
+          _forgetMessages([message.id]);
+          return;
+        }
+        if (_removedIds.contains(message.id)) return;
         if (message.processRef?.summary case final s?) {
           _processes[message.processRef!.turnKey]?.adoptSummary(s);
         }
@@ -1423,6 +1479,9 @@ class RoomController extends ChangeNotifier {
                 prev.meta['producerTurnKey'] != message.meta['producerTurnKey']) {
               _rebuildRounds();
               _notify();
+            } else {
+              _updateQueue(prev, message);
+              if (prev.isStreaming != message.isStreaming) _notify();
             }
           }
           return;
@@ -1441,6 +1500,10 @@ class RoomController extends ChangeNotifier {
         _rebuildRounds();
         _notify();
       case final MessagePatched p:
+        if (p.meta?['removed'] != null) {
+          _forgetMessages([p.messageId]);
+          return;
+        }
         final n = _messages[p.messageId];
         if (n == null) return;
         final m = n.value;
@@ -1466,7 +1529,7 @@ class RoomController extends ChangeNotifier {
           nextDeliveries = {
             ...m.deliveries,
             for (final e in p.deliveryRecords!.entries)
-              e.key: DeliveryState.values.asNameMap()[e.value.state] ?? DeliveryState.queued,
+              e.key: deliveryStateOf(e.value.state),
           };
         }
         if (p.deliveries != null) {
@@ -1495,13 +1558,19 @@ class RoomController extends ChangeNotifier {
           systemPurpose: p.systemPurpose,
           meta: p.meta,
         );
-        final hasLegacyPost = _order.any((id) => id.startsWith('post_') && !_foldedInto.containsKey(id));
-        if (hasLegacyPost && (p.body != null || p.processRef != null)) {
+        if (m.processRef?.turnKey != nextRef?.turnKey || m.meta['producerTurnKey'] != n.value.meta['producerTurnKey']) {
+          _rebuildRounds();
+          _notify();
+          return;
+        }
+        if (m.isUser) _updateQueue(m, n.value);
+        if (_hasLegacyPosts && p.body != null) {
           final prevFolded = _foldedInto.length;
           _rebuildRounds();
           if (_foldedInto.length != prevFolded) _notify();
         }
         if (n.value.isStreaming != wasStreaming ||
+            (nextDeliveries != null && backend.isDemo) ||
             p.state == MessageState.failed ||
             p.state == MessageState.uncertain ||
             _foldedInto.containsKey(p.messageId)) {
@@ -1754,6 +1823,42 @@ class RoomController extends ChangeNotifier {
     return buf.toString();
   }
 
+  void _forgetMessages(List<String> ids) {
+    var changed = false;
+    for (final id in ids) {
+      _removedIds.add(id);
+      _pendingDeltas.remove(id);
+      fresh.remove(id);
+      if (replyTo.value?.id == id) replyTo.value = null;
+      if (highlight.value == id) highlight.value = null;
+      if (_unconfirmedSend?.clientMessageId == id) _unconfirmedSend = null;
+      final notifier = _messages.remove(id);
+      if (notifier == null) continue;
+      _order.remove(id);
+      final old = notifier.value;
+      notifier.value = Message(
+        id: id, roomId: roomId, authorId: old.authorId, createdAt: old.createdAt, meta: const {'removed': true},
+      );
+      notifier.dispose();
+      changed = true;
+    }
+    if (!changed) return;
+    _rebuildRounds();
+    serverRounds = serverRounds.where((r) => !_removedIds.contains(r.id) || _roundOf.containsValue(r.id)).toList();
+    _notify();
+  }
+
+  Future<MessageRemoval> removeMessage(String id, {required bool recall}) async {
+    final result = await backend.removeMessage(roomId, id, recall: recall);
+    if (!_disposed) {
+      _forgetMessages(result.removedIds);
+      if (result.removedIds.isEmpty && result.cancelled.isNotEmpty) {
+        await _resyncMessage(id);
+      }
+    }
+    return result;
+  }
+
   Future<void> send({
     required String body,
     required SendMode mode,
@@ -1924,6 +2029,7 @@ class RoomController extends ChangeNotifier {
       p.dispose();
     }
     processEvent.dispose();
+    _queue.dispose();
     replyTo.dispose();
     highlight.dispose();
     selectedArtifact.dispose();

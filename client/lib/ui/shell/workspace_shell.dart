@@ -195,6 +195,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> with WidgetsBindingObse
   /// 窗口在手机 / 宽屏之间切换（折叠屏折起、展开，分屏拖动）时，接着显示刚才在看的东西。
   void _enterMode({required bool compact, required bool overlay, required bool book, required AppController app}) {
     final was = _wasCompact;
+    if (was == null && compact && app.restoredRoom && app.roomController != null) {
+      _page = _Page.chat;
+    }
     if (was != null && was != compact) {
       if (compact) {
         final showingInspector = _overlayMode && _overlayWanted;

@@ -113,7 +113,8 @@ class DeliveryQueue:
                         self.expire(key)
                         self.active.pop(key, None)
                         self.f.turn_policy.pop(key, None)
-                        if self.f.settings.view(*key)["requested"]["planGate"] != "off":
+                        settings = self.f.settings.view(*key)
+                        if settings["effective"].get("planGate", settings["requested"]["planGate"]) != "off":
                             await self.f.retire(*key)
                         if not self.stopping:
                             with self.s.transaction():
@@ -146,6 +147,75 @@ class DeliveryQueue:
                 self.s.save_task(room, task)
         self.s.event("member.updated", room, self.member(room, member))
         self.s.event("room.updated", room, self.s.room(room))
+
+    def remove_message(self, room, mid, *, recall):
+        """Claim queued deliveries and redact the timeline in one transaction.
+
+        A racing worker can win the claim, but recall must never interrupt it.
+        Keep ids, sequence numbers and request hashes for references and retries.
+        """
+        reason = "recalled" if recall else "deleted"
+        with self.s.transaction():
+            msg = self.s.message(room, mid)
+            meta = msg.get("meta", {})
+            if meta.get("removed"):
+                if meta["removed"] != reason:
+                    raise Conflict("这条消息已被移除")
+                return meta["receipt"]
+            if recall and meta.get("recallReceipt"):
+                return meta["recallReceipt"]
+            if msg.get("kind", "chat") != "chat" or msg["authorId"] == "system":
+                raise Conflict("不能移除系统事件")
+            rows = self.s.sql.execute(
+                "SELECT * FROM host_work WHERE room=? AND source=? ORDER BY id", (room, mid)
+            ).fetchall()
+            queued = [row for row in rows if row["state"] == "queued"]
+            remove = True
+            if recall:
+                if msg["authorId"] != "user" or msg.get("mode", meta.get("mode")) not in ("direct", "fanout"):
+                    raise Conflict("只能撤回排队中的对话消息")
+                if not queued:
+                    raise Conflict("消息已开始处理或已离开队列，未中断任何任务")
+                remove = len(queued) == len(rows)
+                for row in queued:
+                    self._cancel_queued(row)
+            elif msg["state"] == "streaming" or any(
+                r["state"] in ("queued", "preparing", "working") for r in rows
+            ):
+                raise Conflict("消息仍在排队或处理中，请先撤回或停止相关任务")
+
+            ids = [mid] if remove else []
+            # One reply card may contain additional posts made by the same turn.
+            turn = (msg.get("processRef") or {}).get("turnKey")
+            if turn:
+                ids.extend(r[0] for r in self.s.sql.execute(
+                    """SELECT id FROM host_messages WHERE room=? AND round_id=? AND removed=0 AND id!=?
+                       AND json_extract(payload,'$.authorId')=? AND json_extract(payload,'$.meta.producerTurnKey')=?""",
+                    (room, msg["roundId"], mid, msg["authorId"], turn),
+                ))
+            receipt = {"removedIds": ids, "cancelled": [r["member"] for r in queued]}
+            if not remove:
+                self.s.change(room, mid, meta={**meta, "recallReceipt": receipt})
+            if remove and meta.get("type") == "userSteer":
+                self.trace.remove_steer(room, meta.get("turnKey"), mid)
+            for target in ids:
+                if target != mid and self.s.sql.execute(
+                    "SELECT 1 FROM host_work WHERE room=? AND source=? AND state IN ('queued','preparing','working')",
+                    (room, target),
+                ).fetchone():
+                    raise Conflict("这条答复仍有成员在处理")
+                self.s.sql.execute("UPDATE host_messages SET removed=1 WHERE room=? AND id=?", (room, target))
+                self.s.change(
+                    room, target, body="", attachmentIds=[], artifactIds=[], toolCalls=[],
+                    processRef=None, purpose="normal", meta={
+                        "removed": reason, "receipt": receipt,
+                        **({"allowMemberCalls": False} if meta.get("allowMemberCalls") is False else {}),
+                    },
+                )
+            self.s.event("room.updated", room, self.s.room(room))
+        if recall:
+            self.kick()
+        return receipt
 
     async def stop_all(self, room):
         """Freeze every delivery and producer in this room before awaiting native interrupts."""

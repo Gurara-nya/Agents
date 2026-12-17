@@ -710,6 +710,22 @@ enum MessageState { streaming, done, failed, cancelled, uncertain }
 /// 每个收件人各有接收状态。
 enum DeliveryState { queued, delivered, working, done, failed, cancelled, uncertain }
 
+DeliveryState deliveryStateOf(Object? value) => switch (value) {
+  'preparing' || 'running' => DeliveryState.working,
+  _ => _enum(DeliveryState.values, value, DeliveryState.uncertain),
+};
+
+class MessageRemoval {
+  const MessageRemoval({required this.removedIds, required this.cancelled});
+  final List<String> removedIds;
+  final List<String> cancelled;
+
+  factory MessageRemoval.fromJson(Json j) => MessageRemoval(
+    removedIds: _strings(j['removedIds']),
+    cancelled: _strings(j['cancelled']),
+  );
+}
+
 extension DeliveryLabel on DeliveryState {
   String get label => switch (this) {
         DeliveryState.queued => '排队',
@@ -843,6 +859,10 @@ class Message {
   bool get isEvent => kind == MessageKind.event;
   bool get toAll => to.isEmpty;
   bool get isStreaming => state == MessageState.streaming;
+  bool get canRecall => isUser && revision > 0 &&
+      const {'direct', 'fanout'}.contains(meta['mode']) && deliveries.containsValue(DeliveryState.queued);
+  bool get canDelete => revision > 0 && !isEvent && authorId != systemId && !isStreaming &&
+      !deliveries.values.any((s) => s == DeliveryState.queued || s == DeliveryState.working || s == DeliveryState.delivered);
 
   Message copyWith({
     List<String>? to,
@@ -905,10 +925,13 @@ class Message {
         kind: _enum(MessageKind.values, j['kind'], MessageKind.chat),
         toolCalls: _maps(j['toolCalls']).map(ToolCall.fromJson).toList(),
         artifactIds: _strings(j['artifactIds']),
-        deliveries: (j['deliveries'] as Map?)?.map(
-              (k, v) => MapEntry(k.toString(), _enum(DeliveryState.values, v, DeliveryState.queued)),
-            ) ??
-            const {},
+        deliveries: {
+          if (j['deliveryRecords'] case final Map records)
+            for (final e in records.entries)
+              e.key.toString(): deliveryStateOf(e.value is Map ? e.value['state'] : e.value),
+          if (j['deliveries'] case final Map states)
+            for (final e in states.entries) e.key.toString(): deliveryStateOf(e.value),
+        },
         deliveryRecords: (j['deliveryRecords'] as Map?)?.map(
               (k, v) => MapEntry(
                 k.toString(),
@@ -1911,6 +1934,8 @@ class HostCapabilities {
   bool get membersCalls => has('members.calls');
   bool get memberCallsToggle => has('members.callsToggle');
   bool get stopRoomWork => has('rooms.stopAll');
+  bool get recallMessages => has('messages.recall');
+  bool get deleteMessages => has('messages.delete');
   bool get roomTokenUsage => has('rooms.tokenUsage');
   bool get artifactsPreview => has('artifacts.preview') || has('files.browse');
 
@@ -2666,6 +2691,7 @@ class ProcessStep {
     this.hasText = false,
     this.detailAvailability = 'none',
     this.detailLength = 0,
+    this.textGeneration,
     this.truncated = false,
     this.defaultCollapsed = true,
     this.preview,
@@ -2691,6 +2717,7 @@ class ProcessStep {
   /// text / metadataOnly / none。
   final String detailAvailability;
   final int detailLength;
+  final int? textGeneration;
   final bool truncated;
   final bool defaultCollapsed;
 
@@ -2718,6 +2745,7 @@ class ProcessStep {
         hasText: j['hasText'] as bool? ?? false,
         detailAvailability: j['detailAvailability'] as String? ?? 'none',
         detailLength: (j['detailLength'] as num?)?.toInt() ?? 0,
+        textGeneration: (j['textGeneration'] as num?)?.toInt(),
         truncated: j['truncated'] as bool? ?? false,
         defaultCollapsed: j['defaultCollapsed'] as bool? ?? true,
         preview: j['preview'] as String?,

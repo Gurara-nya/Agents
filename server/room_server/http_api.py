@@ -666,7 +666,14 @@ class RoomHttpServer(TableRoutes):
             if not sub and method == "GET":
                 return self.snapshot(room, device, query)
             if len(sub) == 2 and sub[0] == "messages" and method == "GET":
-                return slim_message(self.s.message(room, sub[1]))
+                message = self.s.message(room, sub[1])
+                if message.get("meta", {}).get("removed"):
+                    raise NotFound("消息已移除")
+                return slim_message(message)
+            if len(sub) == 2 and sub[0] == "messages" and method == "DELETE":
+                return self.q.remove_message(room, sub[1], recall=False)
+            if len(sub) == 3 and sub[0] == "messages" and sub[2] == "recall" and method == "POST":
+                return self.q.remove_message(room, sub[1], recall=True)
             if sub == ["messages"] and method == "GET":
                 page = self.s.timeline.page(room, query)
                 return {**page, "items": slim_messages(page["items"])}

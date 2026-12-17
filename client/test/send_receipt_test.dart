@@ -24,6 +24,27 @@ class _DelayedHost extends MockBackend {
 }
 
 void main() {
+  test('撤回和删除使用不同的宿主请求并正确解析部分取消回执', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final paths = <String>[];
+    server.listen((request) async {
+      paths.add('${request.method} ${request.uri.path}');
+      await request.drain<void>();
+      request.response.write(jsonEncode(request.method == 'POST'
+          ? {'removedIds': [], 'cancelled': ['astra']}
+          : {'removedIds': ['m'], 'cancelled': []}));
+      await request.response.close();
+    });
+    final host = RemoteBackend(baseUrl: 'http://127.0.0.1:${server.port}', deviceName: 'test');
+    addTearDown(() async {
+      await host.close();
+      await server.close(force: true);
+    });
+    expect((await host.removeMessage('r', 'm', recall: true)).cancelled, ['astra']);
+    expect((await host.removeMessage('r', 'm', recall: false)).removedIds, ['m']);
+    expect(paths, ['POST /api/v1/rooms/r/messages/m/recall', 'DELETE /api/v1/rooms/r/messages/m']);
+  });
+
   test('旧版主机的 id 回执可用，错配的编号不能确认消息', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     var requests = 0;

@@ -245,6 +245,8 @@ class MockBackend implements RoomBackend {
           'members.calls',
           'members.callsToggle',
           'rooms.stopAll',
+          'messages.recall',
+          'messages.delete',
           'rooms.tokenUsage',
           'host.ultraMode',
         },
@@ -1763,6 +1765,31 @@ class MockBackend implements RoomBackend {
   }
 
   @override
+  Future<MessageRemoval> removeMessage(String roomId, String messageId, {required bool recall}) async {
+    final msg = _find(roomId, messageId);
+    if (msg == null || !(recall ? msg.canRecall : msg.canDelete)) {
+      throw const BackendException('消息状态已变化，请刷新后重试', status: 409);
+    }
+    final queued = [for (final e in msg.deliveries.entries) if (e.value == DeliveryState.queued) e.key];
+    for (final id in queued) {
+      _patchDelivery(roomId, messageId, id, DeliveryState.cancelled);
+    }
+    final removed = <String>[];
+    if (!recall || queued.length == msg.deliveries.length) {
+      removed.add(messageId);
+      if (msg.processRef case final ref?) {
+        removed.addAll(_messages[roomId]!.where((m) => m.meta['producerTurnKey'] == ref.turnKey).map((m) => m.id));
+      }
+      _messages[roomId]!.removeWhere((m) => removed.contains(m.id));
+      for (final id in removed) {
+        _emit(MessagePatched(roomId: roomId, messageId: id, meta: {'removed': recall ? 'recalled' : 'deleted'}));
+      }
+      _touchRoom(roomId, _messages[roomId]!.lastOrNull?.body ?? '');
+    }
+    return MessageRemoval(removedIds: removed, cancelled: queued);
+  }
+
+  @override
   Future<void> stopRoom(String roomId) async {
     _roomStops.update(roomId, (generation) => generation + 1, ifAbsent: () => 1);
     await relayControl(roomId, RelayCommand.stop);
@@ -2922,8 +2949,19 @@ class MockBackend implements RoomBackend {
   // -------------------------------------------------------------------------
 
   Future<void> _delayedTurn(Duration delay, _Turn t) async {
+    final generation = _roomStops[t.roomId];
     await _sleep(delay.inMilliseconds);
+    if (_closed || _cancelledInQueue(t)) return;
+    if (generation != _roomStops[t.roomId]) {
+      _patchDelivery(t.roomId, t.triggerId, t.memberId, DeliveryState.cancelled);
+      return;
+    }
     await _enqueueTurn(t);
+  }
+
+  bool _cancelledInQueue(_Turn t) {
+    final source = _find(t.roomId, t.triggerId);
+    return source == null || source.deliveries[t.memberId] == DeliveryState.cancelled;
   }
 
   /// 你在对话里要成员互相反驳 / 求助 / 交流时，演示成员自己点名（宿主里是成员调用 send_message）。
@@ -3018,6 +3056,7 @@ class MockBackend implements RoomBackend {
     final gate = Completer<void>();
     _locks[mid] = gate.future;
     return prev.then<String?>((_) {
+      if (_cancelledInQueue(t)) return null;
       if (_roomStops[t.roomId] != generation) {
         _patchDelivery(t.roomId, t.triggerId, mid, DeliveryState.cancelled);
         return null;
@@ -3056,7 +3095,7 @@ class MockBackend implements RoomBackend {
       vendor: member?.vendor.name ?? 'openai',
       model: member?.model ?? '',
       cwd: _roster.cwdOf(roomId, mid),
-      settings: _settingsFor(mid),
+      settings: _roster.settings(roomId, mid).effective,
     );
     _addMessage(Message(
       id: msgId,

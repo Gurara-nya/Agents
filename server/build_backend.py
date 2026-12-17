@@ -67,8 +67,7 @@ def host_command(work):
         "jsonschema",
         "--exclude-module",
         "openapi_spec_validator",
-        "--exclude-module",
-        "tkinter",
+        *([] if os.name == "nt" else ["--exclude-module", "tkinter"]),
         "--exclude-module",
         "pytest",
         *[

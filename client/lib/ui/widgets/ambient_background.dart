@@ -30,6 +30,7 @@ class AmbientBackground extends StatefulWidget {
 }
 
 const _restColors = [Color(0xFF8B6CFF), Color(0xFF1FC8B0), Color(0xFFFF9E57), Color(0xFF2F7BFF)];
+const _ultraColors = [Color(0xFF8664FF), Color(0xFF4876FF), Color(0xFFF177CE), Color(0xFF3DCED8)];
 
 class _AmbientBackgroundState extends State<AmbientBackground> with DecorTickerProviderStateMixin {
   @override
@@ -46,6 +47,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with DecorTickerP
   Color _bg = AppColors.dark.bg;
   Color _deep = AppColors.dark.bgDeep;
   bool _dark = true;
+  double _ultra = 0;
 
   /// 上一次绘制时的窗口尺寸（[WallpaperReplica] 按它对齐）。
   Size _size = Size.zero;
@@ -104,6 +106,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with DecorTickerP
     _bg = c.bg;
     _deep = c.bgDeep;
     _dark = c.isDark;
+    _ultra = c.ultra;
     return RepaintBoundary(
       child: CustomPaint(
         painter: _WallpaperPainter(this),
@@ -147,8 +150,8 @@ class _WallpaperPainter extends CustomPainter {
       final center = Offset((a.dx + drift.dx) * size.width, (a.dy + drift.dy) * size.height);
       final breathe = 1 + math.sin(t * 0.9 + i * 2.1) * 0.08 * e;
       final r = span * (i < 2 ? 0.46 : 0.4) * breathe;
-      final alpha = ((dark ? 0.15 : 0.11) + e * (dark ? 0.08 : 0.05)) * (i == 3 ? 0.8 : 1);
-      final color = s._colors[i];
+      final alpha = ((dark ? 0.15 : 0.11) + e * (dark ? 0.08 : 0.05) + s._ultra * (dark ? .19 : .13)) * (i == 3 ? 0.8 : 1);
+      final color = Color.lerp(s._colors[i], _ultraColors[i], s._ultra * .9)!;
       _paint.shader = ui.Gradient.radial(
         center,
         r,

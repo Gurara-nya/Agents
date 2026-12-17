@@ -24,6 +24,7 @@ import '../widgets/orbit_loading.dart';
 import '../windows/app_windows.dart';
 import 'round_block.dart' show excerpt;
 import 'debate_labels.dart';
+import 'message_actions.dart';
 import 'member_call_views.dart' show callIcon;
 import 'round_causality.dart';
 import 'round_scribe_card.dart';
@@ -168,6 +169,7 @@ class FlowRound extends StatelessWidget {
           : KeyedSubtree(
               key: keyFor(root.value.id),
               child: _RootNode(
+                room: room,
                 message: root,
                 round: round,
                 captions: captions,
@@ -768,7 +770,10 @@ class _EndNode extends StatelessWidget {
 
 /// 你的发言：指挥台风格居中发起节点（独立于书记员栏，确保出边端口居中对称）。
 class _RootNode extends StatelessWidget {
+  final RoomController room;
+
   const _RootNode({
+    required this.room,
     required this.message,
     required this.round,
     required this.captions,
@@ -797,9 +802,9 @@ class _RootNode extends StatelessWidget {
             children: [
               const MemberAvatar(memberId: userId, size: 22, ring: false),
               const SizedBox(width: 7),
-              Text('你发起的回合', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.text)),
-              const Spacer(),
-              Text(clockLabel(m.createdAt), style: monoStyle(context, size: 10.5, color: c.textTertiary)),
+              Expanded(child: FitText('你发起的回合', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.text))),
+              Flexible(child: FitText(clockLabel(m.createdAt), style: monoStyle(context, size: 10.5, color: c.textTertiary))),
+              MessageActionButton(room: room, message: m),
             ],
           ),
           const SizedBox(height: 6),
@@ -1019,6 +1024,7 @@ class _FlowCardState extends State<FlowCard> {
                       child: FitText('→ ${to.map(app.nameOf).join('、')}', style: TextStyle(fontSize: 10.5, color: c.textTertiary)),
                     ),
                   ],
+                  if (!live) MessageActionButton(room: widget.room, message: m),
                   if (live) ...[
                     const SizedBox(width: 4),
                     StopTurnButton(

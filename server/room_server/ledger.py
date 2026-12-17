@@ -43,6 +43,9 @@ class Ledger:
         CREATE TABLE IF NOT EXISTS host_read(device TEXT NOT NULL, room TEXT NOT NULL, seq INTEGER NOT NULL,
             PRIMARY KEY(device,room));
         """)
+        if "removed" not in {r[1] for r in self.sql.execute("PRAGMA table_info(host_messages)")}:
+            self.sql.execute("ALTER TABLE host_messages ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
+        self.sql.execute("CREATE INDEX IF NOT EXISTS visible_room_messages ON host_messages(room,seq) WHERE removed=0")
         self.profiles = MemberDirectory(self, MEMBERS)
         self.timeline = Timeline(self)
         self.flow = RoundFlow(self)
@@ -264,12 +267,12 @@ class Ledger:
         query = f"""
             SELECT r.id, m.id, substr(json_extract(m.payload,'$.body'),1,120),
                    json_extract(m.payload,'$.createdAt'),
-                   (SELECT count(*) FROM host_messages u WHERE u.room=r.id AND u.seq>coalesce(h.seq,0)),
+                   (SELECT count(*) FROM host_messages u WHERE u.room=r.id AND u.removed=0 AND u.seq>coalesce(h.seq,0)),
                    {self._activity_sql("r.id")}
               FROM rooms r
               LEFT JOIN host_read h ON h.room=r.id AND h.device=?
               LEFT JOIN host_messages m ON m.seq=(
-                  SELECT last.seq FROM host_messages last WHERE last.room=r.id ORDER BY last.seq DESC LIMIT 1
+                  SELECT last.seq FROM host_messages last WHERE last.room=r.id AND last.removed=0 ORDER BY last.seq DESC LIMIT 1
               )
         """
         if only_room is not None:
@@ -311,7 +314,7 @@ class Ledger:
         if before and not top:
             raise NotFound("消息游标无效")
         rows = self.sql.execute(
-            """SELECT payload FROM host_messages WHERE room=? AND seq<?
+            """SELECT payload FROM host_messages WHERE room=? AND removed=0 AND seq<?
              ORDER BY seq DESC LIMIT ?""",
             (room, top[0] if top else 2**63 - 1, limit),
         ).fetchall()

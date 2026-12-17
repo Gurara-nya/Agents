@@ -20,6 +20,7 @@ import '../widgets/markdown_text.dart';
 import '../widgets/member_avatar.dart';
 import 'debate_labels.dart';
 import 'manual_seat_panel.dart';
+import 'message_actions.dart';
 import 'member_call_views.dart';
 import 'process_card.dart';
 import '../process/turn_exchange.dart' show failureReason;
@@ -338,6 +339,15 @@ class _AgentCardState extends State<_AgentCard> {
                     Navigator.pop(ctx);
                   },
                 ),
+                if (m.canDelete && widget.room.capabilities.deleteMessages)
+                  ListTile(
+                    leading: Icon(Icons.delete_outline_rounded, color: context.colors.danger),
+                    title: const Text('删除答复'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      unawaited(removeTimelineMessage(context, widget.room, m));
+                    },
+                  ),
                 if (AppScope.read(context).capabilities.roomsFork || AppScope.read(context).isDemo)
                   ListTile(
                     leading: const Icon(Icons.fork_right_rounded),
@@ -518,6 +528,8 @@ class _HoverActions extends StatelessWidget {
                     tooltip: '从此消息分叉新圆桌',
                     onTap: () => unawaited(_promptForkRoom(context, room, message)),
                   ),
+                if (message.canDelete && room.capabilities.deleteMessages)
+                  MessageActionButton(room: room, message: message),
               ],
             ),
           ),
@@ -1090,11 +1102,14 @@ class _UserBubble extends StatelessWidget {
                   spacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    if (mode != null && mode != SendMode.group)
+                    if (m.meta['type'] == 'userSteer')
+                      Tag('插话', color: c.accent, filled: true)
+                    else if (mode != null && mode != SendMode.group)
                       Tag(mode.label, color: c.textSecondary, filled: true),
                     if (mode == SendMode.group) Tag('仅发到群里 · 不唤醒成员', color: c.textTertiary),
                     if (mode != SendMode.group) RecipientArrow(to: m.to),
                     Text(clockLabel(m.createdAt), style: TextStyle(fontSize: 11, color: c.textTertiary)),
+                    MessageActionButton(room: room, message: m),
                     ?trailing,
                   ],
                 ),

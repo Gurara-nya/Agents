@@ -366,6 +366,29 @@ class RemoteBackend implements RoomBackend {
     return 'api/v1/rooms/${_e(roomId)}?$q$timeline';
   }
 
+  // Pagination keys are unbounded. Rotate this room's cache namespace after
+  // removal so even a late response cannot restore an older snapshot.
+  final _historyEpochs = <String, Future<String>>{};
+  String _epochKey(String roomId) => 'history-epoch/${_e(roomId)}';
+
+  Future<String> _historyKey(String path) async {
+    if (_cache == null || !path.startsWith('api/v1/rooms/')) return path;
+    final tail = path.substring('api/v1/rooms/'.length).split('?').first.split('/');
+    if (tail.length > 1 && !const {'messages', 'rounds'}.contains(tail[1])) return path;
+    final id = Uri.decodeComponent(tail.first);
+    final epoch = await _historyEpochs.putIfAbsent(id, () async {
+      final entry = await _cache.read(_epochKey(id));
+      return entry == null ? '' : utf8.decode(entry.body, allowMalformed: true);
+    });
+    return epoch.isEmpty ? path : '$epoch:$path';
+  }
+
+  Future<void> _invalidateHistory(String roomId) async {
+    final epoch = DateTime.now().microsecondsSinceEpoch.toString();
+    _historyEpochs[roomId] = Future.value(epoch);
+    await _cache?.write(_epochKey(roomId), utf8.encode(epoch));
+  }
+
   @override
   Future<RoomSnapshot> loadRoom(String roomId, {bool bounded = false}) =>
       _cachedGet(_roomPath(roomId, bounded), RoomSnapshot.fromJson);
@@ -799,6 +822,16 @@ class RemoteBackend implements RoomBackend {
   @override
   Future<void> stopRoom(String roomId) async {
     await _send('POST', 'api/v1/rooms/${_e(roomId)}/stop-all', const {});
+  }
+
+  @override
+  Future<MessageRemoval> removeMessage(String roomId, String messageId, {required bool recall}) async {
+    final path = 'api/v1/rooms/${_e(roomId)}/messages/${_e(messageId)}';
+    final receipt = MessageRemoval.fromJson(
+      recall ? await _send('POST', '$path/recall', const {}) : await _send('DELETE', path),
+    );
+    if (receipt.removedIds.isNotEmpty) await _invalidateHistory(roomId);
+    return receipt;
   }
 
   @override
@@ -1862,7 +1895,8 @@ class RemoteBackend implements RoomBackend {
   /// 变了就用新的，并存进缓存。
   Future<T> _cachedGet<T>(String path, T Function(Json) parse) async {
     final cache = _cache;
-    final entry = cache == null ? null : await cache.read(path);
+    final key = await _historyKey(path);
+    final entry = cache == null ? null : await cache.read(key);
     if (offline) {
       // 离线查看：有缓存就直接用，不等网络超时。
       if (entry != null) return _decode(entry.body, null, parse);
@@ -1876,13 +1910,13 @@ class RemoteBackend implements RoomBackend {
           return await _decode(entry.body, null, parse, int.tryParse(reply.headers[_cursorHeader] ?? ''));
         } on Object catch (e) {
           DiagLog.record('cache.parse', e);
-          await cache?.remove(path);
+          await cache?.remove(key);
         }
       }
       final fresh = await _exchange('GET', path, null, null);
-      return _store(path, fresh, parse);
+      return _store(key, fresh, parse);
     }
-    return _store(path, reply, parse);
+    return _store(key, reply, parse);
   }
 
   Future<T> _store<T>(String path, RemoteResponse reply, T Function(Json) parse) async {
@@ -1897,13 +1931,14 @@ class RemoteBackend implements RoomBackend {
   Future<T?> _peek<T>(String path, T Function(Json) parse) async {
     final cache = _cache;
     if (cache == null || _closed) return null;
-    final entry = await cache.read(path);
+    final key = await _historyKey(path);
+    final entry = await cache.read(key);
     if (entry == null) return null;
     try {
       return await _parseBytes(entry.body, parse);
     } on Object catch (e) {
       DiagLog.record('cache.parse', e);
-      await cache.remove(path);
+      await cache.remove(key);
       return null;
     }
   }
@@ -2004,6 +2039,9 @@ class RemoteBackend implements RoomBackend {
           if (seq <= _cursor) return;
           _cursor = seq;
           if (frame.event case final event?) {
+            if (event is MessagePatched && event.meta?['removed'] != null) {
+              unawaited(_invalidateHistory(event.roomId));
+            }
             BackendEvent.sequences[event] = seq;
             _events.add(event);
           }

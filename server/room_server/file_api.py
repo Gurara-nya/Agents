@@ -250,6 +250,8 @@ class FileApi:
                     "turns.activitySummary",
                     "turns.detailGeneration",
                     "messages.rounds",
+                    "messages.recall",
+                    "messages.delete",
                     "messages.patches",
                     "turns.summary",
                     "rooms.view",

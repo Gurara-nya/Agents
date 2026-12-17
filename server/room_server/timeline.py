@@ -153,23 +153,24 @@ class Timeline:
             msg = json.loads(base["payload"])
             total, reply_count, last_at = self.sql.execute(
                 """SELECT count(*),coalesce(sum(json_extract(payload,'$.authorId')
-                NOT IN ('user','system') AND json_extract(payload,'$.kind')!='event'),0),max(coalesce(json_extract(payload,'$.updatedAt'),json_extract(payload,'$.createdAt'))) FROM host_messages WHERE room=? AND round_id=?""",
+                NOT IN ('user','system') AND json_extract(payload,'$.kind')!='event'),0),max(coalesce(json_extract(payload,'$.updatedAt'),json_extract(payload,'$.createdAt'))) FROM host_messages WHERE room=? AND round_id=? AND removed=0""",
                 (room, root),
             ).fetchone()
             authors = [
                 r[0]
                 for r in self.sql.execute(
                     """SELECT json_extract(payload,'$.authorId') AS author FROM host_messages WHERE room=? AND round_id=?
-                AND author NOT IN ('user','system') AND json_extract(payload,'$.kind')!='event' GROUP BY author ORDER BY min(seq)""",
+                AND removed=0 AND author NOT IN ('user','system') AND json_extract(payload,'$.kind')!='event' GROUP BY author ORDER BY min(seq)""",
                     (room, root),
                 )
             ]
             last = self.sql.execute(
                 """SELECT id,json_extract(payload,'$.authorId') AS author,json_extract(payload,'$.excerpt') AS excerpt,
-                json_extract(payload,'$.createdAt') AS at FROM host_messages WHERE room=? AND round_id=? ORDER BY seq DESC LIMIT 1""",
+                json_extract(payload,'$.createdAt') AS at FROM host_messages WHERE room=? AND round_id=? AND removed=0 ORDER BY seq DESC LIMIT 1""",
                 (room, root),
             ).fetchone()
             if not last:
+                self.sql.execute("DELETE FROM host_rounds WHERE room=? AND id=?", (room, root))
                 continue
             states = {
                 r[0]
@@ -229,7 +230,7 @@ class Timeline:
         include = query.get("includeRoots", "false")
         if include not in ("true", "false"):
             raise ApiError(400, "invalid_parameter", "includeRoots 应为布尔值")
-        where = ["room=?"]
+        where = ["room=?", "removed=0"]
         args = [room]
         authors = split_filter(query.get("authorId"))
         if len(authors) > 64:
@@ -258,7 +259,7 @@ class Timeline:
                 "SELECT seq,id,round_id,payload FROM host_messages WHERE room=? AND id=?",
                 (room, query[keys[0]]),
             ).fetchone()
-            if not anchor:
+            if not anchor or (keys == ["around"] and json.loads(anchor["payload"]).get("meta", {}).get("removed")):
                 raise ApiError(404, "message_not_found", "定位消息不在此圆桌")
         if keys == ["around"]:
             left = page_side(anchor["seq"], True, limit - 1)
@@ -275,7 +276,7 @@ class Timeline:
         roots = {r["round_id"] for r in hits if r["round_id"]} - selected.keys()
         if include == "true" and roots:
             for r in self.sql.execute(
-                "SELECT seq,id,payload FROM host_messages WHERE room=? AND id IN ("
+                "SELECT seq,id,payload FROM host_messages WHERE room=? AND removed=0 AND id IN ("
                 + ",".join("?" for _ in roots)
                 + ")",
                 (room, *roots),

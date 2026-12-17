@@ -261,38 +261,46 @@ class _ChatViewState extends State<ChatView> {
               left: compact ? 8 : hPad - 6,
               right: compact ? 8 : hPad - 6,
               bottom: compact ? 8 : 14,
-              child: SizeReporter(
-                onSize: (s) {
-                  if ((s.height - _bottomInset.value).abs() > 0.5) _bottomInset.value = s.height;
-                  if (!_composerMeasured && mounted) setState(() => _composerMeasured = true);
-                },
-                child: Composer(
-                  room: widget.room,
-                  compact: compact,
-                  inOrchestrator: isOrchestrator,
-                  intentNotifier: _composerIntent,
-                  header: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      ListenableBuilder(
-                        listenable: widget.room,
-                        builder: (context, _) {
-                          final qs = widget.room.pendingQuestions;
-                          if (qs.isEmpty) return const SizedBox.shrink();
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: QuestionCard(
-                              key: ValueKey(qs.first.id),
-                              question: qs.first,
-                              dense: true,
-                              maxBodyHeight: 190,
-                            ),
-                          );
-                        },
+              top: header + 4,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: SizeReporter(
+                  onSize: (s) {
+                    if ((s.height - _bottomInset.value).abs() > 0.5) _bottomInset.value = s.height;
+                    if (!_composerMeasured && mounted) setState(() => _composerMeasured = true);
+                  },
+                  child: SingleChildScrollView(
+                    reverse: true,
+                    primary: false,
+                    child: Composer(
+                      room: widget.room,
+                      compact: compact,
+                      inOrchestrator: isOrchestrator,
+                      intentNotifier: _composerIntent,
+                      header: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ListenableBuilder(
+                            listenable: widget.room,
+                            builder: (context, _) {
+                              final qs = widget.room.pendingQuestions;
+                              if (qs.isEmpty) return const SizedBox.shrink();
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: QuestionCard(
+                                  key: ValueKey(qs.first.id),
+                                  question: qs.first,
+                                  dense: true,
+                                  maxBodyHeight: 190,
+                                ),
+                              );
+                            },
+                          ),
+                          if (!isOrchestrator) RelayBar(room: widget.room, compact: compact),
+                        ],
                       ),
-                      if (!isOrchestrator) RelayBar(room: widget.room, compact: compact),
-                    ],
+                    ),
                   ),
                 ),
               ),

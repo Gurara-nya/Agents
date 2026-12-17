@@ -95,7 +95,7 @@ def launch():
     subprocess.Popen([str(ui)], cwd=base)
 
 
-def tray(server, loop, done, root):
+def tray(server, loop, done, root, pairing):
     import pystray
     from importlib.resources import files
     from PIL import Image
@@ -104,22 +104,13 @@ def tray(server, loop, done, root):
         with Image.open(stream) as source:
             im = source.convert("RGBA")
 
-    def pair(*_):
-        async def fresh():
-            return server.renew_pairing()
+    def refresh_pairing():
+        if not done.is_set():
+            server.renew_pairing()
+            pairing.show(server)
 
-        code = asyncio.run_coroutine_threadsafe(fresh(), loop).result(5)
-        relay = server.relay.cfg if server.relay else {}
-        remote = (
-            f"\n远程      经转发服务器 {relay['server']}:{relay['port']}，在主机列表里选「{server.relay.display_name}」"
-            if relay.get("enabled") and relay.get("server")
-            else ""
-        )
-        notify(
-            "AgentsHost 配对",
-            f"在 Agents 客户端里填写：\n\n主机地址  http://127.0.0.1:{server.port}（这台电脑）{remote}\n配对码  {code}\n\n"
-            "配对码 5 分钟内有效，只能用一次。",
-        )
+    def pair(*_):
+        loop.call_soon_threadsafe(refresh_pairing)
 
     def settings(*_):
         webbrowser.open(server.settings_page.url())
@@ -276,6 +267,7 @@ async def run_host(args, root):
     done = asyncio.Event()
     loop = asyncio.get_running_loop()
     icon = None
+    pairing = None
     try:
         if os.name != "nt":
             loop.add_signal_handler(signal.SIGTERM, done.set)
@@ -287,7 +279,10 @@ async def run_host(args, root):
                 print(f"AgentsHost 启动失败：{exc}", file=sys.stderr)
             return 1
         if os.name == "nt" and not args.no_tray:
-            icon = tray(server, loop, done, root)
+            from room_server.pairing_window import PairingWindow
+
+            pairing = PairingWindow()
+            icon = tray(server, loop, done, root, pairing)
         if args.pair_file:
             write_private_text(Path(args.pair_file), f"{server.port} {server.pair_code}")
         if sys.stdout and args.no_tray:
@@ -298,6 +293,8 @@ async def run_host(args, root):
         await done.wait()
     finally:
         try:
+            if pairing:
+                pairing.close()
             if icon:
                 icon.stop()
             await server.stop()

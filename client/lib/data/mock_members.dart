@@ -655,7 +655,8 @@ class _MockRoster {
     final profileModel = profile?.model ?? m?.model ?? '';
     final effectiveModel = (seatModel != null && seatModel.isNotEmpty) ? seatModel : profileModel;
     final modelSource = (seatModel != null && seatModel.isNotEmpty) ? 'seat' : 'profile';
-    final writable = mid != scribeId;
+    final writable = mid != scribeId && vendor != Vendor.manual;
+    final ultra = writable && b._collab.hostSettings.ultraMode;
     final cleanOverrides = {
       for (final e in rawOverrides.entries)
         if (!e.key.startsWith('_')) e.key: e.value,
@@ -673,16 +674,17 @@ class _MockRoster {
     };
     var access = requested['accessMode'] as String? ?? 'inherit';
     access = writable ? (access == 'inherit' ? 'workspace-write' : access) : 'read-only';
+    if (ultra) access = 'danger-full-access';
     final canWrite = access != 'read-only';
-    final effectiveTurbo = vendor == Vendor.google && canWrite && requested['agyTurbo'] == true;
-    final effectiveAgyMode = canWrite ? (requested['agyMode'] ?? 'default') : 'plan';
+    final effectiveTurbo = vendor == Vendor.google && canWrite && (ultra || requested['agyTurbo'] == true);
+    final effectiveAgyMode = ultra ? 'default' : canWrite ? (requested['agyMode'] ?? 'default') : 'plan';
     final effectiveMap = <String, Object?>{
       'model': effectiveModel,
-      'reasoningEffort': requested['reasoningEffort'],
+      'reasoningEffort': ultra ? (vendor == Vendor.openai ? 'max' : 'highest') : requested['reasoningEffort'],
       'accessMode': access,
-      'planGate': requested['planGate'] ?? 'off',
+      'planGate': ultra ? 'off' : requested['planGate'] ?? 'off',
       'isolation': requested['isolation'] ?? 'shared',
-      if (vendor == Vendor.openai) 'approvalPolicy': canWrite ? (requested['approvalPolicy'] ?? 'untrusted') : 'never',
+      if (vendor == Vendor.openai) 'approvalPolicy': canWrite && !ultra ? (requested['approvalPolicy'] ?? 'untrusted') : 'never',
       if (vendor == Vendor.openai) 'approvalsReviewer': requested['approvalsReviewer'] ?? 'user',
       if (vendor == Vendor.deepseek) 'dshApprovalPolicy': access == 'workspace-write' ? requested['dshApprovalPolicy'] ?? 'ask' : 'never',
       if (vendor == Vendor.google) ...{
@@ -691,7 +693,7 @@ class _MockRoster {
         'agentName': requested['agentName'],
       },
     };
-    final preset = (requested['permissionPreset'] as String?) ??
+    final preset = ultra ? 'fullAccess' : (requested['permissionPreset'] as String?) ??
         AgentSettings(
           roomId: roomId,
           memberId: mid,
@@ -747,14 +749,14 @@ class _MockRoster {
       applied: vendor == Vendor.google
           ? {
               'model': effectiveModel,
-              'reasoningEffort': requested['reasoningEffort'] ?? 'medium',
+              'reasoningEffort': effectiveMap['reasoningEffort'] ?? 'medium',
               'agyMode': effectiveAgyMode,
               'agyTurbo': effectiveTurbo,
               'skipPermissionsFlag': effectiveTurbo,
             }
           : {
               'model': effectiveModel,
-              'reasoningEffort': requested['reasoningEffort'] ?? 'medium',
+              'reasoningEffort': effectiveMap['reasoningEffort'] ?? 'medium',
               'accessMode': access,
               if (vendor == Vendor.openai) 'approvalPolicy': effectiveMap['approvalPolicy'],
               if (vendor == Vendor.deepseek) 'dshApprovalPolicy': effectiveMap['dshApprovalPolicy'],

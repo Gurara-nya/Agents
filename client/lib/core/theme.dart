@@ -35,6 +35,7 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.bubble,
     required this.bubbleText,
     required this.shadow,
+    this.ultra = 0,
   });
 
   final bool isDark;
@@ -78,6 +79,7 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color bubble;
   final Color bubbleText;
   final Color shadow;
+  final double ultra;
 
   static const dark = AppColors(
     isDark: true,
@@ -136,39 +138,46 @@ class AppColors extends ThemeExtension<AppColors> {
   );
 
   @override
-  AppColors copyWith({Color? accent}) => AppColors(
+  AppColors copyWith({Color? accent, bool enableUltra = false}) {
+    final hue = isDark ? const Color(0xFFB6A2FF) : const Color(0xFF6541C4);
+    final base = isDark ? const Color(0xFF301B54) : const Color(0xFFCEBBFF);
+    Color tint(Color color, double amount) => enableUltra ? Color.lerp(color, base, amount)! : color;
+    return AppColors(
+        ultra: enableUltra ? 1 : ultra,
         isDark: isDark,
-        bg: bg,
-        bgDeep: bgDeep,
-        pane: pane,
-        paneSolid: paneSolid,
-        paneBorder: paneBorder,
+        bg: tint(bg, .26),
+        bgDeep: tint(bgDeep, .16),
+        pane: tint(pane, .18),
+        paneSolid: tint(paneSolid, .16),
+        paneBorder: enableUltra ? hue.withValues(alpha: .18) : paneBorder,
         card: card,
-        cardHigh: cardHigh,
+        cardHigh: tint(cardHigh, .10),
         hover: hover,
         divider: divider,
         text: text,
         textSecondary: textSecondary,
         textTertiary: textTertiary,
-        accent: accent ?? this.accent,
-        accentSoft: accentSoft,
+        accent: accent ?? (enableUltra ? hue : this.accent),
+        accentSoft: enableUltra ? hue.withValues(alpha: isDark ? .16 : .11) : accentSoft,
         success: success,
         warning: warning,
         danger: danger,
         info: info,
         codeBg: codeBg,
-        glassRim: glassRim,
-        selection: selection,
-        bubble: bubble,
+        glassRim: enableUltra ? hue.withValues(alpha: .40) : glassRim,
+        selection: enableUltra ? hue.withValues(alpha: .12) : selection,
+        bubble: enableUltra ? const Color(0xFF6947CE) : bubble,
         bubbleText: bubbleText,
         shadow: shadow,
       );
+  }
 
   @override
   AppColors lerp(ThemeExtension<AppColors>? other, double t) {
     if (other is! AppColors) return this;
     Color l(Color a, Color b) => Color.lerp(a, b, t)!;
     return AppColors(
+      ultra: ultra + (other.ultra - ultra) * t,
       isDark: t < 0.5 ? isDark : other.isDark,
       bg: l(bg, other.bg),
       bgDeep: l(bgDeep, other.bgDeep),

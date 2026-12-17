@@ -142,7 +142,7 @@ class RoomHistory:
                     raise ApiError(409, "fork_conflict", "请求编号已用于其他分叉")
                 return old
             cutoff = self.s.sql.execute(
-                "SELECT seq,payload FROM host_messages WHERE room=? AND id=?", (room, cut)
+                "SELECT seq,payload FROM host_messages WHERE room=? AND removed=0 AND id=?", (room, cut)
             ).fetchone()
             if not cutoff:
                 raise ApiError(404, "message_not_found", "分叉位置不在本桌")
@@ -157,7 +157,7 @@ class RoomHistory:
             ).id
             native = {}
             for row in self.s.sql.execute(
-                "SELECT id,payload FROM host_messages WHERE room=? AND seq<=? ORDER BY seq", (room, cutoff[0])
+                "SELECT id,payload FROM host_messages WHERE room=? AND removed=0 AND seq<=? ORDER BY seq", (room, cutoff[0])
             ):
                 old = self.at_cut(room, row[0], moment)
                 if old.get("forkIncomplete"):

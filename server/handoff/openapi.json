@@ -13642,7 +13642,7 @@
   "info": {
     "description": "API v1，路径在运行 AgentsHost 的 Windows 或 Ubuntu 主机上解释。文件、附件、项目与圆桌状态由同一设备授权管理。",
     "title": "AgentsHost Local API",
-    "version": "1.17.0"
+    "version": "1.19.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -27718,6 +27718,89 @@
       }
     },
     "/api/v1/rooms/{roomId}/messages/{messageId}": {
+      "delete": {
+        "operationId": "deleteMessage",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "messageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "cancelled": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "removedIds": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "removedIds",
+                    "cancelled"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "删除圆桌中的单条消息或答复",
+        "tags": [
+          "rooms"
+        ],
+        "x-capability": "messages.delete"
+      },
       "get": {
         "operationId": "getMessage",
         "parameters": [
@@ -27882,6 +27965,91 @@
         "tags": [
           "rooms"
         ]
+      }
+    },
+    "/api/v1/rooms/{roomId}/messages/{messageId}/recall": {
+      "post": {
+        "operationId": "recallQueuedMessage",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "roomId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "messageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "cancelled": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "removedIds": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "removedIds",
+                    "cancelled"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "401": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "403": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "404": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "409": {
+            "$ref": "#/components/responses/HostError"
+          },
+          "default": {
+            "$ref": "#/components/responses/HostError"
+          }
+        },
+        "summary": "撤回仍在排队的投递",
+        "tags": [
+          "rooms"
+        ],
+        "x-capability": "messages.recall"
       }
     },
     "/api/v1/rooms/{roomId}/minutes": {

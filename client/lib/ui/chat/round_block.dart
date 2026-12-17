@@ -372,8 +372,11 @@ class _FanoutGroupState extends State<_FanoutGroup> {
         final delivery = rootMsg?.deliveryRecords[sel];
         final deliveryState = rootMsg?.deliveries[sel];
         final waitingLabel = switch (delivery?.state ?? deliveryState?.name) {
-          'working' => '正在准备回复…',
+          'working' || 'running' || 'preparing' => '正在准备回复…',
           'delivered' => '已送达，等待回复…',
+          'done' => '已完成，答复不在当前记录中',
+          'cancelled' => '已取消',
+          'uncertain' => '送达状态待确认',
           'failed' => '投递失败${delivery?.error != null ? '：${delivery!.error}' : ''}',
           _ => '排队等待回复…',
         };
@@ -435,7 +438,8 @@ class _FanoutGroupState extends State<_FanoutGroup> {
                             style: TextStyle(fontSize: 12.5, color: context.colors.textSecondary),
                           ),
                         ),
-                        TypingDots(color: memberStyle(sel).ink(context.colors.isDark), size: 3.5),
+                        if (delivery?.isActive ?? (deliveryState == DeliveryState.queued || deliveryState == DeliveryState.working))
+                          TypingDots(color: memberStyle(sel).ink(context.colors.isDark), size: 3.5),
                       ],
                     ),
                   ),

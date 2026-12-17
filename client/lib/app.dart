@@ -20,6 +20,7 @@ import 'ui/widgets/toast.dart';
 import 'ui/shell/pip_view.dart';
 import 'ui/shell/workspace_shell.dart';
 import 'ui/widgets/ambient_background.dart';
+import 'ui/widgets/ultra_switch.dart';
 import 'core/platform.dart';
 
 class AgentsApp extends StatefulWidget {
@@ -28,8 +29,9 @@ class AgentsApp extends StatefulWidget {
     this.demo = false,
     this.autoplay = false,
     this.host,
-    this.themeMode = ThemeMode.dark,
-    this.layout = ChatLayout.timeline,
+    this.themeMode,
+    this.layout,
+    this.initialSettings,
   });
 
   /// 启动后直接进入演示模式。
@@ -37,20 +39,21 @@ class AgentsApp extends StatefulWidget {
   final String? host;
 
   /// 启动时的外观。
-  final ThemeMode themeMode;
+  final ThemeMode? themeMode;
+  final AppSettings? initialSettings;
 
   /// 演示模式下自动发起一次接力。
   final bool autoplay;
 
   /// 启动时的聊天显示方式。
-  final ChatLayout layout;
+  final ChatLayout? layout;
 
   @override
   State<AgentsApp> createState() => _AgentsAppState();
 }
 
 class _AgentsAppState extends State<AgentsApp> {
-  final _settings = AppSettings();
+  late final _settings = widget.initialSettings ?? AppSettings();
   late final _app = AppController(_settings);
   late final _notices = NotificationCenter(_app);
 
@@ -70,8 +73,8 @@ class _AgentsAppState extends State<AgentsApp> {
     if (!NativePlatform.isWeb && !widget.demo && NativePlatform.environment['FLUTTER_TEST'] != 'true') {
       _app.updates.start();
     }
-    _settings.themeMode = widget.themeMode;
-    _settings.chatLayout = widget.layout;
+    if (widget.themeMode case final theme?) _settings.themeMode = theme;
+    if (widget.layout case final layout?) _settings.chatLayout = layout;
     if (widget.demo) {
       _app.trySavedDeviceAtStartup = false;
       _app.startDemoAtStartup = true;
@@ -108,14 +111,16 @@ class _AgentsAppState extends State<AgentsApp> {
     return AppScope(
       controller: _app,
       child: ListenableBuilder(
-        listenable: _settings,
+        listenable: Listenable.merge([_settings, _app.hostSettingsDoc]),
         builder: (context, _) => MaterialApp(
           title: 'Agents',
           debugShowCheckedModeBanner: false,
           themeMode: _settings.themeMode,
-          theme: buildTheme(AppColors.light),
-          darkTheme: buildTheme(AppColors.dark),
-          themeAnimationDuration: Motion.slow,
+          theme: buildTheme(AppColors.light.copyWith(enableUltra: _app.hostSettingsDoc.value?.ultraMode == true)),
+          darkTheme: buildTheme(AppColors.dark.copyWith(enableUltra: _app.hostSettingsDoc.value?.ultraMode == true)),
+          themeAnimationDuration: _settings.reduceMotion || MediaQuery.maybeDisableAnimationsOf(context) == true
+              ? Duration.zero : Motion.slow,
+          themeAnimationCurve: Motion.emphasized,
           builder: (context, child) {
             return ValueListenableBuilder<int>(
             valueListenable: _app.activeStreamingCount,
@@ -123,7 +128,13 @@ class _AgentsAppState extends State<AgentsApp> {
               reduceMotion: _settings.reduceMotion,
               glass: _settings.glass,
               blurScale: (_settings.adaptiveGlassOnStream && streamingCount >= 2) ? 0.45 : 1.0,
-              child: _WindowChrome(child: ToastHost(child: PipSwitch(child: child ?? const SizedBox.shrink()))),
+              child: _WindowChrome(child: ToastHost(child: PipSwitch(child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  child ?? const SizedBox.shrink(),
+                  UltraActivation(enabled: _app.hostSettingsDoc.value?.ultraMode == true),
+                ],
+              )))),
             ),
           );
           },

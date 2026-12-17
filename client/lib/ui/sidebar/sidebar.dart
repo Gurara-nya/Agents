@@ -46,12 +46,7 @@ class Sidebar extends StatelessWidget {
         SizedBox(height: topInset),
         Padding(
           padding: EdgeInsets.fromLTRB(8, framed ? 8 : 4, 8, 6),
-          child: const Row(
-            children: [
-              Expanded(child: _ProjectButton()),
-              UltraSwitch(),
-            ],
-          ),
+          child: const _ProjectButton(),
         ),
         Expanded(
           child: ListView(
@@ -101,6 +96,8 @@ class Sidebar extends StatelessWidget {
             ],
           ),
         ),
+        if (app.capabilities.hostUltraMode)
+          const Padding(padding: EdgeInsets.fromLTRB(12, 5, 12, 12), child: UltraSwitch()),
         const _Footer(),
       ],
     );

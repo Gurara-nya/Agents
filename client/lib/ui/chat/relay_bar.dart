@@ -95,7 +95,7 @@ class _Strip extends StatelessWidget {
             : switch (task.status) {
                 RelayStatus.running => '$label进行中 · $name ${m?.status.label ?? ''}',
                 RelayStatus.paused => '已暂停 · $name 说完这一轮就停下',
-                RelayStatus.awaitingUser => '$label完成 · 最后一位的回复就是结果；想继续就直接发消息，不需要了点「结束」',
+                RelayStatus.awaitingUser => '$label完成 · 已交接 ${task.handoffs} 次，随时可追问',
                 _ => task.status.label,
               }, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.text), maxLines: compact ? 2 : 1);
     }
@@ -153,14 +153,21 @@ class _Strip extends StatelessWidget {
 
     // 不设轮数上限，进度没有分母：进行中用流动的进度条，停下来时填满。
     final double? progress = task.status == RelayStatus.running ? null : 1;
+    final finished = task.status == RelayStatus.awaitingUser && debate == null;
 
     Widget content(Member? m) => Container(
           margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.divider))),
+          padding: EdgeInsets.fromLTRB(12, finished ? 4 : 8, 6, finished ? 4 : 8),
+          decoration: BoxDecoration(
+            color: c.paneSolid,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: c.paneBorder),
+          ),
           child: Row(
             children: [
-              if (debate != null && holder == null && debate.phaseMembers.isNotEmpty && !debate.finished)
+              if (finished)
+                Icon(Icons.check_circle_outline_rounded, color: c.success, size: 17)
+              else if (debate != null && holder == null && debate.phaseMembers.isNotEmpty && !debate.finished)
                 _AvatarStack(ids: debate.phaseMembers)
               else if (holder != null)
                 MemberAvatar(memberId: holder, size: 24, status: holder == userId ? null : m?.status),
@@ -171,8 +178,8 @@ class _Strip extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     title(m),
-                    const SizedBox(height: 5),
-                    Row(
+                    if (!finished) const SizedBox(height: 5),
+                    if (!finished) Row(
                       children: [
                         Expanded(
                           child: ClipRRect(
@@ -205,7 +212,7 @@ class _Strip extends StatelessWidget {
           ),
         );
 
-    // 嵌在输入区顶部的一行：不再单独占一块浮动面板。
+    // 与输入、选人分开，保留整条任务的独立操作区。
     if (holderMember != null) {
       return ValueListenableBuilder<Member>(
         valueListenable: holderMember,

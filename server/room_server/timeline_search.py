@@ -65,7 +65,7 @@ class TimelineSearch:
     def document(sql, room, scope, seq):
         if scope == "messages":
             row = sql.execute(
-                "SELECT payload FROM host_messages WHERE room=? AND seq=?", (room, seq)
+                "SELECT payload FROM host_messages WHERE room=? AND removed=0 AND seq=?", (room, seq)
             ).fetchone()
             if row:
                 msg = json.loads(row[0])
@@ -80,7 +80,8 @@ class TimelineSearch:
         else:
             row = sql.execute(
                 """SELECT s.*,r.member,r.origin,r.source FROM process_steps s JOIN process_runs r
-                ON s.room=r.room AND s.run=r.id WHERE s.room=? AND s.seq=?""",
+                ON s.room=r.room AND s.run=r.id WHERE s.room=? AND s.seq=?
+                AND NOT EXISTS (SELECT 1 FROM host_messages m WHERE m.room=s.room AND m.id=s.run AND m.removed=1)""",
                 (room, seq),
             ).fetchone()
             if row:
@@ -240,6 +241,7 @@ class TimelineSearch:
         where = [
             "d.room=?",
             "d." + scope_sql,
+            "NOT EXISTS(SELECT 1 FROM host_messages m WHERE m.room=d.room AND m.id=d.message AND m.removed=1)",
             "NOT EXISTS(SELECT 1 FROM search_dirty q WHERE q.room=d.room AND q.scope=d.scope AND q.source=d.source)",
         ]
         args = [room, *scopes]

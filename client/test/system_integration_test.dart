@@ -1,5 +1,7 @@
 import 'package:agents_client/app.dart';
+import 'package:agents_client/core/format.dart';
 import 'package:agents_client/core/system_bridge.dart';
+import 'package:agents_client/core/theme.dart';
 import 'package:agents_client/data/models.dart';
 import 'package:agents_client/state/app_controller.dart';
 import 'package:agents_client/state/notification_center.dart';
@@ -287,14 +289,76 @@ void main() {
     await close(tester, app);
   });
 
-  testWidgets('Ultra 开关将变化提交到主机', (tester) async {
+  testWidgets('Ultra 短拖回弹，完整滑动才提交，主题随主机状态切换', (tester) async {
     final app = await openDemo(tester);
-    final toggle = find.descendant(of: find.byType(UltraSwitch), matching: find.byType(Switch));
-    expect(tester.widget<Switch>(toggle).value, isFalse);
-    await tester.tap(toggle);
-    await pumpFor(tester, 600);
-    expect(tester.widget<Switch>(toggle).value, isTrue);
+    final slider = find.byType(UltraSwitch);
+    final thumb = find.byKey(const ValueKey('ultra-thumb'));
+    final normal = tester.element(slider).colors.accent;
+    expect(tester.getCenter(slider).dy, greaterThan(700));
+    await tester.drag(thumb, const Offset(55, 0));
+    await pumpFor(tester, 500);
+    expect(app.hostSettingsDoc.value!.ultraMode, isFalse);
+    await tester.drag(thumb, const Offset(220, 0));
+    await pumpFor(tester, 800);
     expect(app.hostSettingsDoc.value!.ultraMode, isTrue);
+    expect(tester.element(slider).colors.accent, isNot(normal));
+    await tester.drag(thumb, const Offset(-220, 0));
+    await pumpFor(tester, 800);
+    expect(app.hostSettingsDoc.value!.ultraMode, isFalse);
+    expect(tester.element(slider).colors.accent, normal);
+    await close(tester, app);
+  });
+
+  testWidgets('用量胶囊展开本桌统计，输入框位置和草稿不变，Esc 收起', (tester) async {
+    final app = await openDemo(tester);
+    final field = find.byType(TextField).last;
+    await tester.enterText(field, '还没发出的草稿');
+    await pumpFor(tester, 500);
+    final before = tester.getRect(field);
+    final capsule = find.textContaining('Token · ');
+    expect(tester.getBottomLeft(capsule).dy, lessThan(before.top));
+    await tester.tap(capsule);
+    await pumpFor(tester, 500);
+    expect(find.text('本桌用量'), findsOneWidget);
+    expect(find.text(formatTokenCount(app.roomTokens.value!)), findsOneWidget);
+    expect(find.text('输入'), findsOneWidget);
+    expect(find.text('输出'), findsOneWidget);
+    expect(tester.getRect(field), before);
+    expect(find.text('还没发出的草稿'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await pumpFor(tester, 50);
+    await tester.tap(capsule);
+    await pumpFor(tester, 500);
+    expect(find.text('本桌用量'), findsOneWidget);
+    await tester.tapAt(const Offset(300, 300));
+    await pumpFor(tester, 500);
+    expect(find.text('本桌用量'), findsNothing);
+    await close(tester, app);
+  });
+
+  testWidgets('窄屏输入区在键盘上方可滚动，跨过换行宽度保留编辑状态', (tester) async {
+    final app = await openDemo(tester);
+    tester.view.physicalSize = const Size(390, 740);
+    await pumpFor(tester, 700);
+    if (find.byType(TextField).hitTestable().evaluate().isEmpty) {
+      await tester.tap(find.text('重试机制设计').hitTestable().first);
+      await pumpFor(tester, 750);
+    }
+    final field = find.byType(TextField).hitTestable().last;
+    await tester.enterText(field, '草稿文字');
+    final edit = tester.state(find.byType(EditableText).hitTestable().last);
+    tester.view.physicalSize = const Size(580, 740);
+    await pumpFor(tester, 600);
+    expect(tester.state(find.byType(EditableText).hitTestable().last), same(edit));
+    tester.view.physicalSize = const Size(320, 500);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 245);
+    await pumpFor(tester, 600);
+    expect(find.text('草稿文字').hitTestable(), findsOneWidget);
+    final token = find.byTooltip('查看 Token 统计');
+    await tester.ensureVisible(token);
+    await pumpFor(tester, 300);
+    expect(token.hitTestable(), findsOneWidget);
+    expect(tester.getTopLeft(token).dy, greaterThanOrEqualTo(58));
     await close(tester, app);
   });
 

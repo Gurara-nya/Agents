@@ -13,6 +13,7 @@ import '../data/models.dart';
 import '../data/remote_backend.dart';
 import '../ui/windows/app_windows.dart';
 import 'autocomplete_controller.dart';
+import 'composer_draft.dart';
 import 'room_controller.dart';
 import 'settings.dart';
 import 'update_controller.dart';
@@ -74,6 +75,7 @@ class AppController extends ChangeNotifier {
   List<Project> projects = const [];
   String? projectId;
   String? roomId;
+  bool restoredRoom = false;
 
   final latency = ValueNotifier<int?>(null);
   final roomTokens = ValueNotifier<int?>(null);
@@ -155,6 +157,7 @@ class AppController extends ChangeNotifier {
   final Map<String, ValueNotifier<Member>> _members = {};
   final Map<String, Room> _rooms = {};
   final Map<String, RoomController> _controllers = {};
+  final _drafts = <String, ComposerDraft>{};
   final List<String> _roomLru = [];
 
   final _hostApprovals = <String, ApprovalRequest>{};
@@ -185,6 +188,7 @@ class AppController extends ChangeNotifier {
     final measured = _rooms[rid]?.active;
     if (offline.value) return false;
     if (measured != null) return measured;
+    if (isDemo) return _controllers[rid]?.hasLocalWork ?? false;
     var known = false;
     for (final e in _presence.entries) {
       if (!e.key.startsWith('$rid/')) continue;
@@ -199,6 +203,11 @@ class AppController extends ChangeNotifier {
   RemoteBackend? get remote => _backend is RemoteBackend ? _backend as RemoteBackend : null;
 
   void _presenceSnapshot(RoomSnapshot snap) {
+    final current = _rooms[snap.room.id];
+    if (current != null && snap.room.active != null && current.active != snap.room.active) {
+      _rooms[snap.room.id] = current.copyWith(active: snap.room.active);
+      roomsTick.value++;
+    }
     for (final member in snap.members) {
       _remember(snap.room.id, member, snap.cursor);
     }
@@ -618,6 +627,10 @@ class AppController extends ChangeNotifier {
 
   void _applyHostSettings(HostSettingsDoc settings) {
     if (settings.revision < (hostSettingsDoc.value?.revision ?? 0)) return;
+    if (hostSettingsDoc.value?.ultraMode != settings.ultraMode) {
+      _agentSettings.clear();
+      workspacesTick.value++;
+    }
     hostSettingsDoc.value = settings;
     hostMaxActiveRunsPerRoom.value = settings.orchestrator?.maxActiveRunsPerRoom ?? 1;
   }
@@ -753,8 +766,7 @@ class AppController extends ChangeNotifier {
         _syncAttention();
         backend.startEvents();
       }
-      projectId = ps.firstOrNull?.id;
-      final first = project?.rooms.firstOrNull;
+      final first = _restoreWorkspace();
       if (beforeEnteringWorkspace == null) phase = ConnectionPhase.connected;
       final ready = first == null ? null : selectRoom(first.id);
       autocomplete.attach(backend);
@@ -859,10 +871,9 @@ class AppController extends ChangeNotifier {
       _hostApprovals[a.id] = a;
     }
     _syncAttention();
-    projectId = ps.firstOrNull?.id;
+    final first = _restoreWorkspace();
     phase = ConnectionPhase.connected;
     _enterOffline();
-    final first = project?.rooms.firstOrNull;
     if (first != null) unawaited(selectRoom(first.id));
     _recomputeMood();
     DiagLog.info('connect', 'offline view of ${info.name} from the local cache');
@@ -971,6 +982,7 @@ class AppController extends ChangeNotifier {
       room.invalidateLoad();
     }
     _controllers.clear();
+    _drafts.clear();
     _roomLru.clear();
     _pendingCleanup.addAll(old);
     _cleanupTimer?.cancel();
@@ -990,10 +1002,10 @@ class AppController extends ChangeNotifier {
     _roomSendModes.clear();
     hostMaxActiveRunsPerRoom.value = 1;
     hostSettingsDoc.value = null;
-    _lastProjectRoom.clear();
     projects = const [];
     projectId = null;
     roomId = null;
+    restoredRoom = false;
     host = null;
     latency.value = null;
     pendingApprovals.value = const [];
@@ -1009,7 +1021,19 @@ class AppController extends ChangeNotifier {
     await b?.close();
   }
 
-  final _lastProjectRoom = <String, String>{};
+  String get _workspaceHost => isDemo ? 'demo' : (remote?.base.toString() ?? settings.serverUrl);
+
+  Room? _restoreWorkspace() {
+    final preferred = settings.lastProject(_workspaceHost);
+    projectId = (projects.where((p) => p.id == preferred).firstOrNull ??
+            projects.where((p) => p.rooms.isNotEmpty).firstOrNull ??
+            projects.firstOrNull)?.id;
+    final rooms = project?.rooms ?? const <Room>[];
+    final saved = projectId == null ? null : settings.lastRoom(_workspaceHost, projectId!);
+    final matching = rooms.where((r) => r.id == saved).firstOrNull;
+    restoredRoom = matching != null;
+    return matching ?? rooms.firstOrNull;
+  }
 
   int activeRoomCount(Project project) => project.rooms.where((room) => roomActive(room.id)).length;
 
@@ -1017,13 +1041,14 @@ class AppController extends ChangeNotifier {
     if (projectId == id) return;
     projectId = id;
     final rooms = project?.rooms ?? const <Room>[];
-    final first = rooms.where((room) => room.id == _lastProjectRoom[id]).firstOrNull ??
+    final first = rooms.where((room) => room.id == settings.lastRoom(_workspaceHost, id)).firstOrNull ??
         rooms.where((room) => roomActive(room.id)).firstOrNull ??
         rooms.firstOrNull;
     if (first != null) {
       selectRoom(first.id);
     } else {
       roomId = null;
+      if (project != null && !offline.value) settings.rememberWorkspace(_workspaceHost, id, null);
       _resetRoomTokens();
       notifyListeners();
     }
@@ -1048,7 +1073,10 @@ class AppController extends ChangeNotifier {
     }
     final changed = roomId != id;
     roomId = id;
-    if (_rooms[id] case final target?) _lastProjectRoom[target.projectId] = id;
+    if (_rooms[id] case final target?) {
+      if (target.projectId.isNotEmpty) projectId = target.projectId;
+      if (projectId != null) settings.rememberWorkspace(_workspaceHost, projectId!, id);
+    }
     if (changed) _resetRoomTokens();
     _refreshRoomTokens(immediate: true);
     if (remote != null) {
@@ -1062,7 +1090,13 @@ class AppController extends ChangeNotifier {
     _roomLru.remove(id);
     _roomLru.add(id);
     final controller = _controllers.putIfAbsent(id, () {
-      final c = RoomController(roomId: id, backend: backend, onSnapshot: _presenceSnapshot, capabilities: capabilities);
+      final c = RoomController(
+        roomId: id,
+        backend: backend,
+        onSnapshot: _presenceSnapshot,
+        capabilities: capabilities,
+        draft: _drafts.putIfAbsent(id, ComposerDraft.new),
+      );
       c.addListener(_syncAttention);
       return c;
     });
@@ -1354,9 +1388,9 @@ class AppController extends ChangeNotifier {
         _presence.clear();
         _scribes.clear();
         _rooms.clear();
-      _roomLayouts.clear();
-      _roomSendModes.clear();
-      hostMaxActiveRunsPerRoom.value = 1;
+        _roomLayouts.clear();
+        _roomSendModes.clear();
+        hostMaxActiveRunsPerRoom.value = 1;
         _hostApprovals.clear();
         _hostQuestions.clear();
         for (final v in (data['approvals'] as List? ?? [])) {
@@ -1375,8 +1409,15 @@ class AppController extends ChangeNotifier {
         }
         _workspaces.clear();
         workspacesTick.value++;
+        final cachedRooms = _controllers.keys.toList();
+        if ((roomId != null && !_rooms.containsKey(roomId)) || project == null) {
+          roomId = null;
+          _resetRoomTokens();
+          final fallback = _restoreWorkspace();
+          if (fallback != null) unawaited(selectRoom(fallback.id));
+        }
         // F8：HostReset 仅重载当前可见房间，其余缓存房间直接释放以免惊群请求。
-        for (final rid in _controllers.keys.toList()) {
+        for (final rid in cachedRooms) {
           if (rid == roomId) {
             unawaited(_controllers[rid]!.load());
           } else {

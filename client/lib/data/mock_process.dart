@@ -135,15 +135,31 @@ class MockProcessStore {
   final Map<String, _Run> _runs = {};
   final Map<String, Timer> _coalesce = {};
 
-  int? roomTokens(String roomId) {
-    int? total;
-    for (final run in _runs.values.where((run) => run.roomId == roomId)) {
-      final count = run.steps.where((step) => step.kind == 'tokens').lastOrNull?.attributes['totalTokens'];
-      if (count is num) total = (total ?? 0) + count.toInt();
-    }
-    return total;
+  List<UsageGroup> usageGroups([String? roomId]) => [
+    for (final run in _runs.values)
+      if (roomId == null || roomId.isEmpty || run.roomId == roomId) _usageOf(run),
+  ];
+
+  UsageGroup _usageOf(_Run run) {
+    final latest = run.steps.where((s) => s.kind == 'tokens').lastOrNull?.attributes;
+    final measured = latest != null && ['totalTokens', 'inputTokens', 'outputTokens'].any((k) => latest[k] is int);
+    return UsageGroup.fromJson({
+      ...?latest,
+      'roomId': run.roomId,
+      'memberId': run.memberId,
+      'model': run.model,
+      'day': run.startedAt.toIso8601String().substring(0, 10),
+      'turns': 1,
+      'measuredTurns': measured ? 1 : 0,
+      'durationMs': run.finishedAt?.difference(run.startedAt).inMilliseconds ?? 0,
+    });
   }
 
+  int? roomTokens(String roomId) {
+    final groups = usageGroups(roomId);
+    if (!groups.any((group) => group.measuredTurns > 0)) return null;
+    return UsageReport(groups: groups).totalTokens;
+  }
   bool has(String turnKey) => _runs.containsKey(turnKey);
   String? sourceIdOf(String turnKey) => _runs[turnKey]?.sourceId;
 

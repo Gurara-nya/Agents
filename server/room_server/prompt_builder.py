@@ -188,7 +188,8 @@ class PromptBuilder:
         recent = self.s.sql.execute(
             """SELECT seq,id,json_extract(payload,'$.authorId') AS author,substr(json_extract(payload,'$.body'),1,1800) AS body,
             json_extract(payload,'$.replyToId') AS reply_to
-            FROM host_messages WHERE room=? AND seq>? AND id!=? AND json_extract(payload,'$.state')='done'
+            FROM host_messages WHERE room=? AND removed=0 AND seq>? AND id!=? AND json_extract(payload,'$.state')='done'
+            AND NOT EXISTS (SELECT 1 FROM host_work w WHERE w.source=host_messages.id AND w.state='queued')
             AND (NOT ? OR json_extract(payload,'$.authorId') IN ('user',?))
             ORDER BY seq DESC LIMIT 128""",
             (room, cursor, key, independent, member),
@@ -330,7 +331,9 @@ class PromptBuilder:
                 rows = self.s.sql.execute(
                     """SELECT m.seq,m.payload,json_extract(root.payload,'$.meta.allowMemberCalls') AS allow_calls
                     FROM host_messages m LEFT JOIN host_messages root ON root.id=m.round_id
-                    WHERE m.room=? AND m.seq>? ORDER BY m.seq LIMIT 16""",
+                    WHERE m.room=? AND m.removed=0 AND m.seq>?
+                    AND NOT EXISTS (SELECT 1 FROM host_work w WHERE w.source=m.id AND w.state='queued')
+                    ORDER BY m.seq LIMIT 16""",
                     (rid, binding["last_seen"]),
                 ).fetchall()
                 messages = []

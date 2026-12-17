@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -21,7 +20,7 @@ import '../context/diff_view.dart';
 import '../sheets/file_preview_sheet.dart';
 import '../sheets/sheet.dart';
 import '../widgets/bounded_scroll.dart';
-import '../widgets/clamped.dart';
+import '../widgets/reading_pane.dart';
 import '../widgets/common.dart';
 import '../widgets/orbit_loading.dart';
 import '../widgets/markdown_text.dart';
@@ -238,12 +237,9 @@ class _TurnDetailState extends State<TurnDetail> {
   _Tab _side = _Tab.files;
   final _open = <String>{};
   final _closed = <String>{};
-  final ScrollController _timelineScroll = ScrollController();
   final TextEditingController _steerCtrl = TextEditingController();
   late bool _followLatest = widget.message.value.isStreaming;
 
-  /// 用户的手指 / 鼠标正在拖动时间线：这时“跟随最新”不去抢滚动位置。
-  bool _userDragging = false;
   bool _listeningClock = false;
   bool _contextOpen = false;
   bool _loadingContext = false;
@@ -288,7 +284,6 @@ class _TurnDetailState extends State<TurnDetail> {
     _attachProcess();
     widget.message.addListener(_onContentUpdate);
     _rebuildMerged();
-    if (_followLatest) _scheduleFollowScroll(jump: true);
   }
 
   @override
@@ -298,6 +293,7 @@ class _TurnDetailState extends State<TurnDetail> {
       oldWidget.message.removeListener(_onContentUpdate);
       _p?.removeListener(_onContentUpdate);
       _p = null;
+      _followLatest = widget.message.value.isStreaming;
       _attachProcess();
       widget.message.addListener(_onContentUpdate);
       _rebuildMerged();
@@ -308,7 +304,6 @@ class _TurnDetailState extends State<TurnDetail> {
   void dispose() {
     widget.message.removeListener(_onContentUpdate);
     _p?.removeListener(_onContentUpdate);
-    _timelineScroll.dispose();
     _steerCtrl.dispose();
     if (_listeningClock) {
       SharedClock.instance.removeListener(_onClockTick);
@@ -322,59 +317,12 @@ class _TurnDetailState extends State<TurnDetail> {
       _attachProcess();
       if (mounted) setState(() {});
     }
-    if (_followLatest) _scheduleFollowScroll();
   }
 
-  void _scheduleFollowScroll({bool jump = false, int attempt = 0}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_followLatest || !_timelineScroll.hasClients || _userDragging) return;
-      final pos = _timelineScroll.position;
-      final max = pos.maxScrollExtent;
-      if (jump) {
-        pos.jumpTo(max);
-        // 时间线是懒加载的，总高度起初是估算值：跳过去以后再确认几次，直到真正到底。
-        if (attempt < 4) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || !_timelineScroll.hasClients) return;
-            final p = _timelineScroll.position;
-            if (p.maxScrollExtent - p.pixels > 1) _scheduleFollowScroll(jump: true, attempt: attempt + 1);
-          });
-        }
-      } else if ((max - pos.pixels).abs() > 2) {
-        unawaited(_timelineScroll.animateTo(max, duration: const Duration(milliseconds: 220), curve: Curves.easeOut));
-      }
-    });
-  }
-
-  bool get _isLive => widget.message.value.isStreaming || (_p?.live ?? false);
-
-  /// 时间线的滚动：往回看就暂停跟随；回合还在进行时，拉回到底部又自动恢复跟随。
-  /// 只看时间线自己的滚动（depth 0），里面的代码块、差异横向滚动不算。
-  bool _onTimelineScroll(ScrollNotification n) {
-    if (n.depth != 0) return false;
-    if (n is ScrollStartNotification) {
-      if (n.dragDetails != null) _userDragging = true;
-    } else if (n is ScrollEndNotification) {
-      _userDragging = false;
-      final m = n.metrics;
-      if (!_followLatest && _isLive && m.maxScrollExtent - m.pixels < 24) {
-        setState(() => _followLatest = true);
-      }
-    } else if (_followLatest) {
-      if (n is UserScrollNotification && n.direction == ScrollDirection.forward) {
-        setState(() => _followLatest = false);
-      } else if (n is ScrollUpdateNotification && n.dragDetails != null && (n.scrollDelta ?? 0) < -4) {
-        setState(() => _followLatest = false);
-      }
-    }
-    return false;
-  }
-
-  void _toggleFollow() {
-    final next = !_followLatest;
-    setState(() => _followLatest = next);
-    if (next) _scheduleFollowScroll();
-  }
+  void _toggleFollow() => setState(() {
+    _followLatest = !_followLatest;
+    if (_followLatest) _tab = _Tab.process;
+  });
 
   Future<void> _toggleContext() async {
     final next = !_contextOpen;
@@ -457,6 +405,9 @@ class _TurnDetailState extends State<TurnDetail> {
     final app = AppScope.of(context);
     final c = context.colors;
     final m = widget.message.value;
+    if (m.meta['removed'] != null) {
+      return Center(child: TextButton(onPressed: () => Navigator.maybePop(context), child: const Text('这条答复已删除 · 关闭')));
+    }
     final p = _p;
     final run = p?.panel?.run;
     final live = m.isStreaming || (run?.live ?? false);
@@ -544,7 +495,7 @@ class _TurnDetailState extends State<TurnDetail> {
             ),
           ),
           const SizedBox(width: 8),
-          _FollowTogglePill(active: _followLatest, onTap: _toggleFollow, compact: narrow),
+          FollowLatestButton(active: _followLatest, onTap: _toggleFollow, compact: narrow),
           if (live || statusLive) ...[
             const SizedBox(width: 6),
             StopTurnButton(memberId: m.authorId, roomId: widget.room.roomId, turnKey: m.processRef?.turnKey, compact: narrow),
@@ -661,7 +612,7 @@ class _TurnDetailState extends State<TurnDetail> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ClampedContent(maxHeight: 180, child: MarkdownText(srcBody, fontSize: 13, color: c.textSecondary)),
+                      ReadingPane(maxHeight: 180, child: MarkdownText(srcBody, fontSize: 13, color: c.textSecondary)),
                       if (srcTruncated)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
@@ -697,15 +648,26 @@ class _TurnDetailState extends State<TurnDetail> {
               time: s.startedAt,
               icon: s.kind == 'summary' ? Icons.auto_awesome_outlined : Icons.chat_bubble_outline_rounded,
               tone: ink,
-              label: s.kind == 'summary' ? '模型公开摘要' : (s.title == '阶段性回答' ? '阶段性回答' : '过程回复'),
+              label: '',
               live: s.status.isLive,
               child: _Bubble(
                 accent: ink,
-                child: MarkdownText(
-                  (p!.textOf(s.id) ?? s.title).trim(),
-                  fontSize: 13,
-                  color: c.textSecondary,
-                  caretColor: s.status.isLive ? ink : null,
+                child: ReadingPane(
+                  key: ValueKey(s.id),
+                  follow: _followLatest && s.status.isLive,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    MarkdownText(
+                      (p!.textOf(s.id) ?? s.preview ?? '正在读取…').trim(),
+                      fontSize: 13,
+                      color: c.textSecondary,
+                      caretColor: s.status.isLive ? ink : null,
+                    ),
+                    if (p.details[s.id]?.nextOffset != null || p.failedDetails.contains(s.id))
+                      TextButton(
+                        onPressed: () => p.loadDetail(s.id, more: !p.failedDetails.contains(s.id)),
+                        child: Text(p.failedDetails.contains(s.id) ? '重试读取' : '读取更多'),
+                      ),
+                  ]),
                 ),
               ),
             )
@@ -739,7 +701,12 @@ class _TurnDetailState extends State<TurnDetail> {
               children: [
                 widget.room.effectiveBodyOf(m).trim().isEmpty
                     ? Text(m.isStreaming ? '还在思考…' : '（没有正文）', style: TextStyle(fontSize: 13, color: c.textTertiary))
-                    : MarkdownText(widget.room.effectiveBodyOf(m), room: widget.room, memberId: m.authorId, turnKey: m.processRef?.turnKey, fontSize: 13.5, caretColor: m.isStreaming ? ink : null),
+                    : ReadingPane(
+                        maxHeight: 360,
+                        follow: _followLatest && m.isStreaming,
+                        child: MarkdownText(widget.room.effectiveBodyOf(m), room: widget.room, memberId: m.authorId,
+                          turnKey: m.processRef?.turnKey, fontSize: 13.5, caretColor: m.isStreaming ? ink : null),
+                      ),
                 if (widget.room.turnReportOf(m) case final report?) ...[
                   const SizedBox(height: 8),
                   TurnReport(text: report),
@@ -749,10 +716,12 @@ class _TurnDetailState extends State<TurnDetail> {
           ),
         ),
     ];
-    return NotificationListener<ScrollNotification>(
-      onNotification: _onTimelineScroll,
-      child: ListView.builder(
-        controller: _timelineScroll,
+    return FollowScroll(
+      key: ValueKey(m.id),
+      active: _followLatest,
+      onPause: () => setState(() => _followLatest = false),
+      builder: (controller) => ListView.builder(
+        controller: controller,
         padding: const EdgeInsets.fromLTRB(14, 12, 18, 28),
         itemCount: items.length,
         itemBuilder: (context, i) => items[i],
@@ -1111,7 +1080,7 @@ class _RailEntry extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
+                    if (label.isNotEmpty) Row(
                       children: [
                         Flexible(
                           child: FitText(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.textSecondary)),
@@ -1122,7 +1091,7 @@ class _RailEntry extends StatelessWidget {
                         ],
                       ],
                     ),
-                    const SizedBox(height: 6),
+                    if (label.isNotEmpty) const SizedBox(height: 6),
                     child,
                   ],
                 ),
@@ -1235,7 +1204,7 @@ class _TurnContextCardState extends State<_TurnContextCard> {
               width: double.infinity,
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(color: c.codeBg, borderRadius: BorderRadius.circular(8)),
-              child: SelectableText(seg.text, style: monoStyle(context, size: 11)),
+              child: ReadingPane(child: SelectableText(seg.text, style: monoStyle(context, size: 11))),
             ),
           ],
           if (seg.messageIds.isNotEmpty || seg.attachmentIds.isNotEmpty) ...[
@@ -1486,7 +1455,8 @@ class _StepBody extends StatelessWidget {
     final more = detail?.nextOffset != null ? () => p.loadDetail(s.id, more: true) : null;
 
     if (s.kind == 'narration' || s.kind == 'summary' || s.kind == 'toolProgress') {
-      return MarkdownText((text ?? s.title).trim(), fontSize: 13, color: c.textSecondary, caretColor: s.status.isLive ? ink : null);
+      return ReadingPane(child: MarkdownText((text ?? s.title).trim(), fontSize: 13,
+        color: c.textSecondary, caretColor: s.status.isLive ? ink : null));
     }
     if (s.kind == 'plan') {
       final items = TurnProcess.parsePlan(text ?? '');
@@ -1611,10 +1581,10 @@ class _StepBody extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (argEntries.isNotEmpty) _ArgSummaryBox(entries: argEntries),
-        Text(
+        ReadingPane(child: Text(
           (text ?? s.title).trim(),
           style: TextStyle(fontSize: 12.5, height: 1.5, color: s.status.isBad ? c.danger : c.textSecondary),
-        ),
+        )),
       ],
     );
   }
@@ -1899,47 +1869,6 @@ class _TurnFileRowState extends State<_TurnFileRow> {
 }
 
 /// 详情页顶部“跟随最新”自动滚动开关。
-class _FollowTogglePill extends StatelessWidget {
-  const _FollowTogglePill({required this.active, required this.onTap, this.compact = false});
-  final bool active;
-  final VoidCallback onTap;
-
-  /// 窄屏只显示图标（说明在长按提示里）。
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final fg = active ? c.accent : c.textSecondary;
-    return Pressable(
-      onTap: onTap,
-      tooltip: active ? '已开启：新步骤到达时自动滚到最底部（点击关闭）' : '开启：保持自动滚动到最新步骤与消息',
-      pressScale: 0.95,
-      builder: (context, hi, _) => AnimatedContainer(
-        duration: Motion.fast,
-        padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 4.5),
-        decoration: BoxDecoration(
-          color: active
-              ? c.accent.withValues(alpha: hi ? 0.22 : 0.14)
-              : (hi ? c.hover : (c.isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04))),
-          borderRadius: BorderRadius.circular(9),
-          border: Border.all(color: active ? c.accent.withValues(alpha: 0.45) : c.paneBorder),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.vertical_align_bottom_rounded, size: compact ? 16 : 13.5, color: fg),
-            if (!compact) ...[
-              const SizedBox(width: 4),
-              Text('跟随最新', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: fg)),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// 文件行上的快捷操作：预览、下载、本机打开所在位置。
 class _FileQuickActions extends StatelessWidget {
   const _FileQuickActions({required this.target});

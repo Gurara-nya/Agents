@@ -317,6 +317,34 @@ void main() {
   });
 
   group('过程卡片', () {
+    test('持续推送不中断刷新，公开长文续读，等长改写替换旧内容', () async {
+      final host = _StreamingTextHost();
+      final process = TurnProcess(
+        backend: host, roomId: 'r1', turnKey: 't1',
+        capabilities: const HostCapabilities(features: {'turns.detailGeneration'}),
+      );
+      addTearDown(host.close);
+      addTearDown(process.dispose);
+      await process.ensureSteps();
+      expect(process.textOf('note'), '中文🎯');
+      expect(identical(process.timeline, process.timeline), isTrue);
+      host.body += '进度';
+      for (var i = 0; i < 5; i++) {
+        process.onUpdated(ProcessUpdated(roomId: 'r1', turnKey: 't1', revision: 2 + i,
+          changed: const [{'stepId': 'note'}]));
+        await Future<void>.delayed(const Duration(milliseconds: 65));
+      }
+      expect(process.textOf('note'), '中文🎯进度');
+      expect(host.reads, [0, 3]);
+      host.body = '新的🎯内容';
+      host.generation++;
+      process.onUpdated(const ProcessUpdated(roomId: 'r1', turnKey: 't1', revision: 10,
+        changed: [{'stepId': 'note'}]));
+      await Future<void>.delayed(const Duration(milliseconds: 380));
+      expect(process.textOf('note'), host.body);
+      expect(host.reads, [0, 3, 0]);
+    });
+
     test('已结束且版本对得上的回合直接用本机缓存，不再请求主机', () async {
       final backend = _ProcessBackend(live: false);
       final p = TurnProcess(backend: backend, roomId: 'r1', turnKey: 't1', initialSummary: _summary(7, 'done'));
@@ -389,6 +417,32 @@ class _CachedRoomBackend extends MockBackend {
 
   @override
   Future<RoomSnapshot> loadRoom(String roomId, {bool bounded = false}) => fresh.future;
+}
+
+class _StreamingTextHost extends _ProcessBackend {
+  _StreamingTextHost() : super(live: true);
+  String body = '中文🎯';
+  int generation = 1;
+  final reads = <int>[];
+  ProcessStep get note => ProcessStep.fromJson({
+    'id': 'note', 'group': 'progress', 'kind': 'summary', 'status': 'running',
+    'hasText': true, 'preview': body[0], 'textGeneration': generation, 'detailLength': body.runes.length,
+  });
+
+  @override
+  Future<ProcessPanel> processPanel(String roomId, String turnKey) {
+    steps = [note];
+    return super.processPanel(roomId, turnKey);
+  }
+
+  @override
+  Future<ProcessDetail> processDetail(String roomId, String turnKey, String stepId, {
+    int offset = 0, int limit = 4096, int? generation, int? tail,
+  }) async {
+    reads.add(offset);
+    return ProcessDetail(step: note, text: String.fromCharCodes(body.runes.skip(offset)),
+      offset: offset, total: body.runes.length, textGeneration: this.generation);
+  }
 }
 
 class _ProcessBackend extends MockBackend {
