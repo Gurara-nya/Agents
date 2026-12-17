@@ -13,6 +13,8 @@ import 'shortcuts_sheet.dart';
 
 /// 本版的新功能（升级后第一次进入工作区时自动展示一次，也可以从设置里打开）。
 const whatsNew = <(IconData, String, String)>[
+  (Icons.pin_outlined, '按配对码连接电脑', 'App 和网页首次验证转发密钥后，输入目标电脑的 6 位配对码即可连接。每台电脑可在主机设置中指定自己的 ID。'),
+  (Icons.download_outlined, '直接下载主机更新', '主机设置会下载并校验 Windows MSI 或 Ubuntu DEB。Ubuntu 终端可运行 agents-host check-update --download。'),
   (Icons.schedule_rounded, '排队与插话', '点发送键旁的「排队」，选择正在工作的成员即可插话。未开始的消息可以撤回，撤回后可重新编辑文字。'),
   (Icons.delete_outline_rounded, '删除消息与答复', '在消息旁点删除，或长按成员答复。删除会同步到同一主机上的圆桌。撤回和删除需要 1.19 主机。'),
   (Icons.timeline_rounded, '跟随最新进度', '公开摘要和过程回复直接显示，长文单独滚动。上翻时暂停跟随，点击「跟随最新」回到底部。工具详情仍可按需展开。'),

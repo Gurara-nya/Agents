@@ -77,9 +77,10 @@ class RemoteBackend implements RoomBackend {
     this.label,
     String? relayKey,
     this.relayPin,
-  }) : base = _normalize(baseUrl), _relayKey = relayKey;
+  }) : _base = _normalize(baseUrl), _relayKey = relayKey;
 
-  final Uri base;
+  Uri _base;
+  Uri get base => _base;
   final String? pairingCode;
   final String deviceName;
 
@@ -276,12 +277,17 @@ class RemoteBackend implements RoomBackend {
       onStep?.call(ConnectStep.pair);
       final key = _relayKey;
       _relayKey = null;
-      await _send('POST', 'api/v1/pair', {
+      final receipt = await _send('POST', 'api/v1/pair', {
         'code': pairingCode,
         'deviceName': deviceName,
         'platform': 'web',
         'relayKey': key,
       });
+      // Keep REST, file tickets and WebSockets on this tab's paired host.
+      final id = receipt['hostId'];
+      if (id is String && RegExp(r'^[a-z0-9]{6,32}$').hasMatch(id)) {
+        _base = base.resolve('/agent-host/h/$id/');
+      }
     }
     final boot = await bootstrap();
     final host = HostInfo.fromJson((boot['host'] as Map).cast<String, Object?>());

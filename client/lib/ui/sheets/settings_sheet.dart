@@ -507,7 +507,7 @@ class _ConnectionTab extends StatelessWidget {
                 app.disconnect();
               },
               icon: const Icon(Icons.logout_rounded, size: 18),
-              label: Text(app.isDemo || NativePlatform.isWeb ? '断开连接' : '断开 · 切换主机'),
+              label: Text(app.isDemo ? '断开连接' : '断开 · 切换主机'),
             ),
           ],
         ),

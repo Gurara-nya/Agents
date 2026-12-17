@@ -32,7 +32,8 @@ class UpdateCommand(unittest.TestCase):
             ):
                 self.assertEqual(agents_host.main(), 0)
             checker.assert_awaited_once_with(cfg)
-            self.assertIn(response["releaseUrl"], out.getvalue())
+            self.assertIn("check-update --download", out.getvalue())
+            self.assertNotIn(response["releaseUrl"], out.getvalue())
             self.assertIn(response["latestVersion"], out.getvalue())
             self.assertNotIn("private-test-value", out.getvalue())
             self.assertFalse((root / "rooms.sqlite3").exists())

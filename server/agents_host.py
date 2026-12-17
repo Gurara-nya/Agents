@@ -182,9 +182,9 @@ def running_host_command(command, root):
     return False, f"无法验证此数据目录对应的主机。数据目录  {root}"
 
 
-def check_update_command(root):
+def check_update_command(root, *, download=False):
     from room_server.file_store import ApiError
-    from room_server.host_updates import check_host_updates
+    from room_server.host_updates import check_host_updates, download_host_update
 
     settings = {}
     try:
@@ -203,8 +203,16 @@ def check_update_command(root):
     source = "转发服务器" if info["source"] == "relay" else "GitHub"
     lines = [f"当前主机 {info['currentVersion']}，{source} 提供的主机版本为 {info['latestVersion']}。"]
     if info["status"] == "available":
-        link_label = "GitHub 官方发行列表" if info["source"] == "relay" else "GitHub 主机发行页"
-        lines.extend([f"可更新，安装包为 {info['packageName']}。", f"{link_label}  {info['releaseUrl']}"])
+        lines.append(f"可更新，安装包为 {info['packageName']}。")
+        if download:
+            try:
+                saved = asyncio.run(download_host_update(info, settings, Path.cwd()))
+            except ApiError as exc:
+                return False, str(exc)
+            lines.append(f"已下载并校验  {saved}")
+        else:
+            command = "AgentsHost.exe" if os.name == "nt" else "agents-host"
+            lines.append(f"下载到当前目录  {command} check-update --download")
     else:
         lines.append("当前来源没有更高版本。")
     if info.get("sourceNote"):
@@ -324,10 +332,13 @@ def main():
     parser.add_argument("--no-tray", action="store_true")
     parser.add_argument("--quiet", action="store_true", help="omit startup and diagnostics dialogs")
     parser.add_argument("--pair-file")
+    parser.add_argument("--download", action="store_true", help="check-update 时下载并校验新版本安装包")
     args = parser.parse_args()
+    if args.download and args.command != "check-update":
+        parser.error("--download 只能与 check-update 一起使用")
     root = Path(args.data_dir).resolve()
     if args.command == "check-update":
-        ok, message = check_update_command(root)
+        ok, message = check_update_command(root, download=args.download)
         if sys.stdout:
             print(message, file=sys.stdout if ok else sys.stderr)
         elif os.name == "nt" and not args.quiet:

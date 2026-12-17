@@ -5,7 +5,9 @@ import asyncio
 import hmac
 import json
 import re
+import secrets
 import ssl
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -14,6 +16,10 @@ from yarl import URL
 
 PREFIX = "/agent-host"
 SESSION_COOKIE = "agents_web_device"
+RELAY_COOKIE = "agents_web_relay"
+LAST_COOKIE = "agents_web_last"
+COOKIE_AGE = 30 * 24 * 60 * 60
+HOST_ID = re.compile(r"[a-z0-9]{6,32}")
 REQUEST_HEADERS = ("Accept", "Content-Type", "If-Match", "If-None-Match", "If-Range", "Range",
                    "X-If-Content-Hash", "X-Request-Id")
 RESPONSE_HEADERS = ("Content-Type", "Content-Disposition", "Content-Range", "Accept-Ranges",
@@ -41,6 +47,10 @@ class Gateway:
     def __init__(self, config):
         self.origin = config["origin"].rstrip("/")
         self.upstream = config["upstream"].rstrip("/")
+        upstream = urlsplit(self.upstream)
+        self.relay = upstream._replace(path="", query="", fragment="").geturl()
+        self.multi_host = config.get("multiHost", not upstream.path)
+        self.legacy_host = upstream.path.removeprefix("/h/") if upstream.path.startswith("/h/") else ""
         self.relay_key = config["relayKey"]
         self.secure_cookie = urlsplit(self.origin).scheme == "https"
         if not self.relay_key:
@@ -54,6 +64,81 @@ class Gateway:
         async with ClientSession(timeout=timeout) as client:
             self.client = client
             yield
+
+    def cookie(self, response, name, value):
+        response.set_cookie(name, value, path=PREFIX + "/", secure=self.secure_cookie,
+                            httponly=True, samesite="Strict", max_age=COOKIE_AGE if value else 0)
+
+    def sign_access(self, ticket):
+        payload = f"agents-web-v1:{self.origin}:{ticket}".encode()
+        return hmac.new(self.relay_key.encode(), payload, "sha256").hexdigest()
+
+    def has_access(self, request, supplied=None):
+        if supplied:
+            return isinstance(supplied, str) and hmac.compare_digest(supplied.encode(), self.relay_key.encode())
+        value = request.cookies.get(RELAY_COOKIE, "")
+        match = re.fullmatch(r"(([0-9]{10})\.[a-f0-9]{32})\.([a-f0-9]{64})", value)
+        return bool(match and int(match[2]) > time.time()
+                    and hmac.compare_digest(self.sign_access(match[1]), match[3]))
+
+    def remember_access(self, response):
+        ticket = f"{int(time.time()) + COOKIE_AGE}.{secrets.token_hex(16)}"
+        self.cookie(response, RELAY_COOKIE, ticket + "." + self.sign_access(ticket))
+
+    def device_cookie(self, host_id):
+        # Old paired browsers keep the original cookie for the original target only.
+        if not self.multi_host or host_id == self.legacy_host:
+            return SESSION_COOKIE
+        return SESSION_COOKIE + "_" + host_id
+
+    async def relay_query(self, code=None):
+        headers = {"X-Relay-Key": self.relay_key}
+        if code is not None:
+            headers["X-Relay-Pair-Code"] = code
+        route = "/relay/v1/resolve" if code is not None else "/relay/v1/hosts"
+        async with self.client.request(
+            "POST" if code is not None else "GET", self.relay + route,
+            headers=headers, ssl=self.ssl, allow_redirects=False,
+        ) as response:
+            if response.status not in (200, 404, 409, 429):
+                raise ClientError("Relay unavailable")
+            return response.status, await response.json()
+
+    @staticmethod
+    async def credentials(request):
+        raw = bytearray()
+        async for block in request.content.iter_chunked(4096):
+            raw.extend(block)
+            if len(raw) > 4096:
+                raise ValueError("too large")
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("invalid body")
+        return data
+
+    async def session_info(self, request, last):
+        if request.method == "GET":
+            token = request.cookies.get(self.device_cookie(last), "")
+            return web.json_response({
+                "trusted": self.has_access(request), "multiHost": self.multi_host,
+                "lastHost": last if TOKEN.fullmatch(token) else None,
+            })
+        if request.method != "POST":
+            return error(405, "wrong_method", "请求方法无效")
+        credentials = await self.credentials(request)
+        if not self.has_access(request, credentials.get("relayKey")):
+            return error(403, "relay_key", "请核对转发密钥")
+        hosts = []
+        if self.multi_host:
+            status, data = await self.relay_query()
+            if status != 200:
+                return error(502, "relay_unavailable", "暂时无法读取主机列表")
+            for host in data["hosts"]:
+                name = self.device_cookie(host["id"])
+                hosts.append({**host, "paired": bool(TOKEN.fullmatch(request.cookies.get(name, "")))})
+        response = web.json_response({"hosts": hosts})
+        self.remember_access(response)
+        return response
 
     async def forward(self, request):
         websocket = request.headers.get("Upgrade", "").lower() == "websocket"
@@ -69,41 +154,60 @@ class Gateway:
         tail = request.match_info["tail"]
         if any(part in (".", "..") for part in tail.split("/")) or "\\" in tail:
             return error(400, "invalid_path", "接口地址无效")
-        url = URL(self.upstream + request.rel_url.raw_path.removeprefix(PREFIX), encoded=True)
-        if request.rel_url.raw_query_string:
-            url = URL(str(url) + "?" + request.rel_url.raw_query_string, encoded=True)
-
-        token = request.cookies.get(SESSION_COOKIE, "")
+        last = request.cookies.get(LAST_COOKIE, self.legacy_host)
+        if not self.multi_host or not HOST_ID.fullmatch(last):
+            last = self.legacy_host
+        scoped = "host_id" in request.match_info
+        host_id = request.match_info.get("host_id", last)
+        if scoped and (not self.multi_host or not HOST_ID.fullmatch(host_id)):
+            return error(404, "invalid_host", "主机地址无效")
         pairing = tail == "pair" and request.method == "POST"
         forget = tail == "device" and request.method == "DELETE"
-
         headers = {name: request.headers[name] for name in REQUEST_HEADERS if name in request.headers}
         headers["X-Relay-Key"] = self.relay_key
         body = None
-        if pairing:
-            if request.content_length is not None and request.content_length > 4096:
-                return error(413, "pairing_too_large", "配对信息过长")
-            try:
-                body = await request.read()
-                credentials = json.loads(body)
-                key = credentials.pop("relayKey", None)
-                if not isinstance(key, str) or not hmac.compare_digest(key.encode(), self.relay_key.encode()):
-                    return error(403, "relay_key", "转发密钥有误")
+        try:
+            if tail == "web/session" and not scoped:
+                return await self.session_info(request, last)
+            if pairing:
+                credentials = await self.credentials(request)
+                if not self.has_access(request, credentials.pop("relayKey", None)):
+                    return error(403, "relay_key", "请核对转发密钥")
                 code = credentials.get("code")
                 if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
                     return error(400, "invalid_code", "请输入 6 位数字配对码")
+                if self.multi_host and not scoped:
+                    status, item = await self.relay_query(code)
+                    if status != 200:
+                        result = error(status, item.get("code", "pair_not_found"), item["error"])
+                        self.remember_access(result)
+                        return result
+                    host_id = item["id"]
+                    if not HOST_ID.fullmatch(host_id):
+                        raise ValueError("invalid host")
                 body = json.dumps(credentials, ensure_ascii=False).encode()
-            except (ValueError, TypeError, AttributeError):
-                return error(400, "invalid_pairing", "配对信息无效")
-        elif TOKEN.fullmatch(token):
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return error(400, "invalid_pairing", "配对信息无效")
+        except (ClientError, asyncio.TimeoutError, OSError):
+            return error(502, "relay_unavailable", "暂时连不上转发服务器")
+
+        device_cookie = self.device_cookie(host_id)
+        token = request.cookies.get(device_cookie, "")
+        if not pairing and TOKEN.fullmatch(token) and (host_id or not self.multi_host):
             headers["Authorization"] = "Bearer " + token
             body = await request.read() if request.can_read_body else None
         elif forget:
             response = web.Response(status=204)
-            self.clear_cookie(response)
+            self.cookie(response, device_cookie, "")
             return response
-        else:
+        elif not pairing:
             return error(401, "device_not_paired", "浏览器需要和主机配对")
+
+        target = self.relay + "/h/" + host_id if self.multi_host else self.upstream
+        api_path = "/api/v1/" + request.rel_url.raw_path.partition("/api/v1/")[2]
+        url = URL(target + api_path, encoded=True)
+        if request.rel_url.raw_query_string:
+            url = URL(str(url) + "?" + request.rel_url.raw_query_string, encoded=True)
 
         try:
             if websocket:
@@ -120,18 +224,23 @@ class Gateway:
                     token = data.get("deviceToken", "")
                     if not isinstance(token, str) or not TOKEN.fullmatch(token):
                         return error(502, "invalid_receipt", "主机未返回有效的配对凭据")
-                    response = web.json_response({"paired": True})
-                    response.set_cookie(
-                        SESSION_COOKIE, token, path=PREFIX + "/", secure=self.secure_cookie,
-                        httponly=True, samesite="Strict", max_age=30 * 24 * 60 * 60,
-                    )
+                    receipt = {"paired": True}
+                    if self.multi_host:
+                        receipt["hostId"] = host_id
+                    response = web.json_response(receipt)
+                    if self.multi_host:
+                        self.cookie(response, LAST_COOKIE, host_id)
+                    self.cookie(response, device_cookie, token)
+                    self.remember_access(response)
                     return response
                 response = web.StreamResponse(
                     status=upstream.status,
                     headers={name: upstream.headers[name] for name in RESPONSE_HEADERS if name in upstream.headers},
                 )
                 if forget or (upstream.status == 401 and not pairing):
-                    self.clear_cookie(response)
+                    self.cookie(response, device_cookie, "")
+                elif self.multi_host and tail == "bootstrap" and upstream.status == 200:
+                    self.cookie(response, LAST_COOKIE, host_id)
                 await response.prepare(request)
                 try:
                     async for chunk in upstream.content.iter_chunked(65536):
@@ -144,12 +253,8 @@ class Gateway:
         except (ClientError, asyncio.TimeoutError, OSError):
             response = error(502, "host_offline", "暂时连不上 AgentsHost")
             if forget:
-                self.clear_cookie(response)
+                self.cookie(response, device_cookie, "")
             return response
-
-    def clear_cookie(self, response):
-        response.set_cookie(SESSION_COOKIE, "", path=PREFIX + "/", secure=self.secure_cookie,
-                            httponly=True, samesite="Strict", max_age=0)
 
     async def stream(self, request, url, headers):
         async with self.client.ws_connect(
@@ -187,6 +292,7 @@ def create_app(config, site):
     app.on_response_prepare.append(set_response_headers)
     app.cleanup_ctx.append(gateway.session)
     app.router.add_route("*", PREFIX + "/api/v1/{tail:.*}", gateway.forward)
+    app.router.add_route("*", PREFIX + "/h/{host_id}/api/v1/{tail:.*}", gateway.forward)
     if site:
         async def home(request):
             return web.FileResponse(site / "index.html")

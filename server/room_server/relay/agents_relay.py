@@ -39,7 +39,7 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import unquote
 
-VERSION = "1.13.0"
+VERSION = "1.20.0"
 PROTOCOL = 1
 DEFAULT_PORT = 18900
 DEFAULT_DATA = "/var/lib/agents-relay"
@@ -383,6 +383,17 @@ class HostLink:
         self.idle = deque()
         self.waiters = deque()
         self.closed = False
+        self.pair_proof = ""
+        self.pair_expires = 0
+
+    def announce_pairing(self, message):
+        self.pair_proof = ""
+        self.pair_expires = 0
+        proof, ttl = message.get("proof"), message.get("ttl")
+        if (isinstance(proof, str) and re.fullmatch(r"[0-9a-f]{64}", proof)
+                and type(ttl) in (int, float) and 0 < ttl <= 300):
+            self.pair_proof = proof
+            self.pair_expires = time.monotonic() + ttl
 
     def send(self, message):
         try:
@@ -466,6 +477,7 @@ class Relay:
         self.registry = store.read(store.hosts_file, {}) or {}
         self.hosts = {}
         self.failures = {}
+        self.pair_failures = {}
         self.connections = 0
         self.writers = set()
 
@@ -509,6 +521,34 @@ class Relay:
             return None, "这个主机编号已经绑定到另一台电脑"
         return host_id, None
 
+    def resolve_pairing(self, code, peer):
+        # Never probe every host with a candidate code. The selected host still
+        # checks and consumes it atomically in the normal device pairing flow.
+        now = time.monotonic()
+        count, started = self.pair_failures.get(peer, (0, now))
+        if now - started >= 60:
+            count, started = 0, now
+        if count >= 10:
+            return 429, error("配对尝试过于频繁，请稍后再试", "pair_rate_limited")
+        if not re.fullmatch(r"[0-9]{6}", code):
+            return 400, error("请输入 6 位数字配对码", "invalid_code")
+        payload = ("agents-pair-v1:" + code).encode("ascii")
+        proof = hmac.new(self.key.encode(), payload, "sha256").hexdigest()
+        matches = [
+            link for link in self.hosts.values()
+            if not link.closed and now < link.pair_expires and hmac.compare_digest(link.pair_proof, proof)
+        ]
+        if len(matches) == 1:
+            link = matches[0]
+            return 200, {"id": link.id, "name": link.name, "online": True, "version": link.version,
+                         "hostAlias": self.registry[link.id].get("hostAlias", "")}
+        if len(self.pair_failures) >= 10000:
+            self.pair_failures.clear()
+        self.pair_failures[peer] = (count + 1, started)
+        if matches:
+            return 409, error("多台主机使用了相同的配对码，请在目标电脑重新获取", "pair_ambiguous")
+        return 404, error("未找到对应主机。请检查配对码、主机在线状态和版本，旧版主机请从列表选择", "pair_not_found")
+
     def touch(self, host_id, **fields):
         record = self.registry.get(host_id)
         if record is not None:
@@ -525,6 +565,7 @@ class Relay:
             hosts.append(
                 {
                     "id": host_id,
+                    "hostAlias": record.get("hostAlias", ""),
                     "name": record.get("name") or host_id,
                     "version": record.get("version", ""),
                     "online": link is not None,
@@ -571,6 +612,20 @@ class Relay:
         if not self.key_ok(head, peer):
             await send_json(writer, 401, error("转发密钥不对", "relay_key"))
             return
+        # The editable ID is a unique alias. Pairings and saved URLs always use
+        # the stable installation ID, including after a rename or upgrade.
+        alias = head.get("x-relay-host-alias", None)
+        claimed = head.get("x-relay-host-id")
+        if alias:
+            alias = alias.lower()
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", alias):
+                await send_json(writer, 400, error("主机 ID 格式无效", "invalid_host_alias"))
+                return
+        if any(other != claimed and (
+            (alias and alias in (other, record.get("hostAlias"))) or claimed == record.get("hostAlias")
+        ) for other, record in self.registry.items()):
+            await send_json(writer, 409, error("主机 ID 已被其他电脑使用，请在主机设置中更换", "host_alias_taken"))
+            return
         host_id, problem = self.identify(head, bind=True)
         if problem:
             await send_json(writer, 409, error(problem, "host_identity"))
@@ -581,6 +636,8 @@ class Relay:
         if old:
             old.shutdown()
         link = self.hosts[host_id] = HostLink(host_id, name, version, writer)
+        if alias is not None:
+            self.registry[host_id]["hostAlias"] = alias
         self.touch(host_id, name=name, version=version)
         writer.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: agents-relay\r\nConnection: Upgrade\r\n\r\n")
         link.send({"t": "hello", "pool": POOL_TARGET, "relay": VERSION})
@@ -597,6 +654,8 @@ class Relay:
                     continue
                 if isinstance(message, dict) and message.get("t") == "ping":
                     link.send({"t": "pong"})
+                elif isinstance(message, dict) and message.get("t") == "pair":
+                    link.announce_pairing(message)
         except (asyncio.TimeoutError, ConnectionError, OSError, ssl.SSLError, ValueError):
             pass
         finally:
@@ -644,6 +703,12 @@ class Relay:
                 if path == "/relay/v1/hosts":
                     await copy_body(kind, length, reader, _Sink())
                     await send_json(writer, 200, self.listing(), keep_alive=not closing)
+                elif path == "/relay/v1/resolve":
+                    if head.method != "POST" or kind == "chunked" or length:
+                        await send_json(writer, 400, error("请使用空请求体的 POST 请求", "invalid_request"))
+                        return
+                    status, data = self.resolve_pairing(head.get("x-relay-pair-code"), peer)
+                    await send_json(writer, status, data, keep_alive=not closing)
                 elif path.startswith("/h/"):
                     host_id, _, tail = path[3:].partition("/")
                     link = self.hosts.get(host_id)
@@ -673,7 +738,7 @@ class Relay:
                     headers = [("Host", "relay.invalid")]
                     for name, value in head.headers:
                         lower = name.lower()
-                        if lower in ("host", "x-relay-key", "forwarded", "x-real-ip", "proxy-connection", "keep-alive"):
+                        if lower in ("host", "x-relay-key", "x-relay-pair-code", "forwarded", "x-real-ip", "proxy-connection", "keep-alive"):
                             continue
                         if lower.startswith("x-forwarded-"):
                             continue

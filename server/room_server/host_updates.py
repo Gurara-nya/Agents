@@ -1,10 +1,13 @@
 """On-demand AgentsHost version discovery from a pinned relay or official releases."""
 
 import asyncio
+import hashlib
 import json
 import platform
 import re
+import tempfile
 from itertools import count
+from pathlib import Path
 from urllib.request import getproxies, proxy_bypass
 
 import aiohttp
@@ -81,7 +84,7 @@ def _relay_package(manifest, system, pattern):
         raise _invalid("转发服务器")
     # Older relays classify all .deb files as "deb". The filename and platform
     # identify the backend independently of kind or the client manifest version.
-    return version, name
+    return version, name, asset["size"], asset["sha256"].lower()
 
 
 async def _github_package(session, pattern):
@@ -111,7 +114,9 @@ async def _github_package(session, pattern):
             name = asset.get("name")
             match = re.fullmatch(pattern, name) if isinstance(name, str) else None
             if match and match[1] == version:
-                return version, name
+                digest = asset.get("digest")
+                sha256 = digest.removeprefix("sha256:") if isinstance(digest, str) else ""
+                return version, name, asset.get("size"), sha256
     raise ApiError(404, "update_package_missing", "GitHub 尚未发布适用于本机的稳定版 AgentsHost 安装包。")
 
 
@@ -158,13 +163,15 @@ async def check_host_updates(relay_cfg=None):
     except (aiohttp.ClientError, OSError) as exc:
         label = "GitHub" if source == "github" else "转发服务器"
         raise ApiError(502, "update_source_unavailable", f"连接{label}失败，请检查网络后重试。") from exc
-    version, name = package
+    version, name, size, sha256 = package
     result = {
         "currentVersion": HOST_VERSION,
         "latestVersion": version,
         "status": "available" if _version_key(version) > _version_key(HOST_VERSION) else "upToDate",
         "source": source,
         "packageName": name,
+        "size": size,
+        "sha256": sha256,
         # A private relay can publish a version before an official GitHub tag exists.
         "releaseUrl": f"{RELEASES}/tag/host-v{version}" if source == "github" else RELEASES,
     }
@@ -173,3 +180,52 @@ async def check_host_updates(relay_cfg=None):
     if note:
         result["sourceNote"] = note
     return result
+
+
+async def download_host_update(info, relay_cfg, directory):
+    """Save only the exact platform package from a server-side catalog check."""
+    name = info["packageName"]
+    size, sha256 = info["size"], info["sha256"]
+    if (type(size) is not int or not 0 < size <= 512 * 1024 * 1024
+            or not re.fullmatch(r"[a-f0-9]{64}", sha256)):
+        raise ApiError(502, "invalid_checksum", "缺少安装包大小或 SHA-256 校验信息，请重新检查更新。")
+    relay = info["source"] == "relay"
+    proxy = None
+    if relay:
+        url = URL.build(scheme="https", host=normalize_server(relay_cfg["server"]), port=relay_cfg["port"],
+                        path="/updates/v1/files/" + name)
+        pin = aiohttp.Fingerprint(bytes.fromhex(relay_cfg["fingerprint"].replace(":", "")))
+    else:
+        url = URL(info["downloadUrl"])
+        pin = True
+        if not proxy_bypass("github.com"):
+            proxy = getproxies().get("https")
+
+    directory = Path(directory)
+    pending = None
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        timeout = aiohttp.ClientTimeout(total=600, connect=20, sock_read=60)
+        async with aiohttp.ClientSession(timeout=timeout, cookie_jar=aiohttp.DummyCookieJar(),
+                                         auto_decompress=False, headers={"Accept-Encoding": "identity"}) as session:
+            async with session.get(url, ssl=pin, proxy=proxy, allow_redirects=not relay) as response:
+                if response.status != 200 or response.url.scheme != "https":
+                    raise ApiError(502, "update_download_failed", f"下载主机安装包失败（HTTP {response.status}）。")
+                digest = hashlib.sha256()
+                with tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False) as output:
+                    pending = Path(output.name)
+                    async for chunk in response.content.iter_chunked(256 * 1024):
+                        if output.tell() + len(chunk) > size:
+                            raise _invalid("转发服务器" if relay else "GitHub")
+                        digest.update(chunk)
+                        output.write(chunk)
+                    if output.tell() != size or digest.hexdigest() != sha256:
+                        raise ApiError(502, "update_integrity", "安装包大小或 SHA-256 校验失败，请重新下载。")
+        return pending.replace(directory / name)
+    except aiohttp.ServerFingerprintMismatch as exc:
+        raise ApiError(502, "update_certificate_mismatch", "转发服务器证书指纹与保存的指纹不一致。") from exc
+    except (aiohttp.ClientError, OSError) as exc:
+        raise ApiError(502, "update_download_failed", "下载失败，请检查网络连接和保存目录。") from exc
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)

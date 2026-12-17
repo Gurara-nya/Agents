@@ -11,7 +11,7 @@
   }
   const key = sessionStorage.getItem(STORE) || '';
   const $ = (id) => document.getElementById(id);
-  const FIELDS = ['server', 'port', 'key', 'name'];
+  const FIELDS = ['server', 'port', 'key', 'name', 'hostAlias'];
   const STATES = {
     off: '未开启',
     connecting: '正在连接',
@@ -32,7 +32,7 @@
     }
   }
 
-  async function api(method, path, body) {
+  async function api(method, path, body, binary = false) {
     let res;
     try {
       res = await fetch('/host-settings/api/' + path, {
@@ -44,6 +44,7 @@
     } catch (_) {
       throw new ApiFailure('连不上主机。请确认 AgentsHost 服务正在运行，再刷新本页。', 0);
     }
+    if (binary && res.ok) return res.blob();
     let data = null;
     try {
       data = await res.json();
@@ -113,7 +114,7 @@
     const link = $('hostUpdateLink');
     button.disabled = true;
     link.hidden = true;
-    link.removeAttribute('href');
+    link.onclick = null;
     status.hidden = false;
     status.className = 'status';
     status.textContent = '正在检查主机版本…';
@@ -128,8 +129,27 @@
         .filter(Boolean).join(' ');
       status.className = 'status ok';
       if (available) {
-        link.href = data.downloadUrl || data.releaseUrl;
-        link.textContent = data.downloadUrl ? '下载主机安装包' : '浏览 GitHub 官方发行列表';
+        link.textContent = data.packageName.endsWith('.deb') ? '下载更新（Ubuntu DEB）' : '下载更新（Windows MSI）';
+        link.onclick = async () => {
+          button.disabled = link.disabled = true;
+          status.textContent = '正在下载并核对 SHA-256…';
+          status.className = 'status';
+          try {
+            const blob = await api('POST', 'updates/download', { packageName: data.packageName }, true);
+            const file = document.createElement('a');
+            file.download = data.packageName;
+            file.href = URL.createObjectURL(blob);
+            file.click();
+            setTimeout(() => URL.revokeObjectURL(file.href), 60000);
+            status.textContent = data.packageName + ' 已校验，浏览器正在保存。';
+            status.className = 'status ok';
+          } catch (error) {
+            status.textContent = fail(error).message;
+            status.className = 'status bad';
+          } finally {
+            button.disabled = link.disabled = false;
+          }
+        };
         link.hidden = false;
       }
     } catch (e) {

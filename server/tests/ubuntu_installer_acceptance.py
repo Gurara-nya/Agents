@@ -73,6 +73,12 @@ def check_installed_update(version):
     class Feed(BaseHTTPRequestHandler):
         def do_GET(self):
             requests.append((self.path, self.headers.get("Authorization"), self.headers.get("X-Relay-Key")))
+            if self.path == "/updates/v1/files/" + name:
+                self.send_response(200)
+                self.send_header("Content-Length", "1")
+                self.end_headers()
+                self.wfile.write(b"x")
+                return
             if self.path != "/updates/v1/latest.json":
                 self.send_error(404)
                 return
@@ -102,6 +108,10 @@ def check_installed_update(version):
             assert version in output and name in output and "转发服务器" in output, output
             assert requests == [("/updates/v1/latest.json", None, None)], requests
             assert set(root.rglob("*")) == {relay, relay / "settings.json"}
+            subprocess.run(["agents-host", "check-update", "--data-dir", tmp, "--download"],
+                           cwd=tmp, check=True, capture_output=True)
+            assert (root / name).read_bytes() == b"x"
+            assert requests[-1] == ("/updates/v1/files/" + name, None, None)
         finally:
             feed.shutdown()
             thread.join()

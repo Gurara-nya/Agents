@@ -104,7 +104,6 @@ class RoomHttpServer(TableRoutes):
         self.streams = set()
         self.stream_signal = None
         self.maintenance = None
-        self.renew_pairing()
         self.git_lock = defaultdict(asyncio.Lock)
         self.files = FileApi(self, reveal_launcher=reveal_launcher)
         self.q.files = self.files
@@ -130,12 +129,15 @@ class RoomHttpServer(TableRoutes):
         # pass the host check but are never treated as local (settings page, /mcp, reveal stay local-only).
         self.allowed_hosts = self.trusted_hosts | {FORWARDED_HOST}
         self.relay = RelayLink(self.data_dir) if self.data_dir else None
+        self.renew_pairing()
         self.settings_page = SettingsPage(self)
 
     def renew_pairing(self):
         self.pair_code = f"{secrets.randbelow(1000000):06d}"
         self.expires = time.monotonic() + 300
         self.attempts = 0
+        if self.relay:
+            self.relay.set_pairing(self.pair_code, self.expires)
         return self.pair_code
 
     async def start(self):
@@ -328,6 +330,8 @@ class RoomHttpServer(TableRoutes):
                     raise web.HTTPUnauthorized(text="配对码已失效：请右键任务栏右下角的 AgentsHost 图标，选「获取配对码」，用新的 6 位码再试一次")
                 self.attempts += 1
                 if not hmac.compare_digest(str(body.get("code", "")).encode(), self.pair_code.encode()):
+                    if self.attempts >= 8 and self.relay:
+                        self.relay.set_pairing()
                     raise web.HTTPUnauthorized(text="配对码无效")
                 secret = secrets.token_urlsafe(36)
                 device = digest(secret)
@@ -337,6 +341,8 @@ class RoomHttpServer(TableRoutes):
                         (device, str(body.get("deviceName", "Windows")), utc_now_iso()),
                     )
                 self.pair_code = None
+                if self.relay:
+                    self.relay.set_pairing()
                 return web.json_response({"deviceId": device[:12], "deviceToken": secret})
             auth = req.headers.get("Authorization", "")
             device = digest(auth[7:]) if auth.startswith("Bearer ") else ""

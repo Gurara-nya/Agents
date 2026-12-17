@@ -97,6 +97,53 @@ void main() {
     expect(back.viaRelay, isTrue);
   });
 
+  testWidgets('同一个转发服务器：新连接只填配对码，按新主机的独立地址保存连接', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final previous = relayHostUrl(_server, 18900, 'aaaaaaaaaaaa');
+    DeviceTokens.debugMemory![relayKeyStorageKey(_server, 18900)] = _key;
+    final settings = AppSettings()
+      ..rememberConnection(url: previous, name: '电脑甲', relayFingerprint: _fp);
+    final app = AppController(settings)..trySavedDeviceAtStartup = false;
+    addTearDown(() async {
+      await app.disconnect();
+      app.dispose();
+    });
+    final targets = <ConnectTarget>[];
+    await tester.pumpWidget(AppScope(
+      controller: app,
+      child: MaterialApp(
+        theme: buildTheme(AppColors.dark),
+        home: Scaffold(
+          body: ConnectScreen(
+            resolveCode: ({required server, required port, required key, required fingerprint, required code}) async {
+              expect([server, port, key, fingerprint, code], [_server, 18900, _key, _fp, '012345']);
+              return const RelayHost(id: 'bbbbbbbbbbbb', name: '电脑乙', online: true);
+            },
+            createRemoteBackend: (target) {
+              targets.add(target);
+              return _Host();
+            },
+          ),
+        ),
+      ),
+    ));
+    await _pump(tester, 360);
+    await tester.tap(find.text('新连接'));
+    await _pump(tester, 500);
+    expect(find.byKey(const ValueKey('connect.relay.key')), findsNothing);
+    await tester.enterText(find.byKey(const ValueKey('connect.code')), '012345');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('connect.submit')));
+    await _pump(tester, 5000);
+    expect(targets.single.url, relayHostUrl(_server, 18900, 'bbbbbbbbbbbb'));
+    expect(targets.single.code, '012345');
+    expect(targets.single.relayPin, _fp);
+    expect(targets.single.relayKey, _key);
+    expect(settings.connectionFor(previous)?.name, '电脑甲');
+  });
+
   testWidgets('经转发服务器：查找主机、核对证书、选主机、填配对码连接', (tester) async {
     tester.view.physicalSize = const Size(1280, 1000);
     tester.view.devicePixelRatio = 1;

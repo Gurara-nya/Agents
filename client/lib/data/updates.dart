@@ -54,7 +54,10 @@ class UpdateFile {
   factory UpdateFile.fromJson(Map<String, Object?> j) => UpdateFile(
         name: j['name']! as String,
         platform: j['platform'] as String? ?? 'other',
-        kind: j['kind'] as String? ?? 'file',
+        // Older catalogs labelled both Linux packages as "deb".
+        kind: j['platform'] == 'linux' && (j['name'] as String).startsWith('agents-host_') &&
+                (j['name'] as String).endsWith('_amd64.deb')
+            ? 'host-deb' : j['kind'] as String? ?? 'file',
         size: (j['size'] as num?)?.toInt() ?? 0,
         sha256: (j['sha256'] as String? ?? '').toLowerCase(),
         url: j['url'] as String? ?? 'files/${j['name']}',

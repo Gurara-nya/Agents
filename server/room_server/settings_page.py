@@ -24,7 +24,7 @@ from aiohttp import web
 
 from .file_api import is_local_client
 from .file_store import ApiError
-from .host_updates import check_host_updates
+from .host_updates import check_host_updates, download_host_update
 from .version import HOST_VERSION
 
 PREFIX = "/host-settings"
@@ -75,6 +75,7 @@ class SettingsPage:
     def __init__(self, host):
         self.h = host
         self.key = secrets.token_urlsafe(24)
+        self._downloading = asyncio.Lock()
 
     # ---- discovery ------------------------------------------------------
     @property
@@ -150,6 +151,20 @@ class SettingsPage:
             if body:
                 raise ApiError(400, "invalid_update_request", "检查主机更新无需填写参数。")
             return await check_host_updates(self.h.relay.cfg if self.h.relay is not None else None)
+        if parts == ["updates", "download"] and method == "POST":
+            if set(body) != {"packageName"} or not isinstance(body["packageName"], str):
+                raise ApiError(400, "invalid_update_request", "请先检查主机更新。")
+            async with self._downloading:
+                cfg = dict(self.relay.cfg)
+                info = await check_host_updates(cfg)
+                if info["status"] != "available" or info["packageName"] != body["packageName"]:
+                    raise ApiError(409, "update_changed", "可用版本已变更，请重新检查更新。")
+                package = await download_host_update(info, cfg, self.h.data_dir / "updates")
+                return web.FileResponse(package, headers={
+                    **SECURITY,
+                    "Content-Type": "application/octet-stream",
+                    "Content-Disposition": f'attachment; filename="{package.name}"',
+                })
         if parts == ["relay"] and method == "PUT":
             await self.relay.update(body)
             return await self.state()

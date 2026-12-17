@@ -45,6 +45,14 @@ typedef RelayHostLister = Future<List<RelayHost>> Function({
   required String fingerprint,
 });
 
+typedef RelayCodeResolver = Future<RelayHost> Function({
+  required String server,
+  required int port,
+  required String key,
+  required String fingerprint,
+  required String code,
+});
+
 enum _Mode { direct, relay }
 
 /// 首次启动：连接主机并配对，从历史连接一键登录，或直接进入演示模式。
@@ -58,6 +66,7 @@ class ConnectScreen extends StatefulWidget {
     this.onDemoConnected,
     this.createRemoteBackend,
     this.listRelayHosts = fetchRelayHosts,
+    this.resolveCode = resolveRelayCode,
   });
   final RoomBackend Function() createDemoBackend;
   final Future<void> Function()? onDemoConnected;
@@ -67,6 +76,7 @@ class ConnectScreen extends StatefulWidget {
 
   /// 列出转发服务器上的主机（测试可替换）。
   final RelayHostLister listRelayHosts;
+  final RelayCodeResolver resolveCode;
 
   @override
   State<ConnectScreen> createState() => _ConnectScreenState();
@@ -110,6 +120,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
 
   // 经转发服务器：查到的主机、核对过的证书指纹、选中的主机。
   bool _keyVisible = false;
+  bool _savedRelay = false;
   bool _finding = false;
   List<RelayHost>? _relayHosts;
   String _relayPin = '';
@@ -332,7 +343,14 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
     _relayServer.text = parsed.server.contains(':') ? '[${parsed.server}]' : parsed.server;
     _relayPort.text = '${parsed.port}';
     final key = await _storedRelayKey(last);
-    if (key != null && mounted && _relayKey.text.isEmpty) setState(() => _relayKey.text = key);
+    if (!mounted || key == null || _relayKey.text.isNotEmpty || _editingUrl != null ||
+        _relayTarget() != (server: parsed.server, port: parsed.port)) {
+      return;
+    }
+    setState(() {
+      _relayKey.text = key;
+      _savedRelay = true;
+    });
   }
 
   void _openForm({String? edit, bool focusCode = false}) {
@@ -346,6 +364,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
       _code.clear();
       if (entry != null && relay != null) {
         _mode = _Mode.relay;
+        _savedRelay = false;
         _relayServer.text = relay.server.contains(':') ? '[${relay.server}]' : relay.server;
         _relayPort.text = '${relay.port}';
         _relayPin = entry.relayFingerprint;
@@ -358,6 +377,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
         _mode = _Mode.direct;
         _fill(edit!, name: entry.name);
       } else {
+        if (settings.connections.firstOrNull?.viaRelay == true) _mode = _Mode.relay;
         _name.clear();
         _address.clear();
         _port.clear();
@@ -377,7 +397,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
       if (focusCode) {
         _codeFocus.requestFocus();
       } else {
-        (_mode == _Mode.relay ? _relayFocus : _addressFocus).requestFocus();
+        (_mode == _Mode.relay ? (_savedRelay ? _codeFocus : _relayFocus) : _addressFocus).requestFocus();
       }
     });
   }
@@ -403,7 +423,12 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
     if (_busy) return;
     if (_mode == _Mode.relay) {
       if (_pickedHost == null) {
-        await _findHosts();
+        final code = _code.text.trim();
+        if (code.isNotEmpty && code.length != 6) {
+          _fail('请输入 6 位数字配对码');
+          return;
+        }
+        await _findHosts(code: code);
       } else {
         await _connectPicked();
       }
@@ -431,7 +456,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
     }
   }
 
-  Future<void> _findHosts() async {
+  Future<void> _findHosts({String code = ''}) async {
     if (_finding || _busy) return;
     _tidyRelayAddress();
     final target = _relayTarget();
@@ -450,16 +475,25 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
       _finding = true;
       _error = null;
     });
+    Future<List<RelayHost>> query() async {
+      if (code.isEmpty) {
+        return widget.listRelayHosts(server: target.server, port: target.port, key: key, fingerprint: pin);
+      }
+      final match = await widget.resolveCode(
+        server: target.server, port: target.port, key: key, fingerprint: pin, code: code,
+      );
+      return [match];
+    }
     try {
       List<RelayHost> hosts;
       try {
-        hosts = await widget.listRelayHosts(server: target.server, port: target.port, key: key, fingerprint: pin);
+        hosts = await query();
       } on UntrustedRelayCertificate catch (e) {
         if (!mounted) return;
         final trusted = await _confirmFingerprint(e, origin);
         if (!trusted) return;
         pin = e.fingerprint;
-        hosts = await widget.listRelayHosts(server: target.server, port: target.port, key: key, fingerprint: pin);
+        hosts = await query();
       }
       final paired = <String>{};
       for (final h in hosts) {
@@ -470,7 +504,17 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
       } on Object catch (e) {
         DiagLog.record('relay.key.save', e);
       }
-      if (!mounted) return;
+      if (!mounted || !_formOpen || _mode != _Mode.relay) return;
+      if (code.isNotEmpty) {
+        final match = hosts.single;
+        _relayPin = pin;
+        _relayOrigin = origin;
+        await _connectUrl(
+          relayHostUrl(target.server, target.port, match.id),
+          code: code, label: match.name, relayKey: key, relayPin: pin,
+        );
+        return;
+      }
       setState(() {
         _relayHosts = hosts;
         _relayPin = pin;
@@ -484,6 +528,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
     } on UntrustedRelayCertificate catch (e) {
       _fail('转发服务器的证书和刚才核对的不一致（${e.fingerprint.substring(0, 23)}…）');
     } on BackendException catch (e) {
+      if (mounted && e.code == 'relay_key') setState(() => _savedRelay = false);
       _fail(e.message);
     } finally {
       if (mounted) setState(() => _finding = false);
@@ -915,7 +960,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
                         '请在电脑上的 AgentsHost 托盘菜单或「主机设置」获取配对码。'
                     : isPhone
                     ? '主机运行在电脑上。用数据线时在电脑上运行 adb reverse tcp:18820 tcp:18820，地址填 127.0.0.1；'
-                        '在外面时选「经转发服务器」，填服务器地址、端口和转发密钥，再从列表里选那台电脑。'
+                        '在外面时选「经转发服务器」，首次验证转发密钥后，输入电脑上的配对码即可连接。'
                         '配对码在电脑上 AgentsHost 的托盘菜单或「主机设置」里获取。'
                     : '第一次连接：右键主机电脑任务栏右下角的 AgentsHost 图标，选「获取配对码」，把 6 位数字填在下面。'
                         '主机在别的电脑上时选「经转发服务器」。连过的主机都记在「历史连接」里，以后点一下直接登录。',
@@ -1017,7 +1062,7 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
                       : _finding
                           ? '正在查找主机…'
                           : relayStep
-                              ? (_relayHosts == null ? '查找主机' : '刷新主机列表')
+                              ? (_code.text.isNotEmpty ? '按配对码连接' : _relayHosts == null ? '查找主机' : '刷新主机列表')
                               : '连接',
                   busy: (_busy && !_demo) || _finding,
                   onTap: _busy || _finding ? null : _connectForm,
@@ -1132,9 +1177,10 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
         label: '配对码',
         hint: pairedHint ?? '第一次连接时填写，5 分钟内有效',
         icon: Icons.pin_outlined,
-        enabled: !_busy,
+        enabled: !_busy && !_finding,
         mono: true,
         keyboardType: TextInputType.number,
+        onChanged: _mode == _Mode.relay && _pickedHost == null ? (_) => setState(() {}) : null,
         inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
         onSubmitted: (_) => _connectForm(),
       );
@@ -1215,58 +1261,74 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: _Field(
-                fieldKey: const ValueKey('connect.relay.server'),
-                controller: _relayServer,
-                focusNode: _relayFocus,
-                label: '转发服务器地址',
-                hint: '服务器公网 IP',
-                icon: Icons.hub_outlined,
-                enabled: !_busy && !_finding && !editing,
-                mono: true,
-                keyboardType: TextInputType.url,
-                onChanged: (_) => _relayChanged(),
-              ),
+        if (_savedRelay && !editing)
+          Row(children: [
+            Icon(Icons.verified_user_outlined, size: 16, color: c.success),
+            const SizedBox(width: 8),
+            Expanded(child: FitText('${_relayServer.text}:${_relayPort.text}', style: monoStyle(context, size: 13))),
+            TextButton(
+              onPressed: _busy || _finding ? null : () => setState(() => _savedRelay = false),
+              child: const Text('修改服务器'),
             ),
-            const SizedBox(width: 10),
-            SizedBox(
-              width: 104,
-              child: _Field(
-                fieldKey: const ValueKey('connect.relay.port'),
-                controller: _relayPort,
-                label: '端口',
-                hint: '18900',
-                enabled: !_busy && !_finding && !editing,
-                mono: true,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(5)],
-                onChanged: (_) => _relayChanged(),
+          ])
+        else ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _Field(
+                  fieldKey: const ValueKey('connect.relay.server'),
+                  controller: _relayServer,
+                  focusNode: _relayFocus,
+                  label: '转发服务器地址',
+                  hint: '服务器公网 IP',
+                  icon: Icons.hub_outlined,
+                  enabled: !_busy && !_finding && !editing,
+                  mono: true,
+                  keyboardType: TextInputType.url,
+                  onChanged: (_) => _relayChanged(),
+                ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        _Field(
-          fieldKey: const ValueKey('connect.relay.key'),
-          controller: _relayKey,
-          label: '转发密钥',
-          hint: '服务器上 agents_relay.py info 显示的密钥',
-          icon: Icons.key_rounded,
-          enabled: !_busy && !_finding,
-          mono: true,
-          obscure: !_keyVisible,
-          onChanged: (_) => _relayChanged(),
-          onSubmitted: (_) => _connectForm(),
-          suffix: IconButton(
-            tooltip: _keyVisible ? '隐藏密钥' : '显示密钥',
-            icon: Icon(_keyVisible ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
-            onPressed: () => setState(() => _keyVisible = !_keyVisible),
+              const SizedBox(width: 10),
+              SizedBox(
+                width: 104,
+                child: _Field(
+                  fieldKey: const ValueKey('connect.relay.port'),
+                  controller: _relayPort,
+                  label: '端口',
+                  hint: '18900',
+                  enabled: !_busy && !_finding && !editing,
+                  mono: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(5)],
+                  onChanged: (_) => _relayChanged(),
+                ),
+              ),
+            ],
           ),
-        ),
+          const SizedBox(height: 12),
+          _Field(
+            fieldKey: const ValueKey('connect.relay.key'),
+            controller: _relayKey,
+            label: '转发密钥',
+            hint: '服务器上 agents_relay.py info 显示的密钥',
+            icon: Icons.key_rounded,
+            enabled: !_busy && !_finding,
+            mono: true,
+            obscure: !_keyVisible,
+            onChanged: (_) => _relayChanged(),
+            onSubmitted: (_) => _connectForm(),
+            suffix: IconButton(
+              tooltip: _keyVisible ? '隐藏密钥' : '显示密钥',
+              icon: Icon(_keyVisible ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+              onPressed: () => setState(() => _keyVisible = !_keyVisible),
+            ),
+          ),
+        ],
+        if (picked == null && hosts == null) ...[
+          const SizedBox(height: 12),
+          _codeField(pairedHint: '填 6 位码自动连接，留空查找主机'),
+        ],
         if (_relayPin.isNotEmpty && hosts != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
@@ -1291,11 +1353,21 @@ class _ConnectScreenState extends State<ConnectScreen> with TickerProviderStateM
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.textSecondary),
                 ),
               ),
-              if (!editing)
+              if (!editing) ...[
+                TextButton(
+                  onPressed: _busy || _finding ? null : () => setState(() {
+                    _pickedHost = null;
+                    _relayHosts = null;
+                    _code.clear();
+                    _error = null;
+                  }),
+                  child: const Text('按码连接'),
+                ),
                 TextButton(
                   onPressed: _busy || _finding ? null : _findHosts,
                   child: const Text('刷新'),
                 ),
+              ],
             ],
           ),
           const SizedBox(height: 4),
@@ -1568,7 +1640,7 @@ class _RelayHostTile extends StatelessWidget {
                   children: [
                     FitText(host.name, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text)),
                     FitText(
-                      status,
+                      '${host.displayId} · $status',
                       style: TextStyle(fontSize: 11.5, color: host.online ? c.success : c.textTertiary),
                     ),
                   ],

@@ -12,7 +12,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aiohttp import ClientSession, TCPConnector
+from aiohttp import ClientSession, CookieJar, TCPConnector
+from aiohttp.test_utils import TestClient, TestServer
 from dulwich.repo import Repo
 
 from room_server import relay_link as rl
@@ -173,6 +174,33 @@ class RelayCase(unittest.IsolatedAsyncioTestCase):
 
 
 class Updates(RelayCase):
+    async def test_settings_download_is_authenticated_and_verified_for_both_platforms(self):
+        host = await self.add_host("Updates")
+        endpoint = f"http://127.0.0.1:{host.port}/host-settings/api/updates/download"
+        headers = {KEY_HEADER: read_page_file(host.data_dir)[1]}
+        for system, name in [("Windows", "agents-host-99.0.0-windows-x64.msi"),
+                             ("Linux", "agents-host_99.0.0_amd64.deb")]:
+            with self.subTest(system=system), patch.object(host_updates.platform, "system", return_value=system), \
+                    patch.object(host_updates.platform, "machine", return_value="x86_64"):
+                pkg = Path(self.tmp.name) / name
+                pkg.write_bytes(b"published package")
+                relay_mod.main(["publish", "--data", str(self.data), "--version", "99.0.0", str(pkg)])
+                body = {"packageName": name}
+                async with self.client.post(endpoint, json=body) as r:
+                    self.assertEqual(r.status, 401)
+                async with self.client.post(endpoint, json={"packageName": "../bad"}, headers=headers) as r:
+                    self.assertEqual(r.status, 409)
+                async with self.client.post(endpoint, json=body, headers=headers) as r:
+                    self.assertEqual(r.status, 200, await r.read())
+                    self.assertEqual(await r.read(), pkg.read_bytes())
+                    self.assertIn(name, r.headers["Content-Disposition"])
+                (self.data / "updates" / name).write_bytes(b"x" * pkg.stat().st_size)
+                async with self.client.post(endpoint, json=body, headers=headers) as r:
+                    self.assertEqual(r.status, 502)
+                    self.assertEqual((await r.json())["code"], "update_integrity")
+                self.assertEqual((host.data_dir / "updates" / name).read_bytes(), pkg.read_bytes())
+                self.assertFalse(list((host.data_dir / "updates").glob("*.part")))
+
     async def test_host_check_queries_public_catalog_with_existing_certificate_pin(self):
         name = "agents-host_1.15.0_amd64.deb"
         pkg = Path(self.tmp.name) / name
@@ -237,6 +265,77 @@ class Updates(RelayCase):
 
 
 class Relay(RelayCase):
+    async def test_code_routes_only_to_the_right_online_host_and_expires(self):
+        a = await self.add_host("同名", hostAlias="Desk-A")
+        b = await self.add_host("同名", hostAlias="desk-b")
+        ida, idb = a.relay.identity["id"], b.relay.identity["id"]
+        await self.until(lambda: all(self.relay.hosts.get(i) and self.relay.hosts[i].pair_proof for i in (ida, idb)))
+        endpoint = "/relay/v1/resolve"
+        code = b.pair_code
+        headers = {"X-Relay-Pair-Code": code}
+        await self.call("POST", endpoint, key=None, headers=headers, code=401)
+        result = await self.call("POST", endpoint, headers=headers)
+        self.assertEqual((result["id"], result["hostAlias"]), (idb, "desk-b"))
+        self.assertNotIn("proof", json.dumps(self.relay.listing()))
+        a.relay.set_pairing(code, a.expires)
+        await self.until(lambda: self.relay.hosts[ida].pair_proof == self.relay.hosts[idb].pair_proof)
+        await self.call("POST", endpoint, headers=headers, code=409)
+        self.assertEqual((a.attempts, b.attempts), (0, 0))
+        self.relay.hosts[ida].pair_expires = time.monotonic() - 1
+        await self.call("POST", f"/h/{idb}/api/v1/pair", json={"code": code})
+        await self.until(lambda: not self.relay.hosts[idb].pair_proof)
+        await self.call("POST", endpoint, headers=headers, code=404)
+        self.assertEqual(a.attempts, 0)
+        b.renew_pairing()
+        await self.until(lambda: self.relay.hosts[idb].pair_proof)
+        await b.relay.update({"hostAlias": "work"})
+        await self.until(lambda: self.relay.registry[idb].get("hostAlias") == "work" and self.relay.hosts[idb].pair_proof)
+        result = await self.call("POST", endpoint, headers={"X-Relay-Pair-Code": b.pair_code})
+        self.assertEqual(result["id"], idb)
+        duplicate = await self.add_host("第三台", hostAlias="WORK")
+        await self.until(lambda: duplicate.relay.state == "failed")
+        self.assertNotIn(duplicate.relay.identity["id"], self.relay.registry)
+        await b.relay.close()
+        await self.until(lambda: idb not in self.relay.hosts)
+        await self.call("POST", endpoint, headers={"X-Relay-Pair-Code": b.pair_code}, code=404)
+
+    async def test_two_browser_hosts_keep_separate_http_and_websocket_sessions(self):
+        from agents_web import PREFIX, create_app
+
+        hosts = [await self.add_host("甲"), await self.add_host("乙")]
+        await self.until(lambda: len(self.relay.hosts) == 2 and all(link.pair_proof for link in self.relay.hosts.values()))
+        origin = "http://127.0.0.1:8769"
+        config = {"origin": origin, "upstream": self.url("/"), "relayKey": RELAY_KEY, "relayFingerprint": FINGERPRINT}
+        headers = {"Origin": origin}
+        async with TestClient(TestServer(create_app(config, None)), cookie_jar=CookieJar(unsafe=True)) as browser:
+            session = PREFIX + "/api/v1/web/session"
+            pair = PREFIX + "/api/v1/pair"
+            self.assertFalse((await (await browser.get(session)).json())["trusted"])
+            denied = await browser.post(pair, json={"code": hosts[0].pair_code}, headers=headers)
+            self.assertEqual(denied.status, 403)
+            routes = []
+            for i, host in enumerate(hosts):
+                body = {"code": host.pair_code, "deviceName": "browser", "platform": "web"}
+                if i == 0:
+                    body["relayKey"] = RELAY_KEY
+                r = await browser.post(pair, json=body, headers=headers)
+                self.assertEqual(r.status, 200, await r.text())
+                host_id = host.relay.identity["id"]
+                self.assertEqual(await r.json(), {"paired": True, "hostId": host_id})
+                routes.append(f"{PREFIX}/h/{host_id}/api/v1/")
+                state = await (await browser.get(session)).json()
+                self.assertTrue(state["trusted"])
+                self.assertEqual(state["lastHost"], host_id)
+            listing = await (await browser.post(session, json={}, headers=headers)).json()
+            self.assertTrue(all(h["paired"] for h in listing["hosts"]))
+            for route in routes:
+                self.assertEqual((await browser.get(route + "bootstrap")).status, 200)
+                async with browser.ws_connect(route + "stream?cursor=0", headers=headers):
+                    pass
+            self.assertEqual((await browser.delete(routes[0] + "device", headers=headers)).status, 204)
+            self.assertEqual((await browser.get(routes[0] + "bootstrap")).status, 401)
+            self.assertEqual((await browser.get(routes[1] + "bootstrap")).status, 200)
+
     async def test_two_hosts_share_one_relay(self):
         a = await self.add_host("台式机")
         b = await self.add_host("笔记本")

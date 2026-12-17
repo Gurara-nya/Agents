@@ -2,7 +2,9 @@
 
 把 Codex、Antigravity、DeepSeek Harness 和人工成员放在同一张项目圆桌上。你可以让一位成员提方案、另一位实现，再请第三位审阅代码。每位成员在自己的工作目录和权限内执行，需要批准的操作会交给你。
 
-**当前版本为 1.19.0。** 主机可在 Windows 或 Ubuntu Server x64 上长期运行，桌面和手机可以连接同一台主机。
+**当前版本为 1.20.0。** 主机可在 Windows 或 Ubuntu Server x64 上长期运行，桌面和手机可以连接同一台主机。
+
+**1.20 支持用配对码选择电脑。** 将转发服务和各台主机升级到 1.20。每台主机都可在主机设置中填写独立 ID。App 首次输入转发地址和密钥，核对证书指纹。网页首次验证同一转发密钥。此后输入电脑上的 6 位配对码即可连接。已配对设备还可以从列表切换主机。
 
 客户端会恢复上次打开的项目和圆桌。切换项目时，未发送的草稿和附件保留在本次连接中。协作面板「进度」和工作过程直接显示模型公开摘要、过程回复，长文单独滚动。往上翻可暂停，点「跟随最新」继续。手机浏览器也可连接主机，见 [网页端部署说明](server/WEB_ACCESS.md)。
 
@@ -12,7 +14,7 @@
 
 对话模式会恢复本桌上次选中的席位。关闭「允许成员交流」后，当次消息由所选席位独立处理。输入区显示本桌累计 Token 用量，Android 小窗和后台常驻通知同步显示。当前圆桌有正在运行或排队的任务时，输入区显示「全停」。
 
-[Windows 一体包](https://github.com/Gurara-nya/Agents/releases/download/client-v1.19.0/agents-1.19.0-windows-x64.zip) · [Ubuntu 客户端](https://github.com/Gurara-nya/Agents/releases/download/client-v1.19.0/agents-client_1.19.0_amd64.deb) · [Android APK](https://github.com/Gurara-nya/Agents/releases/download/client-v1.19.0/agents-1.19.0-android.apk) · [主机安装包](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.19.0) · [安装与配对](#安装)
+[Windows 一体包](https://github.com/Gurara-nya/Agents/releases/download/client-v1.20.0/agents-1.20.0-windows-x64.zip) · [Ubuntu 客户端](https://github.com/Gurara-nya/Agents/releases/download/client-v1.20.0/agents-client_1.20.0_amd64.deb) · [Android APK](https://github.com/Gurara-nya/Agents/releases/download/client-v1.20.0/agents-1.20.0-android.apk) · [主机安装包](https://github.com/Gurara-nya/Agents/releases/tag/host-v1.20.0) · [安装与配对](#安装)
 
 ## 界面展示
 
@@ -54,12 +56,12 @@
 
 Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/releases)，有两种装法：
 
-- **一体包（最省事）**：下载客户端发行版 `client-v1.19.0` 中的 `agents-1.19.0-windows-x64.zip`。它包含客户端 1.19.0 和主机 1.19.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
-- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.19.0` 中的 `agents-host-1.19.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
+- **一体包（最省事）**：下载客户端发行版 `client-v1.20.0` 中的 `agents-1.20.0-windows-x64.zip`。它包含客户端 1.20.0 和主机 1.20.0，文件名沿用主机版本号。完整解压到一个固定目录，双击 `Start Agents.cmd`，它会先启动主机再打开客户端。第一次运行时会询问要不要在登录 Windows 时自动启动主机。
+- **长期使用（主机装成程序）**：下载主机发行版 `host-v1.20.0` 中的 `agents-host-1.20.0-windows-x64.msi`，双击后按当前用户安装，包内自带运行环境。端口一般保持默认 **18820**，建议勾选「每次登录 Windows 时自动启动主机」。客户端直接运行一体包里的 `agents_client.exe` 即可，主机装好后不必再用 `Start Agents.cmd`。
 
 **配对**：右键任务栏右下角的 AgentsHost 图标，选「获取配对码」（或在「主机设置」页里获取），然后把主机地址（默认 `127.0.0.1`、端口 `18820`）和 6 位配对码填进客户端。连过的主机记在连接页的「历史连接」里，已配对的点一下直接登录，可以起名字、改地址或删除；客户端再次打开时自动连接上次用的那台。
 
-从 Windows 托盘或开始菜单打开**主机设置**，可以在本机浏览器获取配对码、管理设备和配置远程访问。点击「检查主机更新」可对照本机与发布源的版本。Ubuntu 也可以在终端运行 `agents-host check-update`。
+从 Windows 托盘或开始菜单打开**主机设置**，可以在本机浏览器获取配对码、管理设备和配置远程访问。有新版本时，在「检查主机更新」中点「下载更新」即可保存经过 SHA-256 校验的本机安装包。Ubuntu 也可以在终端运行 `agents-host check-update --download`。
 
 <details>
 <summary>查看主机更新界面</summary>
@@ -70,14 +72,14 @@ Windows x64 的安装包都在 [Releases](https://github.com/Gurara-nya/Agents/r
 
 </details>
 
-**Ubuntu x64**：在 Ubuntu Server 24.04 或 26.04 上安装主机发行版的 `agents-host_1.19.0_amd64.deb`，运行 `systemctl --user enable --now agents-host` 后用 `agents-host pair` 获取配对码。桌面客户端可从客户端发行版单独下载。[Ubuntu 安装、配对与远程访问](server/README.md#ubuntu-server)
+**Ubuntu x64**：在 Ubuntu Server 24.04 或 26.04 上安装主机发行版的 `agents-host_1.20.0_amd64.deb`，运行 `systemctl --user enable --now agents-host` 后用 `agents-host pair` 获取配对码。桌面客户端可从客户端发行版单独下载。[Ubuntu 安装、配对与远程访问](server/README.md#ubuntu-server)
 
-**Android 手机**：下载客户端发行版里的 `agents-1.19.0-android.apk` 安装（Android 7.0 及以上），也可以自己构建（见下方「客户端」一节）。主机只监听电脑的本机地址，手机有两种连法：
+**Android 手机**：下载客户端发行版里的 `agents-1.20.0-android.apk` 安装（Android 7.0 及以上），也可以自己构建（见下方「客户端」一节）。主机只监听电脑的本机地址，手机有两种连法：
 - **数据线**：手机打开 USB 调试并连上电脑，在电脑上运行 `adb reverse tcp:18820 tcp:18820`，手机里的主机地址保持默认 `http://127.0.0.1:18820`。
-- **远程（经你自己的转发服务器）**：几台电脑可以共用一台有公网 IP 的 Linux 服务器。服务器上运行一个单文件转发程序（`sudo python3 agents_relay.py install --port 18900`，只依赖 Python 标准库，自签证书），每台电脑装主机时在安装向导第二页填服务器地址、端口和转发密钥，装完自动连上、断线自动重连。手机和其他电脑在连接页选「经转发服务器」，核对一次证书指纹，就能从在线主机列表里选要连的那台。详见[远程访问](server/REMOTE_ACCESS.md)。
+- **远程（经你自己的转发服务器）**：几台电脑可以共用一台有公网 IP 的 Linux 服务器。服务器上运行一个单文件转发程序（`sudo python3 agents_relay.py install --port 18900`，只依赖 Python 标准库，自签证书），每台电脑装主机时在安装向导第二页填服务器地址、端口和转发密钥，装完自动连上、断线自动重连。手机和其他电脑在连接页选「经转发服务器」，核对一次证书指纹，输入配对码即可连接对应电脑。留空配对码可查看主机列表。详见[远程访问](server/REMOTE_ACCESS.md)。
 - **其他隧道**：也可以用 Tailscale、Cloudflare Tunnel 等把电脑上的 `127.0.0.1:18820` 发布成 HTTPS 地址；如果代理转发时保留了原来的域名，主机需要设置环境变量 `AGENTS_HOST_NAMES=你的域名`。手机只接受 HTTPS，配对码和圆桌内容不会以明文经过网络。
 
-若旧版手机已经下载完成却提示「无法打开安装程序」，请在手机浏览器中重新下载[1.19.0 正式 APK](https://github.com/Gurara-nya/Agents/releases/download/client-v1.19.0/agents-1.19.0-android.apk)，从下载完成通知或系统「下载」打开并选择覆盖安装，已有配对可继续使用。后续版本可从应用内更新。
+若旧版手机已经下载完成却提示「无法打开安装程序」，请在手机浏览器中重新下载[1.20.0 正式 APK](https://github.com/Gurara-nya/Agents/releases/download/client-v1.20.0/agents-1.20.0-android.apk)，从下载完成通知或系统「下载」打开并选择覆盖安装，已有配对可继续使用。后续版本可从应用内更新。
 
 **iPhone / iPad** 可以用 Mac 上的 Xcode 签名安装到自己的设备。连接主机的网络与配对方式见[个人安装说明](client/ios/README.md)。
 
@@ -221,23 +223,23 @@ agents --demo
 ## 发布
 
 1. 改版本号：主机改 `server/pyproject.toml` 和 `server/room_server/version.py`，再运行 `python server/export_api.py`（`openapi.json` 里也写着主机版本）；客户端改 `client/pubspec.yaml` 和 `client/lib/core/version.dart`。
-2. 提交并推送后，按要发布的组件打标签。1.19.0 同时发布主机和客户端：
+2. 提交并推送后，按要发布的组件打标签。1.20.0 同时发布主机和客户端：
 
    ```bash
-   git tag host-v1.19.0
-   git tag client-v1.19.0
-   git push origin host-v1.19.0 client-v1.19.0
+   git tag host-v1.20.0
+   git tag client-v1.20.0
+   git push origin host-v1.20.0 client-v1.20.0
    ```
 
 3. 工作流先跑完测试再发布。主机标签必须和 `server/pyproject.toml` 里的版本一致。
    - 主机发行版包含 Windows MSI、Ubuntu AMD64 DEB、两份 SHA-256 及 `Install-AgentsHost.ps1`。
    - 客户端发行版包含 Windows 一体包和 Ubuntu 的 `.deb`、`.tar.gz`。
-   - Android APK 用发布签名在本地构建（签名文件不进仓库），再上传到客户端发行版：`gh release upload client-v1.19.0 agents-1.19.0-android.apk`。
+   - Android APK 用发布签名在本地构建（签名文件不进仓库），再上传到客户端发行版：`gh release upload client-v1.20.0 agents-1.20.0-android.apk`。
 4. 把安装包发布到转发服务器，客户端「检查更新」从那里下载（见 [REMOTE_ACCESS.md](server/REMOTE_ACCESS.md#发布新版本检查更新)）：
 
    ```bash
-   scp dist/agents-1.19.0-android.apk dist/agents-1.19.0-windows-x64.zip dist/agents-host-1.19.0-windows-x64.msi 服务器:/tmp/
-   sudo python3 /opt/agents-relay/agents_relay.py publish --version 1.19.0 --notes "这一版的改动" /tmp/agents-*1.19.0*
+   scp dist/agents-1.20.0-android.apk dist/agents-1.20.0-windows-x64.zip dist/agents-host-1.20.0-windows-x64.msi 服务器:/tmp/
+   sudo python3 /opt/agents-relay/agents_relay.py publish --version 1.20.0 --notes "这一版的改动" /tmp/agents-*1.20.0*
    ```
 
    发布完成后，可以在 GitHub 上补充发行说明。

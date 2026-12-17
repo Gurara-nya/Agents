@@ -31,14 +31,14 @@
     </dl>
     <div class="actions">
       <button type="button" id="hostUpdateBtn">检查主机更新</button>
-      <a id="hostUpdateLink" target="_blank" rel="noopener noreferrer" hidden></a>
+      <button type="button" id="hostUpdateLink" class="primary" hidden>下载更新</button>
     </div>
     <p id="hostUpdateResult" class="status" role="status" aria-live="polite" hidden></p>
   </section>
 
   <section class="card">
     <h2>配对新设备</h2>
-    <p class="hint">在客户端里填写下面的地址，再填 6 位配对码。配对码 5 分钟内有效，只能用一次；配对过的设备以后直接连接。</p>
+    <p class="hint">在 App 或网页输入这台电脑的 6 位配对码。首次经转发连接时还需验证转发密钥。配对码 5 分钟内有效，只能用一次。</p>
     <ul class="addresses" id="addresses"></ul>
     <div class="pair">
       <button type="button" id="pairBtn" class="primary">获取配对码</button>
@@ -69,8 +69,10 @@
         <label class="wide">转发密钥
           <span class="with-button"><input id="key" type="password" placeholder="服务器上 agents_relay.py info 显示的转发密钥" spellcheck="false"><button type="button" class="link" id="toggleKey">显示</button></span>
         </label>
-        <label class="wide">本机名称（客户端的主机列表里显示）<input id="name" maxlength="60" placeholder=""></label>
+        <label>本机名称<input id="name" maxlength="60"></label>
+        <label>主机 ID（可选）<input id="hostAlias" maxlength="32" placeholder="留空使用自动编号" spellcheck="false"></label>
       </div>
+      <p class="hint">每台电脑可以设置不同的 ID，用英文字母、数字、下划线或连字符。修改 ID 后已有设备可继续连接。</p>
       <div class="actions">
         <button type="submit" class="primary" id="saveBtn">保存</button>
         <button type="button" id="checkBtn">测试</button>
@@ -81,7 +83,7 @@
     <dl class="rows relay-facts">
       <dt>证书指纹</dt>
       <dd><code id="fingerprint">-</code><button type="button" class="link" id="forgetFp">重新核对证书</button></dd>
-      <dt>主机编号</dt>
+      <dt>自动编号</dt>
       <dd><code id="hostId">-</code></dd>
     </dl>
     <p class="hint" id="fpHint">第一次连上时会记住服务器的证书指纹，以后只认这一个。请和服务器上 <code>agents_relay.py info</code> 显示的「证书指纹」核对。</p>

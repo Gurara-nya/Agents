@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -33,7 +34,7 @@ from .version import HOST_VERSION
 
 log = logging.getLogger(__name__)
 
-DEFAULTS = {"enabled": False, "server": "", "port": 18900, "key": "", "name": "", "fingerprint": ""}
+DEFAULTS = {"enabled": False, "server": "", "port": 18900, "key": "", "name": "", "fingerprint": "", "hostAlias": ""}
 FORWARDED_HOST = "relay.invalid"
 POOL = 6
 BACKOFF = (2, 4, 8, 15, 30, 60)
@@ -115,6 +116,10 @@ def checked(body, prior=None):
     if len(name) > 60:
         raise ApiError(400, "invalid_relay_settings", "本机名称最多 60 个字", field="name")
     out["name"] = name
+    alias = str(out["hostAlias"] or "").strip().lower()
+    if alias and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", alias):
+        raise ApiError(400, "invalid_relay_settings", "主机 ID 以字母或数字开头，可用英文字母、数字、下划线和连字符，最多 32 位", field="hostAlias")
+    out["hostAlias"] = alias
     out["fingerprint"] = normalize_fingerprint(out["fingerprint"])
     if out["enabled"] and not out["server"]:
         raise ApiError(400, "invalid_relay_settings", "开启前先填写转发服务器地址", field="server")
@@ -179,6 +184,9 @@ class RelayLink:
         self.active = 0
         self.opening = 0
         self.online = False
+        self._control = None
+        self._pair_code = None
+        self._pair_expires = 0
         self._pool = set()
         self._busy = set()
         self._lock = asyncio.Lock()
@@ -377,6 +385,7 @@ class RelayLink:
                 f"X-Relay-Host-Id: {self.identity['id']}\r\n"
                 f"X-Relay-Host-Secret: {self.identity['secret']}\r\n"
                 f"X-Relay-Host-Name: {quote(self.display_name)}\r\n"
+                f"X-Relay-Host-Alias: {self.cfg['hostAlias']}\r\n"
                 f"X-Relay-Host-Version: {HOST_VERSION}\r\n"
                 f"Upgrade: {upgrade}\r\n"
                 "Connection: Upgrade\r\n\r\n"
@@ -398,6 +407,8 @@ class RelayLink:
                 if status == 401:
                     raise RelayRefused(status, f"转发密钥不对：和服务器上 agents_relay.py info 显示的密钥核对。（{message}）", False)
                 if status == 409:
+                    if "主机 ID" in message:
+                        raise RelayRefused(status, message, False)
                     raise RelayRefused(
                         status,
                         f"{message}。这台电脑的主机编号是 {self.identity['id']}；如果是重装后换了身份，"
@@ -416,10 +427,30 @@ class RelayLink:
             writer.close()
             raise
 
+    def set_pairing(self, code=None, expires=0):
+        self._pair_code = code
+        self._pair_expires = expires
+        self._announce_pairing()
+
+    def _announce_pairing(self):
+        # Only the live control connection carries the short-lived routing hint.
+        if not self._control or self._control.is_closing():
+            return
+        remaining = self._pair_expires - time.monotonic()
+        message = {"t": "pair"}
+        if self._pair_code and remaining > 0:
+            payload = ("agents-pair-v1:" + self._pair_code).encode("ascii")
+            message["proof"] = hmac.new(self.cfg["key"].encode(), payload, "sha256").hexdigest()
+            message["ttl"] = remaining
+        self._control.write((json.dumps(message) + "\n").encode())
+
     async def _session(self):
         reader, writer = await self._open("/relay/v1/agent", "agents-relay")
         pinger = None
         try:
+            self._control = writer
+            self._announce_pairing()
+            await writer.drain()
             self.online = True
             self._set(
                 "online",
@@ -446,6 +477,7 @@ class RelayLink:
                 if isinstance(message, dict) and message.get("t") == "need":
                     self._fill(extra=min(int(message.get("n") or 1), 8))
         finally:
+            self._control = None
             self.online = False
             if pinger:
                 pinger.cancel()

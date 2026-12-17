@@ -11,9 +11,11 @@ const relayKeyHeader = 'X-Relay-Key';
 
 /// 转发服务器上登记过的一台主机。
 class RelayHost {
-  const RelayHost({required this.id, required this.name, this.version = '', this.online = false, this.lastSeen});
+  const RelayHost({required this.id, required this.name, this.alias = '', this.version = '', this.online = false, this.lastSeen});
 
   final String id;
+  final String alias;
+  String get displayId => alias.isEmpty ? id : alias;
   final String name;
   final String version;
   final bool online;
@@ -21,6 +23,7 @@ class RelayHost {
 
   factory RelayHost.fromJson(Map<String, Object?> j) => RelayHost(
         id: j['id'] as String? ?? '',
+        alias: j['hostAlias'] as String? ?? '',
         name: (j['name'] as String?)?.trim().isNotEmpty == true ? j['name'] as String : (j['id'] as String? ?? ''),
         version: j['version'] as String? ?? '',
         online: j['online'] == true,
@@ -83,12 +86,30 @@ Future<List<RelayHost>> fetchRelayHosts({
   required int port,
   required String key,
   required String fingerprint,
+}) => _queryRelay(server, port, key, fingerprint);
+
+Future<RelayHost> resolveRelayCode({
+  required String server,
+  required int port,
+  required String key,
+  required String fingerprint,
+  required String code,
 }) async {
+  final matches = await _queryRelay(server, port, key, fingerprint, code: code);
+  return matches.single;
+}
+
+Future<List<RelayHost>> _queryRelay(String server, int port, String key, String fingerprint, {String? code}) async {
   String? seen;
   final client = pinnedHttpClient(fingerprint, seen: (f) => seen = f);
-  final uri = relayOrigin(server, port).resolve('relay/v1/hosts');
+  final uri = relayOrigin(server, port).resolve(code == null ? 'relay/v1/hosts' : 'relay/v1/resolve');
   try {
-    final req = await client.getUrl(uri).timeout(const Duration(seconds: 10));
+    final req = await client.openUrl(code == null ? 'GET' : 'POST', uri).timeout(const Duration(seconds: 10));
+    req.followRedirects = false;
+    if (code != null) {
+      req.contentLength = 0;
+      req.headers.set('X-Relay-Pair-Code', code);
+    }
     req.headers.set(relayKeyHeader, key);
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
     final res = await req.close().timeout(const Duration(seconds: 10));
@@ -101,6 +122,16 @@ Future<List<RelayHost>> fetchRelayHosts({
     }
     if (res.statusCode == HttpStatus.unauthorized) {
       throw const BackendException('转发密钥不对：和服务器上 agents_relay.py info 显示的密钥核对', status: 401, code: 'relay_key');
+    }
+    if (code != null) {
+      if (body is Map && res.statusCode == HttpStatus.ok && body['id'] is String &&
+          RegExp(r'^[a-z0-9]{6,32}$').hasMatch(body['id'] as String)) {
+        return [RelayHost.fromJson(body.cast<String, Object?>())];
+      }
+      if (body is Map && body['error'] is String && body['code'] != 'route_not_found') {
+        throw BackendException(body['error'] as String, status: res.statusCode, code: body['code'] as String?);
+      }
+      throw const BackendException('此转发服务器暂不支持按配对码连接，请清空配对码后查找主机');
     }
     if (res.statusCode != HttpStatus.ok || body is! Map || body['hosts'] is! List) {
       throw BackendException('这个地址不像 Agents 转发服务器（HTTP ${res.statusCode}）');

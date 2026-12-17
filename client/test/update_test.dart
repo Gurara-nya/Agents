@@ -14,6 +14,19 @@ const _pin = 'FF:06:7D:C5:20:E0:60:0A:F9:A2:E8:17:F2:32:A6:7E:81:DA:DE:AF:EE:9B:
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Ubuntu 将旧清单中同为 deb 的主机包和客户端分开', () {
+    final controller = UpdateController(settings: AppSettings(), backend: () => null, platform: 'linux');
+    addTearDown(controller.dispose);
+    controller.latest = UpdateInfo.fromJson({
+      'version': '1.99.0',
+      'files': [
+        {'platform': 'linux', 'name': 'agents-host_1.99.0_amd64.deb', 'kind': 'deb'},
+        {'platform': 'linux', 'name': 'agents-client_1.99.0_amd64.deb', 'kind': 'deb'},
+      ],
+    });
+    expect(controller.package?.name, 'agents-client_1.99.0_amd64.deb');
+    expect(controller.hostPackage?.name, 'agents-host_1.99.0_amd64.deb');
+  });
   // These tests use a real loopback TLS fixture.
   HttpOverrides.global = null;
   test('版本号比较', () {

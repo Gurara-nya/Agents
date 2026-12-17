@@ -61,8 +61,11 @@ class UpdateController extends ChangeNotifier {
         _ => latest?.file('linux', 'deb') ?? latest?.file('linux', 'tar'),
       };
 
-  /// Windows 上另外提供的主机安装包。
-  UpdateFile? get hostPackage => _platform == 'windows' ? latest?.file('windows', 'host-msi') : null;
+  UpdateFile? get hostPackage => switch (_platform) {
+        'windows' => latest?.file('windows', 'host-msi'),
+        'linux' => latest?.file('linux', 'host-deb'),
+        _ => null,
+      };
 
   bool get hasNewer => latest != null && compareVersions(latest!.version, kClientVersion) > 0;
   double get progress => total <= 0 ? 0 : (received / total).clamp(0.0, 1.0);
@@ -160,7 +163,7 @@ class UpdateController extends ChangeNotifier {
     return downloads != null && downloads.existsSync() ? downloads : Directory('${Directory.systemTemp.path}/agents-updates');
   }
 
-  /// 下载安装包（[host] 为 true 时下载 Windows 主机安装包）。
+  /// [host] 为 true 时下载本平台的主机安装包。
   Future<void> download({bool host = false}) async {
     final src = checkedFrom ?? source;
     final file = host ? hostPackage : package;
@@ -244,6 +247,10 @@ class UpdateController extends ChangeNotifier {
         case 'host-msi':
           await Process.start('msiexec', ['/i', file.path], mode: ProcessStartMode.detached);
           return '已打开主机安装向导：先在任务栏右下角的 AgentsHost 图标上选「停止主机」再安装';
+        case 'deb':
+        case 'host-deb':
+          await Process.start('xdg-open', [file.path], mode: ProcessStartMode.detached);
+          return '已请求系统打开安装包 ${file.path}';
         case 'zip':
           return await _installWindowsZip(file, latest?.version ?? 'new');
         default:
