@@ -1,0 +1,25 @@
+name: Recheck the macOS Client on Intel
+
+on:
+  push:
+    branches: ['codex/macos-client-1.20.1']
+    paths: ['.github/workflows/verify-macos-intel.yml']
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify-intel:
+    runs-on: macos-26-intel
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: agents-macos-universal
+          path: dist
+          run-id: '50085011946'
+          github-token: ${{ github.token }}
+      - name: Mount and launch the same package
+        run: python3 -u client/scripts/smoke_macos_dmg.py dist/*-macos-universal.dmg
