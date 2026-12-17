@@ -699,7 +699,7 @@ class _ComposerState extends State<Composer> with TickerProviderStateMixin {
       return;
     }
     List<String> paths = const [];
-    if (hasNativeBridge) {
+    if (hasNativeBridge || NativePlatform.isMacOS) {
       try {
         final raw = await RemoteBackend.platform.invokeMethod<List<Object?>>('pickFiles');
         if (raw == null || raw.isEmpty) return;

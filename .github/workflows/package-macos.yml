@@ -1,0 +1,50 @@
+name: Package macOS Client
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/macos-client-1.20.1']
+    paths:
+      - 'client/macos/**'
+      - 'client/scripts/build_macos_dmg.sh'
+      - 'client/scripts/smoke_macos_dmg.py'
+      - '.github/workflows/package-macos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: Build the universal disk image
+        run: bash client/scripts/build_macos_dmg.sh
+      - name: Mount and launch on Apple silicon
+        run: python3 client/scripts/smoke_macos_dmg.py client/dist/*-macos-universal.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agents-macos-universal
+          path: client/dist/*-macos-universal.dmg*
+          if-no-files-found: error
+          compression-level: 0
+  verify-intel:
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: agents-macos-universal
+          path: dist
+      - name: Mount and launch on Intel
+        run: python3 client/scripts/smoke_macos_dmg.py dist/*-macos-universal.dmg
