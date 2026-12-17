@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 
 from build_backend import VERSION, deliver_docs, host_command
+from installer import client_msi
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -86,7 +87,6 @@ def main():
             raise SystemExit(code)
         stage = work / "Agents"
         shutil.copytree(client / "build/windows/x64/runner/Release", stage)
-        shutil.copytree(work / "host/AgentsHost", stage / "AgentsHost")
         vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
         installation = subprocess.check_output(
             [
@@ -108,6 +108,8 @@ def main():
             raise RuntimeError("Missing Visual C++ x64 app-local redistributables")
         for dll in candidates[-1].parent.glob("*.dll"):
             shutil.copy2(dll, stage / dll.name)
+        client_msi.publish(stage, dist, VERSION)
+        shutil.copytree(work / "host/AgentsHost", stage / "AgentsHost")
         (stage / "Start Agents.cmd").write_text(
             '@echo off\nstart "" "%~dp0AgentsHost\\AgentsHost.exe" launch\n', encoding="ascii"
         )

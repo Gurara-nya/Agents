@@ -51,6 +51,10 @@ def relay_data(root):
 
 
 class Units(unittest.TestCase):
+    def test_windows_installers_do_not_share_an_update_kind(self):
+        self.assertEqual(relay_mod._kind("agents-client-1.20.1-windows-x64.msi"), ("windows", "client-msi"))
+        self.assertEqual(relay_mod._kind("agents-host-1.20.0-windows-x64.msi"), ("windows", "host-msi"))
+
     def test_fresh_windows_pairing_roundoff_is_bounded_to_five_minutes(self):
         # On Windows a whole renewal may fit in a single monotonic clock tick.
         tick = 212.007
@@ -276,6 +280,25 @@ class Updates(RelayCase):
 
 
 class Relay(RelayCase):
+    async def test_removed_host_cannot_rejoin_until_id_is_reconfigured(self):
+        host = await self.add_host("test", hostAlias="old-id")
+        await self.until(lambda: host.relay.online)
+        identity = host.relay.identity["id"]
+        await host.relay.close()
+        await self.until(lambda: identity not in self.relay.hosts)
+        await self.stop_relay()
+        relay_mod.main(["forget", identity, "--data", str(self.data), "--require-setup"])
+        self.server, self.relay = await relay_mod.start(self.data, port=self.port)
+        for alias in ("old-id", ""):
+            await host.relay.update({"hostAlias": alias})
+            await self.until(lambda: host.relay.state == "failed")
+            self.assertIn("主机 ID", host.relay.status()["message"])
+            self.assertEqual(self.relay.listing()["hosts"], [])
+        await host.relay.update({"hostAlias": "new-id"})
+        await self.until(lambda: host.relay.online)
+        self.assertEqual(self.relay.registry[identity]["hostAlias"], "new-id")
+        self.assertEqual(json.loads((self.data / "setup-required.json").read_text()), {})
+
     async def test_code_routes_only_to_the_right_online_host_and_expires(self):
         a = await self.add_host("同名", hostAlias="Desk-A")
         b = await self.add_host("同名", hostAlias="desk-b")

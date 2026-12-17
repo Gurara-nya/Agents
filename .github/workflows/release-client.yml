@@ -56,11 +56,20 @@ jobs:
         working-directory: .
         run: python server/build_windows.py
 
+      - name: Verify standalone client MSI upgrade, repair and uninstall
+        working-directory: .
+        run: |
+          $env:PYTHONPATH = (Resolve-Path ./server).Path
+          python server/tests/windows_client_installer_acceptance.py (Get-Item dist/agents-client-*-windows-x64.msi).FullName
+
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
           name: agents-windows-x64
-          path: dist/agents-*-windows-x64.zip
+          path: |
+            dist/agents-*-windows-x64.zip
+            dist/agents-client-*-windows-x64.msi
+            dist/agents-client-*-windows-x64.msi.sha256
           if-no-files-found: error
 
   build-ubuntu-x64:
@@ -78,7 +87,7 @@ jobs:
       - name: Install Linux GTK build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev dpkg-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev dpkg-dev desktop-file-utils
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -90,12 +99,25 @@ jobs:
       - name: Build & Package Ubuntu x64 (.deb + .tar.gz)
         run: bash scripts/build_ubuntu_x64.sh
 
+      - name: Verify Ubuntu package, application menu and removal
+        run: |
+          cd dist
+          sha256sum -c agents-client_*_amd64.deb.sha256
+          sudo apt-get install -y ./agents-client_*_amd64.deb
+          test -x /usr/bin/agents
+          test -f /usr/share/metainfo/dev.agents.agents_client.metainfo.xml
+          desktop-file-validate /usr/share/applications/dev.agents.agents_client.desktop
+          test "$(dpkg-query -W -f='${Version}' agents-client)" = "$(dpkg-deb -f agents-client_*_amd64.deb Version)"
+          sudo apt-get remove -y agents-client
+          test ! -e /opt/agents/agents_client
+
       - name: Upload Ubuntu Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: agents-ubuntu-x64
           path: |
             client/dist/*.deb
+            client/dist/*.deb.sha256
             client/dist/*.tar.gz
 
   publish-release:

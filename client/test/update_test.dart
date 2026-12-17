@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:agents_client/core/sha256.dart';
+import 'package:agents_client/core/version.dart';
 import 'package:agents_client/data/backend.dart';
 import 'package:agents_client/data/updates.dart';
 import 'package:agents_client/state/settings.dart';
@@ -14,6 +15,23 @@ const _pin = 'FF:06:7D:C5:20:E0:60:0A:F9:A2:E8:17:F2:32:A6:7E:81:DA:DE:AF:EE:9B:
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Windows 客户端优先选择独立 MSI，旧清单和主机包不会混淆', () {
+    final controller = UpdateController(settings: AppSettings(), backend: () => null, platform: 'windows');
+    addTearDown(controller.dispose);
+    controller.latest = UpdateInfo.fromJson({
+      'version': kClientVersion,
+      'files': [
+        {'platform': 'windows', 'name': 'agents-$kClientVersion-windows-x64.zip', 'kind': 'zip'},
+        {'platform': 'windows', 'name': 'agents-client-$kClientVersion-windows-x64.msi', 'kind': 'host-msi'},
+        {'platform': 'windows', 'name': 'agents-host-$kClientVersion-windows-x64.msi', 'kind': 'host-msi'},
+      ],
+    });
+    expect(controller.package?.name, 'agents-client-$kClientVersion-windows-x64.msi');
+    expect(controller.package?.kind, 'client-msi');
+    expect(controller.hostPackage?.name, 'agents-host-$kClientVersion-windows-x64.msi');
+    expect(controller.hasNewer, isFalse);
+    expect(controller.canInstallCurrent, isTrue);
+  });
   test('Ubuntu 将旧清单中同为 deb 的主机包和客户端分开', () {
     final controller = UpdateController(settings: AppSettings(), backend: () => null, platform: 'linux');
     addTearDown(controller.dispose);
@@ -26,6 +44,11 @@ void main() {
     });
     expect(controller.package?.name, 'agents-client_1.99.0_amd64.deb');
     expect(controller.hostPackage?.name, 'agents-host_1.99.0_amd64.deb');
+    controller.downloading = controller.package;
+    controller.downloaded = File("user's downloads/程序.deb");
+    expect(controller.aptCommand, startsWith("sudo apt install '"));
+    expect(controller.aptCommand, contains("user'\"'\"'s downloads"));
+    expect(controller.aptCommand, endsWith("程序.deb'"));
   });
   // These tests use a real loopback TLS fixture.
   HttpOverrides.global = null;

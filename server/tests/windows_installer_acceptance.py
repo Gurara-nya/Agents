@@ -18,11 +18,11 @@ from room_server.version import HOST_VERSION
 from room_server.win_process import OwnedJob
 
 
-def products():
+def products(upgrade_code=UPGRADE_CODE):
     installed = set()
     buffer = ctypes.create_unicode_buffer(39)
     while True:
-        code = ctypes.windll.msi.MsiEnumRelatedProductsW(UPGRADE_CODE, 0, len(installed), buffer)
+        code = ctypes.windll.msi.MsiEnumRelatedProductsW(upgrade_code, 0, len(installed), buffer)
         if code == 259:  # ERROR_NO_MORE_ITEMS
             return installed
         if code:

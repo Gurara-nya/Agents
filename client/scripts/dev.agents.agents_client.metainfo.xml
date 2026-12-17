@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.agents.agents_client</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Agents</name>
+  <name xml:lang="zh_CN">Agents 客户端</name>
+  <summary>Connect to an AgentsHost and work with AI agents in project rooms</summary>
+  <summary xml:lang="zh_CN">连接本机或远程主机，在项目圆桌中协作</summary>
+  <description>
+    <p>Pair the desktop client with a local or remote AgentsHost to manage conversations, review files and follow tasks.</p>
+    <p xml:lang="zh_CN">使用配对码连接 AgentsHost，管理对话、查看项目文件并跟踪任务进度。</p>
+  </description>
+  <launchable type="desktop-id">dev.agents.agents_client.desktop</launchable>
+  <url type="homepage">https://github.com/Gurara-nya/Agents</url>
+  <provides><binary>agents</binary></provides>
+</component>

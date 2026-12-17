@@ -74,8 +74,14 @@ install -Dm644 "${BUNDLE_DIR}/data/agents.png" "${DEB_ROOT}/usr/share/icons/hico
 cat > "${DEB_ROOT}/usr/share/applications/dev.agents.agents_client.desktop" <<'EOF'
 [Desktop Entry]
 Name=Agents
+Name[zh_CN]=Agents 客户端
+Name[zh_SG]=Agents 客户端
 Comment=Multi-AI project room desktop client
-Exec=/usr/bin/agents %U
+Comment[zh_CN]=连接本机或远程 AgentsHost，打开项目和圆桌
+Comment[zh_SG]=连接本机或远程 AgentsHost，打开项目和圆桌
+Keywords=Agents;AgentsHost;AI;Chat;
+Keywords[zh_CN]=Agents;AgentsHost;助手;圆桌;聊天;
+Exec=/usr/bin/agents
 Icon=dev.agents.agents_client
 Terminal=false
 Type=Application
@@ -83,6 +89,9 @@ Categories=Development;Utility;
 StartupNotify=true
 StartupWMClass=dev.agents.agents_client
 EOF
+
+install -Dm644 "${SCRIPT_DIR}/dev.agents.agents_client.metainfo.xml" \
+  "${DEB_ROOT}/usr/share/metainfo/dev.agents.agents_client.metainfo.xml"
 
 INSTALLED_KB="$(du -sk "${DEB_ROOT}/opt/agents" | awk '{print $1}')"
 
@@ -93,7 +102,7 @@ Section: devel
 Priority: optional
 Architecture: amd64
 Installed-Size: ${INSTALLED_KB}
-Depends: libgtk-3-0t64 | libgtk-3-0, libstdc++6, libgl1
+Depends: libgtk-3-0t64 | libgtk-3-0, libstdc++6, libgl1, xdg-utils
 Maintainer: Agents <dev@agents.local>
 Description: Agents multi-AI project room desktop client
  Native Flutter desktop client for connecting to the Agents room-server.
@@ -101,6 +110,7 @@ EOF
 
 DEB_OUT="${DIST_DIR}/agents-client_${VERSION}_amd64.deb"
 dpkg-deb --build --root-owner-group "${DEB_ROOT}" "${DEB_OUT}"
+(cd "${DIST_DIR}" && sha256sum "$(basename "${DEB_OUT}")" > "$(basename "${DEB_OUT}").sha256")
 rm -rf "${DEB_ROOT}"
 
 echo ""

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
@@ -63,6 +64,12 @@ class _UpdatePaneState extends State<UpdatePane> {
               icon: Icons.verified_outlined,
               child: Text('Agents $kClientVersion', style: TextStyle(fontSize: 12.5, color: c.text)),
             ),
+            if (u.installationLabel case final label?)
+              SheetRow(
+                label: '安装方式',
+                icon: Icons.desktop_windows_outlined,
+                child: Text(label, style: TextStyle(fontSize: 12.5, color: c.text)),
+              ),
             SheetRow(
               label: '更新服务器',
               icon: Icons.cloud_download_outlined,
@@ -154,9 +161,11 @@ class _StatusCard extends StatelessWidget {
             u.stage == UpdateStage.upToDate ? '已是最新版本' : '还没有检查过',
           ),
         UpdateStage.checking => line(Icons.sync_rounded, c.accent, '正在检查…'),
-        UpdateStage.available => line(Icons.new_releases_rounded, c.accent, '发现新版本 ${latest?.version}'),
+        UpdateStage.available => u.canInstallCurrent
+            ? line(Icons.desktop_windows_outlined, c.accent, '当前版本可安装到系统，沿用已有设置和配对')
+            : line(Icons.new_releases_rounded, c.accent, '发现新版本 ${latest?.version}'),
         UpdateStage.downloading => line(Icons.downloading_rounded, c.accent, '正在下载 ${u.downloading?.name ?? ''}'),
-        UpdateStage.downloaded => line(Icons.download_done_rounded, c.success, '新版本 ${latest?.version} 已下载'),
+        UpdateStage.downloaded => line(Icons.download_done_rounded, c.success, '已校验 ${u.downloading?.name}'),
         UpdateStage.failed => line(Icons.error_outline_rounded, c.danger, u.error ?? '检查更新失败'),
       },
       if (u.stage == UpdateStage.downloading) ...[
@@ -187,7 +196,7 @@ class _StatusCard extends StatelessWidget {
           if (u.stage != UpdateStage.downloading)
             OutlinedButton.icon(
               key: const ValueKey('update.check'),
-              onPressed: u.stage == UpdateStage.checking ? null : () => unawaited(u.check()),
+              onPressed: u.stage == UpdateStage.checking || u.openingInstaller ? null : () => unawaited(u.check()),
               icon: const Icon(Icons.refresh_rounded, size: 16),
               label: const Text('检查更新'),
             ),
@@ -196,7 +205,11 @@ class _StatusCard extends StatelessWidget {
               key: const ValueKey('update.download'),
               onPressed: () => unawaited(u.download()),
               icon: const Icon(Icons.download_rounded, size: 16),
-              label: Text('下载（${formatBytes(pkg.size)}）'),
+              label: Text(switch (pkg.kind) {
+                'client-msi' => '下载客户端 MSI（${formatBytes(pkg.size)}）',
+                'deb' => '下载客户端 DEB（${formatBytes(pkg.size)}）',
+                _ => '下载（${formatBytes(pkg.size)}）',
+              }),
             ),
           if (u.stage == UpdateStage.downloading)
             OutlinedButton(onPressed: u.cancelDownload, child: const Text('取消下载')),
@@ -205,16 +218,42 @@ class _StatusCard extends StatelessWidget {
               key: const ValueKey('update.install'),
               onPressed: u.openingInstaller ? null : onInstall,
               icon: const Icon(Icons.system_update_alt_rounded, size: 16),
-              label: Text(u.openingInstaller ? '正在打开…' : u.downloading?.kind == 'zip' ? '安装并重新打开' : '安装'),
+              label: Text(u.openingInstaller ? '正在打开…' : switch (u.downloading?.kind) {
+                'client-msi' => '退出客户端并安装',
+                'host-msi' => '打开主机安装向导',
+                'deb' || 'host-deb' => '打开软件安装器',
+                'zip' => '安装并重新打开',
+                'tar' => '打开下载目录',
+                _ => '安装',
+              }),
             ),
-          if (u.hasNewer && u.hostPackage != null && u.stage != UpdateStage.downloading)
+          if (u.hasNewer && u.hostPackage != null && !u.openingInstaller &&
+              u.stage != UpdateStage.downloading && u.stage != UpdateStage.checking &&
+              !(u.stage == UpdateStage.downloaded && u.downloading == u.hostPackage))
             TextButton.icon(
               onPressed: () => unawaited(u.download(host: true)),
               icon: const Icon(Icons.dns_outlined, size: 16),
-              label: Text('下载主机安装包（${formatBytes(u.hostPackage!.size)}）'),
+              label: Text('下载 AgentsHost（${formatBytes(u.hostPackage!.size)}）'),
             ),
         ],
       ),
+      if (u.stage == UpdateStage.downloaded && u.aptCommand != null) ...[
+        const SizedBox(height: 12),
+        Text('也可以在终端安装', style: TextStyle(fontSize: 12.5, color: c.textSecondary)),
+        const SizedBox(height: 6),
+        SelectableText(u.aptCommand!, style: monoStyle(context, size: 12)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: u.aptCommand!));
+              if (context.mounted) Toasts.of(context).show('已复制 APT 安装命令');
+            },
+            icon: const Icon(Icons.copy_rounded, size: 16),
+            label: const Text('复制安装命令'),
+          ),
+        ),
+      ],
       if (u.hasNewer && pkg == null && u.stage == UpdateStage.available)
         Padding(
           padding: const EdgeInsets.only(top: 8),

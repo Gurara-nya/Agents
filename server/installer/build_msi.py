@@ -3,6 +3,7 @@
 import ctypes
 import hashlib
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from .wizard import add_wizard
@@ -44,18 +45,10 @@ def chinese_database(path):
         api.MsiCloseHandle(handle)
 
 
-def payload(msi, db, folder):
-    cab = msi.CAB("AgentsHost.cab")
-    directories = [
-        ("TARGETDIR", None, "SourceDir"),
-        ("LocalAppDataFolder", "TARGETDIR", "."),
-        ("ProgramsDir", "LocalAppDataFolder", "Programs"),
-        ("INSTALLFOLDER", "ProgramsDir", "AGENTS~1|AgentsHost"),
-        ("ProgramMenuFolder", "TARGETDIR", "."),
-        ("HOSTMENU", "ProgramMenuFolder", "AGENTS~1|AgentsHost"),
-    ]
+def add_program_files(msi, db, folder, directories, components, *, product, feature, executable, exe_id, component_guid):
+    cab = msi.CAB(product + ".cab")
     parents = {Path("."): "INSTALLFOLDER"}
-    components, files = [], []
+    files = []
     for index, path in enumerate(sorted(folder.rglob("*")), 1):
         relative = path.relative_to(folder)
         identifier = hashlib.sha256(relative.as_posix().lower().encode()).hexdigest()[:24]
@@ -64,12 +57,12 @@ def payload(msi, db, folder):
             parents[relative] = "D" + identifier
             directories.append((parents[relative], parents[relative.parent], filename))
             continue
-        file_id = "HostExe" if relative == Path("AgentsHost.exe") else "F" + identifier
+        file_id = exe_id if relative == Path(executable) else "F" + identifier
         component = "C" + identifier
         components.append(
             (
                 component,
-                guid("file/" + relative.as_posix()),
+                component_guid("file/" + relative.as_posix()),
                 parents[relative.parent],
                 256,
                 None,
@@ -89,9 +82,26 @@ def payload(msi, db, folder):
                 sequence,
             )
         )
-    if not any(f[0] == "HostExe" for f in files):
-        raise ValueError("Missing AgentsHost.exe")
-    components += [
+    if not any(f[0] == exe_id for f in files):
+        raise ValueError(f"Missing {executable}")
+    msi.add_data(db, "Directory", directories)
+    msi.add_data(db, "Component", components)
+    msi.add_data(db, "Feature", [(feature, None, product, None, 1, 1, "INSTALLFOLDER", 0)])
+    msi.add_data(db, "FeatureComponents", [(feature, row[0]) for row in components])
+    msi.add_data(db, "File", files)
+    cab.commit(db)
+
+
+def payload(msi, db, folder):
+    directories = [
+        ("TARGETDIR", None, "SourceDir"),
+        ("LocalAppDataFolder", "TARGETDIR", "."),
+        ("ProgramsDir", "LocalAppDataFolder", "Programs"),
+        ("INSTALLFOLDER", "ProgramsDir", "AGENTS~1|AgentsHost"),
+        ("ProgramMenuFolder", "TARGETDIR", "."),
+        ("HOSTMENU", "ProgramMenuFolder", "AGENTS~1|AgentsHost"),
+    ]
+    components = [
         ("Settings", guid("settings"), "INSTALLFOLDER", 256 + 4, None, "SavedPort"),
         (
             "Login",
@@ -102,12 +112,8 @@ def payload(msi, db, folder):
             "LoginEntry",
         ),
     ]
-    msi.add_data(db, "Directory", directories)
-    msi.add_data(db, "Component", components)
-    msi.add_data(db, "Feature", [("Host", None, "AgentsHost", None, 1, 1, "INSTALLFOLDER", 0)])
-    msi.add_data(db, "FeatureComponents", [("Host", row[0]) for row in components])
-    msi.add_data(db, "File", files)
-    cab.commit(db)
+    add_program_files(msi, db, folder, directories, components, product="AgentsHost", feature="Host",
+                      executable="AgentsHost.exe", exe_id="HostExe", component_guid=guid)
     msi.add_data(
         db,
         "Registry",
@@ -227,6 +233,17 @@ def sequences(msi, db, version):
     common += [
         ("DefaultRelayPort", "NOT RELAYPORT", 407 + len(RELAY_VALUES)),
         ("DefaultRelayName", "NOT RELAYNAME", 408 + len(RELAY_VALUES)),
+    ]
+    add_sequences(
+        msi, db, common,
+        ui_steps=[("CheckLogin", 'AUTOSTART="1"', 1005)],
+        execute_steps=[("RelayOn", "RELAYSERVER AND RELAYKEY", 430),
+                       ("RelayOff", "NOT (RELAYSERVER AND RELAYKEY)", 431)],
+    )
+
+
+def add_sequences(msi, db, common, *, ui_steps, execute_steps):
+    common += [
         ("LaunchConditions", None, 420),
         ("CostInitialize", None, 800),
         ("FileCost", None, 900),
@@ -235,9 +252,8 @@ def sequences(msi, db, version):
     msi.add_data(
         db,
         "InstallUISequence",
-        common
+        common + ui_steps
         + [
-            ("CheckLogin", 'AUTOSTART="1"', 1005),
             ("MaintenanceCaption", "Installed", 1006),
             ("OptionsDlg", "NOT REMOVE AND NOT REINSTALL AND UILevel=5", 1100),
             ("ProgressDlg", None, 1250),
@@ -268,17 +284,14 @@ def sequences(msi, db, version):
     msi.add_data(
         db,
         "InstallExecuteSequence",
-        common
-        + [
-            ("RepairInstalled", "Installed AND NOT REMOVE AND NOT REINSTALL", 425),
-            ("RelayOn", "RELAYSERVER AND RELAYKEY", 430),
-            ("RelayOff", "NOT (RELAYSERVER AND RELAYKEY)", 431),
-        ]
+        common + execute_steps
+        + [("RepairInstalled", "Installed AND NOT REMOVE AND NOT REINSTALL", 425)]
         + [(name, None, pos) for name, pos in actions],
     )
 
 
-def build(folder, target, version):
+@contextmanager
+def database(target, product, product_code, version, upgrade_code, properties):
     try:
         import msilib as msi
         from msilib import schema
@@ -290,8 +303,8 @@ def build(folder, target, version):
     db = msi.init_database(
         str(path),
         schema,
-        "AgentsHost",
-        guid("product/" + version),
+        product,
+        product_code,
         version,
         "Agents Workbench",
     )
@@ -318,14 +331,9 @@ def build(folder, target, version):
             "Property",
             [
                 ("ARPPRODUCTICON", "Agents.ico"),
-                ("UpgradeCode", UPGRADE_CODE),
+                ("UpgradeCode", upgrade_code),
                 ("ARPNOMODIFY", "1"),
-                (
-                    "SecureCustomProperties",
-                    "OLDERPRODUCT;NEWERPRODUCT;HOSTPORT;AUTOSTART;INSTALLFOLDER;HOSTMENU;"
-                    "RELAYSERVER;RELAYPORT;RELAYKEY;RELAYNAME;RELAYFP;RELAYENABLED",
-                ),
-                ("MsiHiddenProperties", "RELAYKEY;SAVEDRELAYKEY"),
+                *properties,
                 ("MSIRESTARTMANAGERCONTROL", "DisableShutdown"),
                 ("DefaultUIFont", "Body"),
                 ("ErrorDialog", "SystemErrorDlg"),
@@ -334,9 +342,20 @@ def build(folder, target, version):
                 ("REINSTALLMODE", "amus"),
             ],
         )
-        payload(msi, db, folder)
-        sequences(msi, db, version)
-        add_wizard(msi, db)
+        yield msi, db
         db.Commit()
     finally:
         db.Close()
+
+
+def build(folder, target, version):
+    properties = [
+        ("SecureCustomProperties",
+         "OLDERPRODUCT;NEWERPRODUCT;HOSTPORT;AUTOSTART;INSTALLFOLDER;HOSTMENU;"
+         "RELAYSERVER;RELAYPORT;RELAYKEY;RELAYNAME;RELAYFP;RELAYENABLED"),
+        ("MsiHiddenProperties", "RELAYKEY;SAVEDRELAYKEY"),
+    ]
+    with database(target, "AgentsHost", guid("product/" + version), version, UPGRADE_CODE, properties) as (msi, db):
+        payload(msi, db, folder)
+        sequences(msi, db, version)
+        add_wizard(msi, db)

@@ -45,23 +45,33 @@ class UpdateFile {
   /// android / windows / linux。
   final String platform;
 
-  /// apk / zip（Windows 一体包）/ host-msi（主机安装包）/ deb / tar。
+  /// apk / client-msi / zip / host-msi / deb / host-deb / tar。
   final String kind;
   final int size;
   final String sha256;
   final String url;
 
-  factory UpdateFile.fromJson(Map<String, Object?> j) => UpdateFile(
-        name: j['name']! as String,
-        platform: j['platform'] as String? ?? 'other',
-        // Older catalogs labelled both Linux packages as "deb".
-        kind: j['platform'] == 'linux' && (j['name'] as String).startsWith('agents-host_') &&
-                (j['name'] as String).endsWith('_amd64.deb')
-            ? 'host-deb' : j['kind'] as String? ?? 'file',
-        size: (j['size'] as num?)?.toInt() ?? 0,
-        sha256: (j['sha256'] as String? ?? '').toLowerCase(),
-        url: j['url'] as String? ?? 'files/${j['name']}',
-      );
+  factory UpdateFile.fromJson(Map<String, Object?> j) {
+    final name = j['name']! as String;
+    final platform = j['platform'] as String? ?? 'other';
+    var kind = j['kind'] as String? ?? 'file';
+    // Older relays classified every MSI as a host and every DEB as a client.
+    if (platform == 'windows' && name.endsWith('-windows-x64.msi')) {
+      if (name.startsWith('agents-client-')) kind = 'client-msi';
+      if (name.startsWith('agents-host-')) kind = 'host-msi';
+    } else if (platform == 'linux' && name.endsWith('_amd64.deb')) {
+      if (name.startsWith('agents-client_')) kind = 'deb';
+      if (name.startsWith('agents-host_')) kind = 'host-deb';
+    }
+    return UpdateFile(
+      name: name,
+      platform: platform,
+      kind: kind,
+      size: (j['size'] as num?)?.toInt() ?? 0,
+      sha256: (j['sha256'] as String? ?? '').toLowerCase(),
+      url: j['url'] as String? ?? 'files/$name',
+    );
+  }
 }
 
 /// 更新服务器上发布的最新版本。

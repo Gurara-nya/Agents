@@ -18,7 +18,7 @@
 
 ## 一、在服务器上装转发服务
 
-从 [1.20.0 发行版下载转发程序](https://github.com/Gurara-nya/Agents/releases/download/host-v1.20.0/agents_relay.py)，其中包含对 Windows 配对码有效期舍入误差的修复。把文件放到服务器上，以 root 身份运行下面的命令。
+从 [1.20.1 发行版下载转发程序](https://github.com/Gurara-nya/Agents/releases/download/host-v1.20.1/agents_relay.py)，支持区分客户端和主机 MSI，以及移除主机后要求重新设置 ID。把文件放到服务器上，以 root 身份运行下面的命令。
 
 ```bash
 sudo python3 agents_relay.py install --port 18900 --open-firewall
@@ -81,6 +81,7 @@ msiexec /i agents-host-1.10.0-windows-x64.msi /qn RELAYSERVER=203.0.113.8 RELAYP
 | `agents_relay.py info` | 端口、转发密钥、证书指纹 |
 | `agents_relay.py hosts` | 登记过的主机（编号、名字、版本、最后在线时间） |
 | `agents_relay.py forget <主机编号>` | 移除一台（例如重装系统后换了身份的电脑），之后 `systemctl restart agents-relay` |
+| `agents_relay.py forget <主机编号> --require-setup` | 先停转发服务，再移除该电脑并阻止旧配置自动重登，完成后启动服务。原电脑要用 1.20 及以上版本，在主机设置中填一个新的主机 ID 并保存。 |
 | `agents_relay.py rotate-key` | 换转发密钥，之后重启服务 |
 | `agents_relay.py install --port 18900` | 安装或升级（配置、密钥、证书和主机登记都保留） |
 | `agents_relay.py publish --version X.Y.Z 安装包...` | 发布新版本，客户端「检查更新」从这里下载（见下节） |
@@ -93,10 +94,10 @@ msiexec /i agents-host-1.10.0-windows-x64.msi /qn RELAYSERVER=203.0.113.8 RELAYP
 
 AgentsHost 1.14 起也可主动查询主机安装包。Windows 使用托盘菜单或本机设置页的「检查主机更新」，Ubuntu 使用 `agents-host check-update`。两端按文件名区分主机 MSI、主机 DEB 和客户端安装包，独立比较主机版本。转发服务器缺少本平台的安装包时查询 GitHub，证书指纹变化时会提示核对。
 
-转发服务器同时是客户端的更新服务器：版本清单和安装包放在数据目录的 `updates/` 里，客户端在「设置 › 更新」检查、下载并安装（安卓打开系统安装程序，Windows 解压到当前文件夹旁边的「Agents-版本号」后自动打开新版本，主机 MSI 打开安装向导）。
+转发服务器同时是客户端的更新服务器：版本清单和安装包放在数据目录的 `updates/` 里，客户端在「设置 › 更新」检查、下载并安装（安卓打开系统安装程序，Windows 优先选择独立的客户端 MSI，Ubuntu 优先选择客户端 DEB，主机安装包单独提供）。
 
 ```bash
-sudo python3 /opt/agents-relay/agents_relay.py publish --version 1.14.0 --notes "主机检查更新，修复 Android 安装" agents-1.14.0-android.apk agents-1.14.0-windows-x64.zip agents-client_1.14.0_amd64.deb agents-1.14.0-linux-x64.tar.gz agents-host-1.14.0-windows-x64.msi agents-host_1.14.0_amd64.deb
+sudo python3 /opt/agents-relay/agents_relay.py publish --version 1.20.1 --notes "Windows 独立安装包与 Ubuntu 桌面管理" agents-1.20.1-android.apk agents-1.20.1-windows-x64.zip agents-client-1.20.1-windows-x64.msi agents-client_1.20.1_amd64.deb agents-1.20.1-linux-x64.tar.gz agents-host-1.20.1-windows-x64.msi agents-host_1.20.1_amd64.deb
 ```
 
 - 发布后只保留这一版的安装包，旧的自动删掉；`--notes-file` 可以从文件读说明（每行一条）。

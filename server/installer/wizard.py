@@ -1,7 +1,7 @@
 """Chinese Windows Installer dialogs. Quiet deployment uses the same MSI properties."""
 
 
-def add_wizard(msi, db):
+def dialog_factory(msi, db, product):
     msi.add_data(
         db,
         "TextStyle",
@@ -10,7 +10,6 @@ def add_wizard(msi, db):
             ("Heading", "Microsoft YaHei UI", 14, 0x604016, 1),
         ],
     )
-    msi.add_data(db, "CheckBox", [("LoginChoice", "1"), ("StartWhenDone", "1")])
 
     def page(name, title, first, default, cancel, *, modal=True):
         dlg = msi.Dialog(
@@ -21,7 +20,7 @@ def add_wizard(msi, db):
             390,
             224,
             3 if modal else 1,
-            "AgentsHost · 安装向导",
+            product + " · 安装向导",
             first,
             default,
             cancel,
@@ -31,6 +30,12 @@ def add_wizard(msi, db):
         dlg.line("BottomLine", 0, 188, 390, 1)
         return dlg
 
+    return page
+
+
+def add_wizard(msi, db):
+    page = dialog_factory(msi, db, "AgentsHost")
+    msi.add_data(db, "CheckBox", [("LoginChoice", "1"), ("StartWhenDone", "1")])
     options = page("OptionsDlg", "安装 AgentsHost 主机", "Port", "Apply", "Cancel")
     options.text(
         "Intro",
@@ -125,64 +130,10 @@ def add_wizard(msi, db):
     confirm.event("[REMOVE]", "ALL", "1", 1)
     confirm.event("EndDialog", "Return", "1", 2)
 
-    busy = page("FilesInUse", "请先关闭占用程序文件的应用", "Retry", "Retry", "Cancel")
-    busy.text(
-        "Info",
-        18,
-        54,
-        354,
-        44,
-        3,
+    add_progress_dialogs(
+        msi, db, page, "AgentsHost",
         "如果列表里有 AgentsHost：等成员的回复结束，右键任务栏右下角的 AgentsHost 图标，选「停止主机」，再点「重试」。",
     )
-    busy.control("List", "ListBox", 18, 98, 354, 78, 3, "FileInUseProcess", None, None, None)
-    busy.pushbutton("Retry", 246, 197, 58, 18, 3, "重试", "Cancel").event("EndDialog", "Retry")
-    busy.pushbutton("Cancel", 312, 197, 60, 18, 3, "取消", "Retry").event("EndDialog", "Exit")
-
-    error = msi.Dialog(
-        db,
-        "SystemErrorDlg",
-        50,
-        50,
-        340,
-        130,
-        65539,
-        "AgentsHost · Windows Installer",
-        "ErrorText",
-        None,
-        None,
-    )
-    error.text("ErrorText", 16, 12, 308, 84, 3, "")
-    for button, value, label in (
-        ("O", "Ok", "确定"),
-        ("C", "Cancel", "取消"),
-        ("A", "Abort", "中止"),
-        ("R", "Retry", "重试"),
-        ("I", "Ignore", "忽略"),
-        ("Y", "Yes", "是"),
-        ("N", "No", "否"),
-    ):
-        error.pushbutton(button, 135, 102, 62, 18, 3, label, None).event("EndDialog", "Error" + value)
-
-    progress = page("ProgressDlg", "正在安装 AgentsHost", "Cancel", "Cancel", "Cancel", modal=False)
-    progress.text("Action", 18, 68, 354, 22, 3, "正在准备文件…").mapping("ActionText", "Text")
-    bar = progress.control("Bar", "ProgressBar", 18, 98, 354, 12, 1, None, None, None, None)
-    bar.mapping("SetProgress", "Progress")
-    progress.pushbutton("Cancel", 316, 197, 56, 18, 3, "取消", "Cancel").event(
-        "SpawnDialog", "ConfirmCancelDlg"
-    )
-    cancel = page("ConfirmCancelDlg", "中止本次操作？", "Back", "Back", "Back")
-    cancel.text(
-        "Info",
-        18,
-        66,
-        352,
-        40,
-        3,
-        "中止后，这次还没完成的安装会被撤销，电脑恢复到安装前的状态。",
-    )
-    cancel.pushbutton("Back", 233, 197, 68, 18, 3, "继续安装", "Stop").event("EndDialog", "Return")
-    cancel.pushbutton("Stop", 310, 197, 62, 18, 3, "中止", "Back").event("EndDialog", "Exit")
 
     done = page("FinishDlg", "操作已完成", "Finish", "Finish", "Finish")
     done.text(
@@ -266,3 +217,64 @@ def add_wizard(msi, db):
             ("RemoveFiles", "正在移除已安装的文件…", None),
         ],
     )
+
+
+def add_progress_dialogs(msi, db, page, product, busy_message):
+    busy = page("FilesInUse", "请先关闭占用程序文件的应用", "Retry", "Retry", "Cancel")
+    busy.text(
+        "Info",
+        18,
+        54,
+        354,
+        44,
+        3,
+        busy_message,
+    )
+    busy.control("List", "ListBox", 18, 98, 354, 78, 3, "FileInUseProcess", None, None, None)
+    busy.pushbutton("Retry", 246, 197, 58, 18, 3, "重试", "Cancel").event("EndDialog", "Retry")
+    busy.pushbutton("Cancel", 312, 197, 60, 18, 3, "取消", "Retry").event("EndDialog", "Exit")
+
+    error = msi.Dialog(
+        db,
+        "SystemErrorDlg",
+        50,
+        50,
+        340,
+        130,
+        65539,
+        product + " · Windows Installer",
+        "ErrorText",
+        None,
+        None,
+    )
+    error.text("ErrorText", 16, 12, 308, 84, 3, "")
+    for button, value, label in (
+        ("O", "Ok", "确定"),
+        ("C", "Cancel", "取消"),
+        ("A", "Abort", "中止"),
+        ("R", "Retry", "重试"),
+        ("I", "Ignore", "忽略"),
+        ("Y", "Yes", "是"),
+        ("N", "No", "否"),
+    ):
+        error.pushbutton(button, 135, 102, 62, 18, 3, label, None).event("EndDialog", "Error" + value)
+
+    progress = page("ProgressDlg", "正在安装 " + product, "Cancel", "Cancel", "Cancel", modal=False)
+    progress.text("Action", 18, 68, 354, 22, 3, "正在准备文件…").mapping("ActionText", "Text")
+    bar = progress.control("Bar", "ProgressBar", 18, 98, 354, 12, 1, None, None, None, None)
+    bar.mapping("SetProgress", "Progress")
+    progress.pushbutton("Cancel", 316, 197, 56, 18, 3, "取消", "Cancel").event(
+        "SpawnDialog", "ConfirmCancelDlg"
+    )
+    cancel = page("ConfirmCancelDlg", "中止本次操作？", "Back", "Back", "Back")
+    cancel.text(
+        "Info",
+        18,
+        66,
+        352,
+        40,
+        3,
+        "中止后，这次还没完成的安装会被撤销，电脑恢复到安装前的状态。",
+    )
+    cancel.pushbutton("Back", 233, 197, 68, 18, 3, "继续安装", "Stop").event("EndDialog", "Return")
+    cancel.pushbutton("Stop", 310, 197, 62, 18, 3, "中止", "Back").event("EndDialog", "Exit")

@@ -39,7 +39,7 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import unquote
 
-VERSION = "1.20.0"
+VERSION = "1.20.1"
 PROTOCOL = 1
 DEFAULT_PORT = 18900
 DEFAULT_DATA = "/var/lib/agents-relay"
@@ -122,6 +122,7 @@ class Store:
         self.dir = Path(data)
         self.config_file = self.dir / "config.json"
         self.hosts_file = self.dir / "hosts.json"
+        self.setup_file = self.dir / "setup-required.json"
         self.cert = self.dir / "relay.crt"
         self.key = self.dir / "relay.key"
 
@@ -476,6 +477,9 @@ class Relay:
         self.store = store
         self.key = cfg["key"]
         self.registry = store.read(store.hosts_file, {}) or {}
+        self.setup_required = store.read(store.setup_file, {})
+        for host_id in self.setup_required:
+            self.registry.pop(host_id, None)
         self.hosts = {}
         self.failures = {}
         self.pair_failures = {}
@@ -556,8 +560,10 @@ class Relay:
             record.update(fields, lastSeen=now_iso())
             try:
                 self.store.write(self.store.hosts_file, self.registry)
+                return True
             except OSError as e:
                 log("无法保存主机列表：", e)
+        return False
 
     def listing(self):
         hosts = []
@@ -622,6 +628,16 @@ class Relay:
             if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", alias):
                 await send_json(writer, 400, error("主机 ID 格式无效", "invalid_host_alias"))
                 return
+        pending = self.setup_required.get(claimed)
+        if pending is not None:
+            digest = hashlib.sha256(head.get("x-relay-host-secret").encode()).hexdigest()
+            if not hmac.compare_digest(pending["secret"], digest):
+                await send_json(writer, 409, error("这个主机编号已经绑定到另一台电脑", "host_identity"))
+                return
+            if not alias or alias == pending["alias"]:
+                await send_json(writer, 409, error(
+                    "已移除此主机，请在主机设置中填写新的主机 ID 并保存后重新登记", "setup_required"))
+                return
         if any(other != claimed and (
             (alias and alias in (other, record.get("hostAlias"))) or claimed == record.get("hostAlias")
         ) for other, record in self.registry.items()):
@@ -633,13 +649,25 @@ class Relay:
             return
         name = unquote(head.get("x-relay-host-name"))[:80].strip() or host_id
         version = head.get("x-relay-host-version")[:40]
+        if alias is not None:
+            self.registry[host_id]["hostAlias"] = alias
+        persisted = self.touch(host_id, name=name, version=version)
+        if pending is not None:
+            remaining = self.setup_required.copy()
+            del remaining[host_id]
+            try:
+                if not persisted:
+                    raise OSError("无法重新登记主机")
+                self.store.write(self.store.setup_file, remaining)
+            except OSError:
+                self.registry.pop(host_id, None)
+                await send_json(writer, 503, error("暂时无法保存主机登记，请稍后再试", "registration_failed"))
+                return
+            self.setup_required = remaining
         old = self.hosts.get(host_id)
         if old:
             old.shutdown()
         link = self.hosts[host_id] = HostLink(host_id, name, version, writer)
-        if alias is not None:
-            self.registry[host_id]["hostAlias"] = alias
-        self.touch(host_id, name=name, version=version)
         writer.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: agents-relay\r\nConnection: Upgrade\r\n\r\n")
         link.send({"t": "hello", "pool": POOL_TARGET, "relay": VERSION})
         await writer.drain()
@@ -984,8 +1012,15 @@ def hosts_command(args):
 def forget(args):
     store = Store(args.data)
     registry = store.read(store.hosts_file, {}) or {}
-    if registry.pop(args.host, None) is None:
+    record = registry.pop(args.host, None)
+    if record is None:
         raise SystemExit(f"没有编号为 {args.host} 的主机")
+    if args.require_setup:
+        # Keep just the identity binding so an unattended old host cannot
+        # immediately undo removal, and a different host cannot take its ID.
+        pending = store.read(store.setup_file, {})
+        pending[args.host] = {"secret": record["secret"], "alias": record.get("hostAlias", "")}
+        store.write(store.setup_file, pending)
     store.write(store.hosts_file, registry)
     print(f"已移除 {args.host}。如果服务正在运行，请执行 systemctl restart {SERVICE} 让它生效。")
 
@@ -995,7 +1030,7 @@ def _kind(name):
     if name.endswith(".apk"):
         return "android", "apk"
     if name.endswith(".msi"):
-        return "windows", "host-msi"
+        return "windows", "client-msi" if name.startswith("agents-client-") else "host-msi"
     if name.endswith(".zip"):
         return "windows", "zip"
     if name.endswith(".deb"):
@@ -1091,6 +1126,7 @@ def main(argv=None):
             p.add_argument("--purge", action="store_true", help="同时删除数据和程序")
         if name == "forget":
             p.add_argument("host", help="主机编号（hosts 命令可以查看）")
+            p.add_argument("--require-setup", action="store_true", help="阻止自动重登，直到原主机设置新的主机 ID")
         if name == "publish":
             p.add_argument("--version", required=True, help="新版本号，例如 1.12.0")
             p.add_argument("--notes", action="append", help="一条更新说明（可以写多次）")

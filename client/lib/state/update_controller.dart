@@ -21,9 +21,8 @@ enum UpdateStage { idle, checking, upToDate, available, downloading, downloaded,
 /// 正经转发服务器连着的这一台 → 历史连接里的转发服务器。证书都按指纹固定。
 ///
 /// * 安卓：下载 APK，交给系统安装程序（第一次需要允许“安装未知应用”）；
-/// * Windows：下载一体包，解压到当前文件夹旁边的「Agents-版本号」，退出后自动打开新版本；
-///   主机安装包（MSI）可以另外下载并打开安装向导；
-/// * Linux：下载 .deb，打开所在文件夹。
+/// * Windows：优先安装客户端 MSI，旧来源可供便携版使用 ZIP。
+/// * Ubuntu：交给软件安装器，并提供相同文件的 APT 命令。
 class UpdateController extends ChangeNotifier {
   UpdateController({required this.settings, required this.backend, this.platform});
 
@@ -50,15 +49,39 @@ class UpdateController extends ChangeNotifier {
   bool _disposed = false;
   bool openingInstaller = false;
 
-  String get _platform =>
-      platform ?? (NativePlatform.isIOS ? 'ios' : NativePlatform.isAndroid ? 'android' : NativePlatform.isWindows ? 'windows' : 'linux');
+  String get _platform => platform ?? NativePlatform.operatingSystem;
+
+  bool get installed {
+    final exe = NativePlatform.resolvedExecutable;
+    if (_platform == 'windows') {
+      final local = NativePlatform.environment['LOCALAPPDATA'];
+      return local != null && exe.toLowerCase() == '$local\\Programs\\AgentsClient\\agents_client.exe'.toLowerCase();
+    }
+    return _platform == 'linux' && exe == '/opt/agents/agents_client';
+  }
+
+  String? get installationLabel => switch (_platform) {
+        'windows' => installed ? 'Windows 安装版 · MSI' : 'Windows 便携版',
+        'linux' => installed ? 'Ubuntu 安装版 · DEB' : 'Linux 便携版',
+        _ => null,
+      };
+
+  bool get canInstallCurrent => !installed && latest != null && compareVersions(latest!.version, kClientVersion) == 0 &&
+      (package?.kind == 'client-msi' || package?.kind == 'deb');
+
+  String? get aptCommand {
+    final path = downloaded?.absolute.path;
+    if (path == null || !{'deb', 'host-deb'}.contains(downloading?.kind)) return null;
+    final quoted = path.replaceAll("'", "'\"'\"'");
+    return "sudo apt install '$quoted'";
+  }
 
   /// 这台设备的客户端安装包。
   UpdateFile? get package => switch (_platform) {
         'android' => latest?.file('android', 'apk'),
-        'windows' => latest?.file('windows', 'zip'),
-        'ios' => null,
-        _ => latest?.file('linux', 'deb') ?? latest?.file('linux', 'tar'),
+        'windows' => latest?.file('windows', 'client-msi') ?? (installed ? null : latest?.file('windows', 'zip')),
+        'linux' => latest?.file('linux', 'deb') ?? (installed ? null : latest?.file('linux', 'tar')),
+        _ => null,
       };
 
   UpdateFile? get hostPackage => switch (_platform) {
@@ -129,7 +152,7 @@ class UpdateController extends ChangeNotifier {
       checkedFrom = src;
       lastCheck = DateTime.now();
       final same = downloaded != null && downloading?.name == package?.name && downloading?.sha256 == package?.sha256;
-      stage = !hasNewer
+      stage = !hasNewer && !canInstallCurrent
           ? UpdateStage.upToDate
           : same
               ? UpdateStage.downloaded
@@ -158,9 +181,17 @@ class UpdateController extends ChangeNotifier {
       final local = env['LOCALAPPDATA'] ?? env['APPDATA'] ?? Directory.systemTemp.path;
       return Directory('$local\\Agents\\updates');
     }
-    final home = env['HOME'];
-    final downloads = home == null ? null : Directory('$home/Downloads');
-    return downloads != null && downloads.existsSync() ? downloads : Directory('${Directory.systemTemp.path}/agents-updates');
+    if (NativePlatform.isLinux) {
+      try {
+        final result = await Process.run('xdg-user-dir', ['DOWNLOAD']);
+        final location = result.stdout.toString().trim();
+        if (result.exitCode == 0 && location.startsWith('/')) return Directory(location);
+      } on ProcessException {
+        // Minimal desktops can omit xdg-user-dirs.
+      }
+    }
+    final userDir = env['HOME'];
+    return userDir == null ? Directory('${Directory.systemTemp.path}/agents-updates') : Directory('$userDir/Downloads');
   }
 
   /// [host] 为 true 时下载本平台的主机安装包。
@@ -244,13 +275,11 @@ class UpdateController extends ChangeNotifier {
             openingInstaller = false;
             _notify();
           }
+        case 'client-msi':
         case 'host-msi':
-          await Process.start('msiexec', ['/i', file.path], mode: ProcessStartMode.detached);
-          return '已打开主机安装向导：先在任务栏右下角的 AgentsHost 图标上选「停止主机」再安装';
         case 'deb':
         case 'host-deb':
-          await Process.start('xdg-open', [file.path], mode: ProcessStartMode.detached);
-          return '已请求系统打开安装包 ${file.path}';
+          return await _installDesktop(file, what);
         case 'zip':
           return await _installWindowsZip(file, latest?.version ?? 'new');
         default:
@@ -260,6 +289,39 @@ class UpdateController extends ChangeNotifier {
     } on Object catch (e) {
       DiagLog.record('update.install', e);
       return '安装失败：$e';
+    }
+  }
+
+  Future<String> _installDesktop(File file, UpdateFile package) async {
+    if (openingInstaller) return '正在打开安装程序';
+    openingInstaller = true;
+    _notify();
+    try {
+      if (!await file.exists() || await file.length() != package.size || await sha256OfFile(file) != package.sha256) {
+        downloaded = null;
+        stage = UpdateStage.available;
+        return '安装包已移动或校验失败，请重新下载';
+      }
+      if (package.platform == 'windows') {
+        await Process.start('msiexec.exe', ['/i', file.path], mode: ProcessStartMode.detached);
+        if (package.kind == 'client-msi') {
+          await _channel.invokeMethod<void>('quitApp');
+          return '正在退出客户端，安装完成后可以重新打开 Agents';
+        }
+        return '已打开主机安装向导，请在主机空闲时从托盘停止 AgentsHost 再安装';
+      }
+      try {
+        final result = await Process.run('xdg-open', [file.path]).timeout(const Duration(seconds: 4));
+        if (result.exitCode != 0) return '请复制下方 APT 命令，在终端中安装';
+      } on ProcessException {
+        return '请复制下方 APT 命令，在终端中安装';
+      } on TimeoutException {
+        // Some desktop launchers wait for the installer window to close.
+      }
+      return '已请求打开安装包，安装完成后重新启动对应程序';
+    } finally {
+      openingInstaller = false;
+      _notify();
     }
   }
 

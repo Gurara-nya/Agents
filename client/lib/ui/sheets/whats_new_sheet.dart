@@ -13,6 +13,7 @@ import 'shortcuts_sheet.dart';
 
 /// 本版的新功能（升级后第一次进入工作区时自动展示一次，也可以从设置里打开）。
 const whatsNew = <(IconData, String, String)>[
+  (Icons.desktop_windows_outlined, '桌面客户端安装与更新', 'Windows 可单独安装客户端并从开始菜单启动。Ubuntu 可用软件安装器打开 DEB，或在更新页复制 APT 命令。'),
   (Icons.pin_outlined, '按配对码连接电脑', 'App 和网页首次验证转发密钥后，输入目标电脑的 6 位配对码即可连接。每台电脑可在主机设置中指定自己的 ID。'),
   (Icons.download_outlined, '直接下载主机更新', '主机设置会下载并校验 Windows MSI 或 Ubuntu DEB。Ubuntu 终端可运行 agents-host check-update --download。'),
   (Icons.schedule_rounded, '排队与插话', '点发送键旁的「排队」，选择正在工作的成员即可插话。未开始的消息可以撤回，撤回后可重新编辑文字。'),
