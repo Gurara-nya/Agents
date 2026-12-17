@@ -55,7 +55,7 @@ def smoke(image: Path):
             info = plistlib.load(plist)
         assert image.name == f"agents-{info['CFBundleShortVersionString']}-macos-universal.dmg"
         exe = copied / "Contents/MacOS" / info["CFBundleExecutable"]
-        run("lipo", "-verify_arch", "arm64", "x86_64", str(exe))
+        run("lipo", str(exe), "-verify_arch", "arm64", "x86_64")
         with (Path(root) / "app.log").open("w+") as log:
             proc = subprocess.Popen([str(exe), "--demo"], stdout=log, stderr=subprocess.STDOUT)
             try:

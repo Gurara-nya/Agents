@@ -14,7 +14,8 @@ info="$app/Contents/Info.plist"
 test "$(plutil -extract CFBundleShortVersionString raw "$info")" = "$version"
 for binary in "$app/Contents/MacOS/Agents" "$app/Contents/Frameworks/App.framework/App" \
     "$app/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS"; do
-  lipo -verify_arch arm64 x86_64 "$binary"
+  lipo "$binary" -verify_arch arm64 x86_64
+  lipo -archs "$binary"
 done
 codesign --verify --deep --strict --verbose=2 "$app"
 
