@@ -26,7 +26,9 @@ class TrayPairing(unittest.TestCase):
         from room_server.pairing_window import PairingView
 
         closed = []
-        view = PairingView(before_close=lambda: closed.append(view.root.winfo_exists()))
+        # Capturing view here forms a cycle through before_close. A later GC
+        # on a worker thread can then destroy the Tcl interpreter off-thread.
+        view = PairingView(before_close=lambda: closed.append(root.winfo_exists()))
         root = view.root
         try:
             view.show("012345", time.monotonic() + 300, 18700, "")
